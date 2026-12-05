@@ -3,6 +3,7 @@ pub mod error;
 pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
+pub mod install;
 pub mod scale_manager;
 pub mod service;
 pub mod sync_engine;
@@ -14,6 +15,13 @@ pub use identity::{DiscoveredScaleMatch, ScaleIdentityStatus, classify_discovere
 pub use import_engine::{
     FieldDiff, ImportCategory, ImportCategoryCounts, ImportConflict, ImportSelection,
     ScaleImportApplyRequest, ScaleImportPreview, ScaleImportResult,
+};
+pub use install::{
+    APP_IDENTIFIER, AppVersion, INSTALL_MANIFEST_FILENAME, INSTALL_MANIFEST_SCHEMA_VERSION,
+    InstallCheckResult, InstallError, InstallHistoryEntry, InstallKind, InstallManifest,
+    classify_version_transition, default_system_data_dir, default_user_data_dir,
+    inspect_installation, inspect_installation_with_fallback, read_manifest, record_installation,
+    record_installation_with_fallback,
 };
 pub use scale_manager::{ScaleHandle, ScaleManager};
 pub use service::{

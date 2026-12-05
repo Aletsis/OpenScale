@@ -453,3 +453,45 @@ export interface SalesSnapshot {
   payload_json: string;
   meta: SyncMetadata;
 }
+
+export type InstallKind =
+  | "fresh_install"
+  | "legacy_upgrade"
+  | "upgrade"
+  | "reinstall_or_repair"
+  | "downgrade";
+
+export interface InstallHistoryEntry {
+  from_version: string | null;
+  to_version: string;
+  kind: InstallKind;
+  source: string;
+  timestamp: string;
+}
+
+export interface InstallManifest {
+  schema_version: number;
+  product_name: string;
+  identifier: string;
+  installed_version: string;
+  previous_version: string | null;
+  last_install_kind: InstallKind;
+  os: string;
+  arch: string;
+  install_path: string | null;
+  installed_at: string;
+  updated_at: string;
+  history: InstallHistoryEntry[];
+}
+
+export interface InstallCheckResult {
+  installed_version: string | null;
+  candidate_version: string;
+  kind: InstallKind;
+  has_existing_database: boolean;
+  data_dir: string;
+  manifest_path: string;
+  os: string;
+  arch: string;
+  manifest: InstallManifest | null;
+}

@@ -32,6 +32,31 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "allowDowngrades": true,
+      "wix": {
+        "upgradeCode": "9f3a6b2e-7c4d-4e8a-9b1f-2d5c8e0a4f71"
+      },
+      "nsis": {
+        "installMode": "both",
+        "installerHooks": "./installers/windows-hooks.nsh",
+        "languages": ["Spanish", "English"],
+        "displayLanguageSelector": true
+      }
+    },
+    "linux": {
+      "deb": {
+        "preInstallScript": "./installers/linux-deb-preinst.sh",
+        "postInstallScript": "./installers/linux-deb-postinst.sh"
+      },
+      "rpm": {
+        "preInstallScript": "./installers/linux-rpm-preinst.sh",
+        "postInstallScript": "./installers/linux-rpm-postinst.sh"
+      }
+    },
+    "macOS": {
+      "bundleName": "OpenScale"
+    }
   }
 }

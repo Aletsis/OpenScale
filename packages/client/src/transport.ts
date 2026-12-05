@@ -4,6 +4,7 @@ import type {
   DiscoveredScale,
   DiscoveredScaleMatch,
   ImportSelection,
+  InstallCheckResult,
   Plu,
   PluKey,
   PriceChangeItem,
@@ -66,6 +67,10 @@ export interface OpenScaleTransport {
     targetScaleIds: string[],
     sendImmediately: boolean,
   ): Promise<PriceChangeReport>;
+
+  // Installation & version detection
+  getInstallInfo?(): Promise<InstallCheckResult>;
+  checkVersionTransition?(candidateVersion: string): Promise<InstallCheckResult>;
 
   // Real-time events
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe;

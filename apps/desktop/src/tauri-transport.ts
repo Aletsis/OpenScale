@@ -4,6 +4,7 @@ import type {
   DiscoveredScale,
   DiscoveredScaleMatch,
   ImportSelection,
+  InstallCheckResult,
   OpenScaleTransport,
   Plu,
   PluKey,
@@ -136,6 +137,14 @@ export class TauriIpcTransport implements OpenScaleTransport {
       targetScaleIds,
       sendImmediately,
     });
+  }
+
+  getInstallInfo(): Promise<InstallCheckResult> {
+    return invoke<InstallCheckResult>("get_install_info");
+  }
+
+  checkVersionTransition(candidateVersion: string): Promise<InstallCheckResult> {
+    return invoke<InstallCheckResult>("check_version_transition", { candidateVersion });
   }
 
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe {

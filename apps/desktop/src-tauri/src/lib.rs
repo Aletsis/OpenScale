@@ -9,9 +9,10 @@ use std::time::Duration;
 use logging::{DEFAULT_LOG_TAIL_LINES, LogInfo, LogManager, LogReadResult, format_error_chain};
 use openscale_app::{
     BarcodeDeployReport, DEFAULT_HEALTH_CHECK_INTERVAL, DeltaSyncPreview, DiscoveredScaleMatch,
-    ImportSelection, OpenScaleApp, OperatorImportResult, OperatorSyncReport, PriceChangeItem,
-    PriceChangeReport, ScaleHealthCheckResult, ScaleImportApplyRequest, ScaleImportPreview,
-    ScaleImportResult, SyncMode, SyncReport,
+    ImportSelection, InstallCheckResult, OpenScaleApp, OperatorImportResult, OperatorSyncReport,
+    PriceChangeItem, PriceChangeReport, ScaleHealthCheckResult, ScaleImportApplyRequest,
+    ScaleImportPreview, ScaleImportResult, SyncMode, SyncReport, default_system_data_dir,
+    default_user_data_dir, inspect_installation_with_fallback, record_installation_with_fallback,
 };
 use openscale_domain::{
     BarcodeFormat, Branch, BranchOperator, Department, LabelFormat, Plu, PluKey, SalesSnapshot,
@@ -32,6 +33,153 @@ struct DesktopState {
     app: OpenScaleApp,
     logger: Arc<LogManager>,
     service_sessions: Arc<Mutex<HashMap<String, XsServiceClient>>>,
+    data_dir: PathBuf,
+    install_info: InstallCheckResult,
+}
+
+/// Handles headless CLI inspection/recording flags so installers and scripts on any OS
+/// (Windows, Linux, macOS) can query or record installation status without launching the GUI.
+///
+/// Supported flags:
+/// - `--version` / `-V`
+/// - `--install-status [candidate_version]`
+/// - `--record-install [--source <source>] [--data-dir <dir>]`
+pub fn try_run_cli<I, S>(args: I) -> Option<i32>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let args: Vec<String> = args.into_iter().map(Into::into).collect();
+    let first = args.first()?.as_str();
+    let pkg_version = env!("CARGO_PKG_VERSION");
+
+    match first {
+        "--version" | "-V" => {
+            println!("OpenScale {pkg_version}");
+            Some(0)
+        }
+        "--install-status" => {
+            let mut candidate = pkg_version.to_string();
+            let mut custom_data_dir: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "--data-dir" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            custom_data_dir = Some(PathBuf::from(val));
+                            idx += 2;
+                            continue;
+                        }
+                    }
+                    arg if !arg.starts_with("--") => {
+                        candidate = arg.to_string();
+                    }
+                    _ => {}
+                }
+                idx += 1;
+            }
+
+            let Some(user_dir) = custom_data_dir.or_else(default_user_data_dir) else {
+                eprintln!("Unable to resolve application data directory");
+                return Some(2);
+            };
+            let sys_dir = default_system_data_dir();
+            match inspect_installation_with_fallback(&user_dir, sys_dir.as_deref(), &candidate) {
+                Ok(result) => match serde_json::to_string_pretty(&result) {
+                    Ok(json) => {
+                        println!("{json}");
+                        Some(0)
+                    }
+                    Err(err) => {
+                        eprintln!("Failed to serialize install status: {err}");
+                        Some(1)
+                    }
+                },
+                Err(err) => {
+                    eprintln!("Failed to inspect installation: {err}");
+                    Some(1)
+                }
+            }
+        }
+        "--record-install" => {
+            let mut source = "cli".to_string();
+            let mut custom_data_dir: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "--source" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            source = val.clone();
+                            idx += 2;
+                            continue;
+                        }
+                    }
+                    "--data-dir" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            custom_data_dir = Some(PathBuf::from(val));
+                            idx += 2;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+                idx += 1;
+            }
+
+            let Some(user_dir) = custom_data_dir.or_else(default_user_data_dir) else {
+                eprintln!("Unable to resolve application data directory");
+                return Some(2);
+            };
+            let sys_dir = default_system_data_dir();
+            let install_path = std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string());
+            match record_installation_with_fallback(
+                &user_dir,
+                sys_dir.as_deref(),
+                pkg_version,
+                install_path,
+                &source,
+            ) {
+                Ok(result) => match serde_json::to_string_pretty(&result) {
+                    Ok(json) => {
+                        println!("{json}");
+                        Some(0)
+                    }
+                    Err(err) => {
+                        eprintln!("Failed to serialize recorded install status: {err}");
+                        Some(1)
+                    }
+                },
+                Err(err) => {
+                    eprintln!("Failed to record installation: {err}");
+                    Some(1)
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn get_install_info(state: State<'_, DesktopState>) -> Result<InstallCheckResult, String> {
+    Ok(state.install_info.clone())
+}
+
+#[tauri::command]
+async fn check_version_transition(
+    state: State<'_, DesktopState>,
+    candidate_version: String,
+) -> Result<InstallCheckResult, String> {
+    let sys_dir = default_system_data_dir();
+    inspect_installation_with_fallback(&state.data_dir, sys_dir.as_deref(), &candidate_version)
+        .map_err(|e| {
+            log_cmd_err(
+                "check_version_transition",
+                &format!("candidate_version={candidate_version}"),
+                e,
+            )
+        })
 }
 
 fn log_cmd_err<E>(command: &str, context: &str, err: E) -> String
@@ -431,7 +579,13 @@ async fn scale_list_label_formats(
         .app
         .list_scale_label_formats(scale_id)
         .await
-        .map_err(|e| log_cmd_err("scale_list_label_formats", &format!("scale_id={scale_id}"), e))
+        .map_err(|e| {
+            log_cmd_err(
+                "scale_list_label_formats",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
 }
 
 #[tauri::command]
@@ -712,7 +866,8 @@ async fn xs_service_read_weight(
     host: String,
     port: Option<u16>,
 ) -> Result<ServiceWeightReading, String> {
-    run_service_op!(state, "xs_service_read_weight", host, port, |c| c.read_weight())
+    run_service_op!(state, "xs_service_read_weight", host, port, |c| c
+        .read_weight())
 }
 
 #[tauri::command]
@@ -721,7 +876,8 @@ async fn xs_service_balance(
     host: String,
     port: Option<u16>,
 ) -> Result<String, String> {
-    run_service_op!(state, "xs_service_balance", host, port, |c| c.balance_scale())
+    run_service_op!(state, "xs_service_balance", host, port, |c| c
+        .balance_scale())
 }
 
 #[tauri::command]
@@ -730,7 +886,8 @@ async fn xs_service_read_settings(
     host: String,
     port: Option<u16>,
 ) -> Result<ScaleSettings748, String> {
-    run_service_op!(state, "xs_service_read_settings", host, port, |c| c.read_scale_settings())
+    run_service_op!(state, "xs_service_read_settings", host, port, |c| c
+        .read_scale_settings())
 }
 
 #[tauri::command]
@@ -740,7 +897,8 @@ async fn xs_service_write_settings(
     port: Option<u16>,
     settings: ScaleSettings748,
 ) -> Result<String, String> {
-    run_service_op!(state, "xs_service_write_settings", host, port, |c| c.write_scale_settings(&settings))
+    run_service_op!(state, "xs_service_write_settings", host, port, |c| c
+        .write_scale_settings(&settings))
 }
 
 #[tauri::command]
@@ -749,7 +907,8 @@ async fn xs_service_read_lcd(
     host: String,
     port: Option<u16>,
 ) -> Result<LcdFrame, String> {
-    run_service_op!(state, "xs_service_read_lcd", host, port, |c| c.read_display_bitmap())
+    run_service_op!(state, "xs_service_read_lcd", host, port, |c| c
+        .read_display_bitmap())
 }
 
 #[tauri::command]
@@ -761,8 +920,10 @@ async fn xs_service_send_key(
     key_state: Option<u8>,
 ) -> Result<String, String> {
     match key_state {
-        Some(ks) => run_service_op!(state, "xs_service_send_key", host, port, |c| c.write_keystroke(scan_code, ks)),
-        None => run_service_op!(state, "xs_service_send_key", host, port, |c| c.tap_keystroke(scan_code)),
+        Some(ks) => run_service_op!(state, "xs_service_send_key", host, port, |c| c
+            .write_keystroke(scan_code, ks)),
+        None => run_service_op!(state, "xs_service_send_key", host, port, |c| c
+            .tap_keystroke(scan_code)),
     }
 }
 
@@ -785,10 +946,14 @@ async fn xs_service_action(
     action: String,
 ) -> Result<String, String> {
     match action.as_str() {
-        "print_test" => run_service_op!(state, "xs_service_action:print_test", host, port, |c| c.print_test_report()),
-        "cash_drawer" => run_service_op!(state, "xs_service_action:cash_drawer", host, port, |c| c.activate_cash_drawer()),
-        "reboot" => run_service_op!(state, "xs_service_action:reboot", host, port, |c| c.reboot()),
-        "memory_plu" => run_service_op!(state, "xs_service_action:memory_plu", host, port, |c| c.read_memory_details("PLU")),
+        "print_test" => run_service_op!(state, "xs_service_action:print_test", host, port, |c| c
+            .print_test_report()),
+        "cash_drawer" => run_service_op!(state, "xs_service_action:cash_drawer", host, port, |c| c
+            .activate_cash_drawer()),
+        "reboot" => run_service_op!(state, "xs_service_action:reboot", host, port, |c| c
+            .reboot()),
+        "memory_plu" => run_service_op!(state, "xs_service_action:memory_plu", host, port, |c| c
+            .read_memory_details("PLU")),
         other => {
             tracing::warn!(
                 target: "openscale_desktop::ipc",
@@ -969,13 +1134,9 @@ async fn open_logs_dir(state: State<'_, DesktopState>) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let spawn_res = std::process::Command::new("xdg-open").arg(&dir).spawn();
 
-    spawn_res.map(|_| ()).map_err(|e| {
-        log_cmd_err(
-            "open_logs_dir",
-            &format!("dir={}", dir.display()),
-            e,
-        )
-    })
+    spawn_res
+        .map(|_| ())
+        .map_err(|e| log_cmd_err("open_logs_dir", &format!("dir={}", dir.display()), e))
 }
 
 #[tauri::command]
@@ -987,7 +1148,13 @@ async fn list_branch_operators(
         .app
         .list_branch_operators(branch_id)
         .await
-        .map_err(|e| log_cmd_err("list_branch_operators", &format!("branch_id={branch_id}"), e))
+        .map_err(|e| {
+            log_cmd_err(
+                "list_branch_operators",
+                &format!("branch_id={branch_id}"),
+                e,
+            )
+        })
 }
 
 #[tauri::command]
@@ -1102,10 +1269,52 @@ pub fn run() {
             let logger = LogManager::init(log_dir)?;
             logger.install_global();
 
+            let current_exe = std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string());
+            let sys_dir = default_system_data_dir();
+            let install_info = match record_installation_with_fallback(
+                &data_dir,
+                sys_dir.as_deref(),
+                env!("CARGO_PKG_VERSION"),
+                current_exe,
+                "app_startup",
+            ) {
+                Ok(info) => info,
+                Err(err) => {
+                    tracing::warn!(
+                        target: "openscale_desktop::startup",
+                        error = %err,
+                        "Failed to record installation manifest; falling back to inspection"
+                    );
+                    inspect_installation_with_fallback(
+                        &data_dir,
+                        sys_dir.as_deref(),
+                        env!("CARGO_PKG_VERSION"),
+                    )
+                    .unwrap_or(InstallCheckResult {
+                        installed_version: None,
+                        candidate_version: env!("CARGO_PKG_VERSION").to_string(),
+                        kind: openscale_app::InstallKind::FreshInstall,
+                        has_existing_database: data_dir.join("openscale.db").exists(),
+                        data_dir: data_dir.display().to_string(),
+                        manifest_path: data_dir
+                            .join(openscale_app::INSTALL_MANIFEST_FILENAME)
+                            .display()
+                            .to_string(),
+                        os: std::env::consts::OS.to_string(),
+                        arch: std::env::consts::ARCH.to_string(),
+                        manifest: None,
+                    })
+                }
+            };
+
             let db_path = data_dir.join("openscale.db");
             tracing::info!(
                 target: "openscale_desktop::startup",
                 version = env!("CARGO_PKG_VERSION"),
+                previous_version = ?install_info.installed_version,
+                install_kind = install_info.kind.as_str(),
                 os = std::env::consts::OS,
                 arch = std::env::consts::ARCH,
                 data_dir = %data_dir.display(),
@@ -1115,6 +1324,7 @@ pub fn run() {
             );
 
             let db_path_for_init = db_path.clone();
+            let install_info_for_db = install_info.clone();
             let core = tauri::async_runtime::block_on(async move {
                 let db = match Database::connect(&StorageConfig::new(db_path_for_init)).await {
                     Ok(db) => db,
@@ -1130,6 +1340,15 @@ pub fn run() {
                     }
                 };
                 let app_core = OpenScaleApp::new(db);
+                if let Ok(serialized) = serde_json::to_string(&install_info_for_db) {
+                    if let Err(err) = app_core.set_app_setting("install_state", &serialized).await {
+                        tracing::warn!(
+                            target: "openscale_desktop::startup",
+                            error = %err,
+                            "Failed to mirror install_state into SQLite app_settings"
+                        );
+                    }
+                }
                 match app_core.list_scales().await {
                     Ok(saved_scales) => {
                         tracing::info!(
@@ -1180,10 +1399,14 @@ pub fn run() {
                 app: core,
                 logger,
                 service_sessions: Arc::new(Mutex::new(HashMap::new())),
+                data_dir,
+                install_info,
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_install_info,
+            check_version_transition,
             discover_scales,
             discover_scales_with_identity,
             reassign_scale_ip,

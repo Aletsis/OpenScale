@@ -1,6 +1,8 @@
 import {
   type Branch,
   DEFAULT_BANKS_748,
+  type InstallCheckResult,
+  type InstallKind,
   type Scale,
   type ScaleSettings748,
 } from "@openscale/client";
@@ -94,6 +96,34 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatInstallKindLabel(kind: InstallKind): string {
+  switch (kind) {
+    case "fresh_install":
+      return "Nueva instalación limpia";
+    case "legacy_upgrade":
+      return "Actualización desde versión anterior";
+    case "upgrade":
+      return "Actualización";
+    case "reinstall_or_repair":
+      return "Reinstalación / Reparación";
+    case "downgrade":
+      return "Versión anterior (Downgrade)";
+  }
+}
+
+function installKindBadgeVariant(kind: InstallKind): "default" | "success" | "warning" {
+  switch (kind) {
+    case "fresh_install":
+    case "upgrade":
+    case "legacy_upgrade":
+      return "success";
+    case "reinstall_or_repair":
+      return "default";
+    case "downgrade":
+      return "warning";
+  }
+}
+
 interface ScaleSettingsViewProps {
   scales: Scale[];
   branches: Branch[];
@@ -117,6 +147,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
 
   // Application log viewer state
   const [logInfo, setLogInfo] = useState<LogInfoDto | null>(null);
+  const [installInfo, setInstallInfo] = useState<InstallCheckResult | null>(null);
   const [selectedLogFile, setSelectedLogFile] = useState<string>("");
   const [logLevelFilter, setLogLevelFilter] = useState<"ALL" | "ERROR" | "WARN">("ALL");
   const [logResult, setLogResult] = useState<LogReadResultDto | null>(null);
@@ -154,6 +185,11 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
   useEffect(() => {
     if (subTab === "app") {
       void loadLogs();
+      void invoke<InstallCheckResult>("get_install_info")
+        .then(setInstallInfo)
+        .catch(() => {
+          // Non-Tauri browser preview environments do not expose get_install_info
+        });
     }
   }, [subTab, loadLogs]);
 
@@ -580,6 +616,38 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
               <span className="text-xs">Bloquear sync automático si hay conflicto de IP/Serie</span>
             </label>
           </div>
+
+          {installInfo && (
+            <div className="space-y-2 rounded-md border border-border bg-card p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">Estado de Instalación y Versión</h3>
+                  <Badge variant={installKindBadgeVariant(installInfo.kind)}>
+                    {formatInstallKindLabel(installInfo.kind)}
+                  </Badge>
+                </div>
+                <span className="font-mono text-muted-foreground">
+                  v{installInfo.candidate_version} ({installInfo.os}/{installInfo.arch})
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 text-muted-foreground sm:grid-cols-2">
+                <div>
+                  Versión previa detectada:{" "}
+                  <span className="font-mono text-foreground">
+                    {installInfo.installed_version
+                      ? `v${installInfo.installed_version}`
+                      : "Ninguna"}
+                  </span>
+                </div>
+                <div className="truncate">
+                  Manifiesto:{" "}
+                  <span className="font-mono text-foreground select-all">
+                    {installInfo.manifest_path}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="space-y-3 rounded-md border border-border bg-card p-4 text-xs">
             <div className="flex flex-wrap items-start justify-between gap-2">
