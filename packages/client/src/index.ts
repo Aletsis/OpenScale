@@ -6,3 +6,4 @@ export * from "./lcd-renderer.js";
 export * from "./barcode-renderer.js";
 export * from "./label-designer.js";
 export * from "./scale-banks-748.js";
+export * from "./release-checker.js";

@@ -1265,6 +1265,26 @@ async fn open_logs_dir(state: State<'_, DesktopState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only https:// URLs are allowed".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    let spawn_res = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", trimmed])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawn_res = std::process::Command::new("open").arg(trimmed).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawn_res = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+
+    spawn_res
+        .map(|_| ())
+        .map_err(|e| log_cmd_err("open_external_url", &format!("url={trimmed}"), e))
+}
+
+#[tauri::command]
 async fn list_branch_operators(
     state: State<'_, DesktopState>,
     branch_id: Uuid,
@@ -1615,6 +1635,7 @@ pub fn run() {
             get_log_info,
             read_log_entries,
             open_logs_dir,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenScale desktop application");

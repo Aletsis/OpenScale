@@ -95,6 +95,7 @@ export interface OpenScaleTransport {
   // Installation & version detection
   getInstallInfo?(): Promise<InstallCheckResult>;
   checkVersionTransition?(candidateVersion: string): Promise<InstallCheckResult>;
+  openExternalUrl?(url: string): Promise<void>;
 
   // Real-time events
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe;

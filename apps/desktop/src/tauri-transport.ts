@@ -205,6 +205,10 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<InstallCheckResult>("check_version_transition", { candidateVersion });
   }
 
+  openExternalUrl(url: string): Promise<void> {
+    return invoke<void>("open_external_url", { url });
+  }
+
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe {
     let unlisten: (() => void) | null = null;
     let disposed = false;

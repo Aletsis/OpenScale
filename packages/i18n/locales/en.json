@@ -285,5 +285,30 @@
     "heightMm": "Height (mm)",
     "orientation": "Orientation",
     "clickFieldHint": "Click any field on the canvas to edit its mm coordinates, ABML font, rotation, or DSR reference."
+  },
+  "updates": {
+    "checkNow": "Check for updates",
+    "checking": "Checking for updates...",
+    "availableShort": "New v{{version}}",
+    "bannerTitle": "New version available: v{{latest}}",
+    "bannerSubtitle": "You are running v{{current}}. You can download the update from GitHub.",
+    "viewDetails": "View details",
+    "dismiss": "Dismiss",
+    "upToDateToast": "You are already on the latest version (v{{version}}).",
+    "availableToast": "New version available on GitHub: v{{version}}.",
+    "checkErrorToast": "Could not check GitHub for updates: {{message}}",
+    "noReleasesToast": "No published GitHub releases were found yet.",
+    "rateLimitedToast": "GitHub API rate limit exceeded. Please try again in a few minutes.",
+    "dialogTitle": "Update available — v{{version}}",
+    "dialogDescription": "A new OpenScale release is available on GitHub.",
+    "currentVersionLabel": "Current version",
+    "latestVersionLabel": "Latest version",
+    "publishedAtLabel": "Published on",
+    "releaseNotesLabel": "Release notes",
+    "noReleaseNotes": "This release does not include additional notes.",
+    "downloadInstaller": "Download {{name}}",
+    "viewOnGithub": "View on GitHub",
+    "recheck": "Check again",
+    "close": "Close"
   }
 }

@@ -285,5 +285,30 @@
     "heightMm": "Alto (mm)",
     "orientation": "Orientación",
     "clickFieldHint": "Haz clic en cualquier campo del lienzo para editar sus coordenadas en mm, fuente ABML, rotación o referencia DSR."
+  },
+  "updates": {
+    "checkNow": "Buscar actualizaciones",
+    "checking": "Buscando actualizaciones...",
+    "availableShort": "Nueva v{{version}}",
+    "bannerTitle": "Nueva versión disponible: v{{latest}}",
+    "bannerSubtitle": "Estás usando v{{current}}. Puedes descargar la actualización desde GitHub.",
+    "viewDetails": "Ver detalles",
+    "dismiss": "Omitir",
+    "upToDateToast": "Ya tienes la última versión instalada (v{{version}}).",
+    "availableToast": "Nueva versión disponible en GitHub: v{{version}}.",
+    "checkErrorToast": "No se pudo verificar actualizaciones en GitHub: {{message}}",
+    "noReleasesToast": "Aún no hay releases publicados en GitHub.",
+    "rateLimitedToast": "GitHub limitó temporalmente las consultas. Intenta de nuevo en unos minutos.",
+    "dialogTitle": "Actualización disponible — v{{version}}",
+    "dialogDescription": "Hay un nuevo release de OpenScale disponible en GitHub.",
+    "currentVersionLabel": "Versión actual",
+    "latestVersionLabel": "Última versión",
+    "publishedAtLabel": "Publicado el",
+    "releaseNotesLabel": "Notas de la versión",
+    "noReleaseNotes": "Este release no incluye notas adicionales.",
+    "downloadInstaller": "Descargar {{name}}",
+    "viewOnGithub": "Ver en GitHub",
+    "recheck": "Volver a comprobar",
+    "close": "Cerrar"
   }
 }

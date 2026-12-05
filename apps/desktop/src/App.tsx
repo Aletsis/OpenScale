@@ -4,10 +4,12 @@ import {
   type DiscoveredScaleMatch,
   type Plu,
   type PluKey,
+  ReleaseCheckError,
   type Scale,
   type ScaleImportResult,
   type SyncMode,
   applyBulkPriceAdjustment,
+  checkLatestGitHubRelease,
   exportPlusToXlsxBuffer,
   parsePlusFromCsv,
   parsePlusFromXlsxBuffer,
@@ -28,6 +30,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  ArrowUpCircle,
   BarChart3,
   Barcode,
   Building2,
@@ -61,6 +64,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import desktopPackage from "../package.json";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
@@ -70,6 +74,7 @@ import { MasterTablesView } from "./components/MasterTablesView.js";
 import { OperatorsView } from "./components/OperatorsView.js";
 import { PluFormDialog } from "./components/PluFormDialog.js";
 import { PriceChangeView } from "./components/PriceChangeView.js";
+import { ReleaseUpdateDialog } from "./components/ReleaseUpdateDialog.js";
 import { SalesReportsView } from "./components/SalesReportsView.js";
 import { ScaleEditDialog } from "./components/ScaleEditDialog.js";
 import { ScaleImportDialog } from "./components/ScaleImportDialog.js";
@@ -101,6 +106,8 @@ interface SyncHistoryEntry {
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const SYNC_HISTORY_STORAGE_KEY = "openscale.syncHistory";
+const DISMISSED_RELEASE_STORAGE_KEY = "openscale.dismissedReleaseVersion";
+const RELEASE_CHECK_STALE_MS = 6 * 60 * 60 * 1000;
 const MAX_SYNC_HISTORY = 50;
 
 const INPUT_CLASS =
@@ -182,6 +189,14 @@ export function App() {
   const [catalogBranchId, setCatalogBranchId] = useState<string>("all");
   const [showDeltaSyncDialog, setShowDeltaSyncDialog] = useState(false);
   const [deltaSyncInitialScaleId, setDeltaSyncInitialScaleId] = useState<string | null>(null);
+  const [showReleaseDialog, setShowReleaseDialog] = useState(false);
+  const [dismissedReleaseVersion, setDismissedReleaseVersion] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(DISMISSED_RELEASE_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   // Catalog state
   const [search, setSearch] = useState("");
@@ -221,6 +236,98 @@ export function App() {
     queryFn: () =>
       transport.listPendingSyncItems ? transport.listPendingSyncItems(null) : Promise.resolve([]),
   });
+
+  const installInfoQuery = useQuery({
+    queryKey: ["install_info"],
+    enabled: Boolean(transport.getInstallInfo),
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => (transport.getInstallInfo ? transport.getInstallInfo() : Promise.resolve(null)),
+  });
+
+  const currentAppVersion = installInfoQuery.data?.candidate_version ?? desktopPackage.version;
+  const currentAppOs = installInfoQuery.data?.os ?? null;
+
+  const latestReleaseQuery = useQuery({
+    queryKey: ["github_latest_release", currentAppVersion, currentAppOs],
+    queryFn: ({ signal }) =>
+      checkLatestGitHubRelease({
+        currentVersion: currentAppVersion,
+        os: currentAppOs,
+        signal,
+      }),
+    staleTime: RELEASE_CHECK_STALE_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+  const releaseCheck = latestReleaseQuery.data ?? null;
+  const hasUpdateAvailable = Boolean(releaseCheck?.updateAvailable);
+  const showUpdateBanner =
+    hasUpdateAvailable &&
+    releaseCheck !== null &&
+    dismissedReleaseVersion !== releaseCheck.latestVersion;
+
+  const handleDismissUpdateBanner = useCallback((version: string) => {
+    setDismissedReleaseVersion(version);
+    try {
+      window.localStorage.setItem(DISMISSED_RELEASE_STORAGE_KEY, version);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handleOpenExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        if (transport.openExternalUrl) {
+          await transport.openExternalUrl(url);
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast({ variant: "error", message: t("notifications.error", { message }) });
+      }
+    },
+    [t, toast, transport],
+  );
+
+  const handleManualReleaseCheck = useCallback(async () => {
+    const result = await latestReleaseQuery.refetch();
+    if (result.error) {
+      const err = result.error;
+      if (err instanceof ReleaseCheckError) {
+        if (err.code === "NO_RELEASES") {
+          toast({ variant: "info", message: t("updates.noReleasesToast") });
+          return;
+        }
+        if (err.code === "RATE_LIMITED") {
+          toast({ variant: "error", message: t("updates.rateLimitedToast") });
+          return;
+        }
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      toast({ variant: "error", message: t("updates.checkErrorToast", { message }) });
+      return;
+    }
+
+    const data = result.data;
+    if (!data) {
+      return;
+    }
+    if (data.updateAvailable) {
+      toast({
+        variant: "success",
+        message: t("updates.availableToast", { version: data.latestVersion }),
+      });
+      setShowReleaseDialog(true);
+    } else {
+      toast({
+        variant: "info",
+        message: t("updates.upToDateToast", { version: data.currentVersion }),
+      });
+    }
+  }, [latestReleaseQuery, t, toast]);
 
   const branches = branchesQuery.data ?? [];
   const scales = scalesQuery.data ?? [];
@@ -1606,31 +1713,93 @@ export function App() {
           </Button>
         </nav>
 
-        <div className="mt-auto flex items-center gap-2 border-t border-border pt-4">
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={toggleLanguage}
-            title={t("common.language")}
-          >
-            <Globe className="h-3.5 w-3.5" />
-            {i18n.language.toUpperCase()}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={toggleTheme}
-            aria-label={darkMode ? t("common.lightMode") : t("common.darkMode")}
-            title={darkMode ? t("common.lightMode") : t("common.darkMode")}
-          >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+        <div className="mt-auto space-y-2 border-t border-border pt-3">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="font-mono text-[11px] text-muted-foreground">
+              v{currentAppVersion}
+            </span>
+            {hasUpdateAvailable && releaseCheck ? (
+              <Button
+                size="sm"
+                variant="default"
+                className="h-6 gap-1 px-2 text-[11px]"
+                onClick={() => setShowReleaseDialog(true)}
+                title={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
+              >
+                <ArrowUpCircle className="h-3 w-3" />
+                {t("updates.availableShort", { version: releaseCheck.latestVersion })}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
+                onClick={() => void handleManualReleaseCheck()}
+                disabled={latestReleaseQuery.isFetching}
+                title={t("updates.checkNow")}
+                aria-label={t("updates.checkNow")}
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${latestReleaseQuery.isFetching ? "animate-spin" : ""}`}
+                />
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="flex-1"
+              onClick={toggleLanguage}
+              title={t("common.language")}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              {i18n.language.toUpperCase()}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={toggleTheme}
+              aria-label={darkMode ? t("common.lightMode") : t("common.darkMode")}
+              title={darkMode ? t("common.lightMode") : t("common.darkMode")}
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+          </div>
         </div>
       </aside>
 
       <main className="flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-6xl space-y-6">
+          {showUpdateBanner && releaseCheck && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2.5 text-sm">
+              <div className="flex items-center gap-2.5">
+                <ArrowUpCircle className="h-4 w-4 shrink-0 text-primary" />
+                <div>
+                  <p className="font-medium leading-tight">
+                    {t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("updates.bannerSubtitle", { current: releaseCheck.currentVersion })}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" onClick={() => setShowReleaseDialog(true)}>
+                  {t("updates.viewDetails")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleDismissUpdateBanner(releaseCheck.latestVersion)}
+                  aria-label={t("updates.dismiss")}
+                  title={t("updates.dismiss")}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
           {activeTab === "priceChange" && (
             <>
               <h2 className="text-xl font-semibold tracking-tight">Cambio de Precio</h2>
@@ -2464,6 +2633,14 @@ export function App() {
         fromSave={importDialogFromSave}
         onClose={() => setImportDialogScale(null)}
         onCompleted={(result, scale) => void handleScaleImportCompleted(result, scale)}
+      />
+      <ReleaseUpdateDialog
+        open={showReleaseDialog}
+        onClose={() => setShowReleaseDialog(false)}
+        result={releaseCheck}
+        isChecking={latestReleaseQuery.isFetching}
+        onRecheck={() => void handleManualReleaseCheck()}
+        onOpenUrl={(url) => void handleOpenExternalUrl(url)}
       />
     </div>
   );
