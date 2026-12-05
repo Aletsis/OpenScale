@@ -369,6 +369,10 @@ mod tests {
         let op = ScaleOperatorRecord {
             operator_id: 1,
             scale_name: "Op".to_string(),
+            pin: String::new(),
+            security_level: 0,
+            training_mode: false,
+            logged_on: true,
         };
 
         assert!(matches!(

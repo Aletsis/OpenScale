@@ -724,21 +724,33 @@ async fn service_operators_crud_import_and_sync_branches() {
     app.upsert_branch(b1.clone()).await.unwrap();
     app.upsert_branch(b2.clone()).await.unwrap();
 
-    // Validation errors for operator_id out of 1..=99
+    // Validation errors for operator_id out of 1..=99, invalid PIN, or security_level > 9
     let bad_op = BranchOperator {
         id: new_id(),
         branch_id: b1.id,
         operator_id: 0,
         payroll_number: "100".to_string(),
         name: "Bad".to_string(),
+        pin: String::new(),
+        security_level: 0,
+        training_mode: false,
+        logged_on: true,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert!(app.upsert_branch_operator(bad_op.clone()).await.is_err());
     assert!(
-        app.upsert_branch_operators_batch(b1.id, vec![bad_op])
+        app.upsert_branch_operators_batch(b1.id, vec![bad_op.clone()])
             .await
             .is_err()
     );
+    let mut bad_pin_op = bad_op.clone();
+    bad_pin_op.operator_id = 10;
+    bad_pin_op.pin = "12345678".to_string();
+    assert!(app.upsert_branch_operator(bad_pin_op).await.is_err());
+    let mut bad_sec_op = bad_op;
+    bad_sec_op.operator_id = 10;
+    bad_sec_op.security_level = 10;
+    assert!(app.upsert_branch_operator(bad_sec_op).await.is_err());
 
     // Valid CRUD + batch + copy + delete
     let op1 = BranchOperator {
@@ -747,11 +759,17 @@ async fn service_operators_crud_import_and_sync_branches() {
         operator_id: 1,
         payroll_number: " 1001 ".to_string(),
         name: " Ana ".to_string(),
+        pin: " 4296 ".to_string(),
+        security_level: 9,
+        training_mode: false,
+        logged_on: true,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     let saved = app.upsert_branch_operator(op1).await.unwrap();
     assert_eq!(saved.payroll_number, "1001");
     assert_eq!(saved.name, "Ana");
+    assert_eq!(saved.pin, "4296");
+    assert_eq!(saved.security_level, 9);
 
     let op2 = BranchOperator {
         id: new_id(),
@@ -759,6 +777,10 @@ async fn service_operators_crud_import_and_sync_branches() {
         operator_id: 2,
         payroll_number: "1002".to_string(),
         name: "Luis".to_string(),
+        pin: String::new(),
+        security_level: 0,
+        training_mode: false,
+        logged_on: true,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert_eq!(
@@ -813,18 +835,34 @@ async fn service_operators_crud_import_and_sync_branches() {
             ScaleOperatorRecord {
                 operator_id: 1,
                 scale_name: "9999".to_string(),
+                pin: "4296".to_string(),
+                security_level: 9,
+                training_mode: false,
+                logged_on: true,
             },
             ScaleOperatorRecord {
                 operator_id: 2,
                 scale_name: "Operator 2".to_string(),
+                pin: String::new(),
+                security_level: 0,
+                training_mode: false,
+                logged_on: true,
             },
             ScaleOperatorRecord {
                 operator_id: 3,
                 scale_name: "3003".to_string(),
+                pin: "1234567".to_string(),
+                security_level: 5,
+                training_mode: true,
+                logged_on: false,
             },
             ScaleOperatorRecord {
                 operator_id: 4,
                 scale_name: "Operador 4".to_string(),
+                pin: String::new(),
+                security_level: 0,
+                training_mode: false,
+                logged_on: true,
             },
         ];
     }

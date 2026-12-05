@@ -291,7 +291,7 @@ Controla los modos de operación, impresión y hardware de la báscula (extraíd
 | **Impuestos** (`TAX_RATES`) | `20` | `11` | **5 B** `[0,0,0,0,TXID]` (`0..9`) | **5 B** `[TR (uint32 BE centésimas %), TXID]` | 8 B: `bytes[0..3]=TR` (`1600` = `16.00%`, validado en `TXID 1`), `byte[4]=TXID` |
 | **Logos / Media** (`MEDIA`) | `37` | `7200` | 1 B `[MEID]` (`0..99`) | — | Nombre (offset `2..31`) + imagen **BMP** nativa desde offset `33` (`"BM"`, ej. `MEID 0="calimax"`, `MEID 1="blanquita bm"`) |
 | **Textos / Leyendas** (`STORED_TEXT`) | `6` | `11` | 2 B `[ID, Tabla]` | `(2+len)` B | `byte[0]=ID`, `bytes[1..]=Texto` CP1252 (ej. `MSG 1="Fecha De Venta:"`, `MSG 3="CARNICERIA LA BLANQUITA"`) |
-| **Operadores** (`OPERATORS`) | `60` | `11` | 1 B `[OPID]` (`1..99`) | 32 B fijos (leer-modificar-escribir) | 32 B: `byte[0]=OPID`, `bytes[1..17]=Nombre` CP1252 (hasta 16 chars + `\0`), `bytes[18..31]=flags/ajustes internos` (preservar al escribir) |
+| **Operadores** (`OPERATORS`) | `60` | `11` | 1 B `[OPID]` (`1..99`) | 32 B fijos (leer-modificar-escribir) | 32 B: `byte[0]=OPID`, `bytes[1..17]=Nombre` CP1252 (máx. 16 chars + `\0`), `bytes[18..25]=PIN` (máx. 7 dígitos ASCII con **bit-reversal** por byte + `\0`, ej. `"4296"`→`2C 4C 9C 6C`), `byte[26]=0x00`, `byte[27]=Modo` (`0`=Venta normal, `1`=Aprendizaje), `byte[28]=Sesión` (`1`=Entra en sistema, `0`=Abandona sistema), `byte[29]=Seguridad` (`0..9`), `bytes[30..31]=reservado` |
 | **Parámetros de Red** (`NETWORK_PARAMETERS`) | `86` | `7200` | 0 B | — | 13 B de configuración de red/reportes |
 
 ### Nota sobre `Scale Settings` (`#748` `SS:READONE`) y `Diagnostic Logs` (`#747`)

@@ -1260,18 +1260,36 @@ impl OpenScaleApp {
             .await?)
     }
 
+    fn validate_and_normalize_operator(op: &mut BranchOperator) -> Result<(), AppError> {
+        if !(1..=99).contains(&op.operator_id) {
+            return Err(AppError::Validation(format!(
+                "operator_id {} must be between 1 and 99",
+                op.operator_id
+            )));
+        }
+        op.payroll_number = op.payroll_number.trim().to_string();
+        op.name = op.name.trim().to_string();
+        op.pin = op.pin.trim().to_string();
+        if op.pin.len() > 7 || !op.pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(AppError::Validation(format!(
+                "operator {} PIN must be 0..=7 numeric digits",
+                op.operator_id
+            )));
+        }
+        if op.security_level > 9 {
+            return Err(AppError::Validation(format!(
+                "operator {} security_level {} must be between 0 and 9",
+                op.operator_id, op.security_level
+            )));
+        }
+        Ok(())
+    }
+
     pub async fn upsert_branch_operator(
         &self,
         mut operator: BranchOperator,
     ) -> Result<BranchOperator, AppError> {
-        if !(1..=99).contains(&operator.operator_id) {
-            return Err(AppError::Validation(format!(
-                "operator_id {} must be between 1 and 99",
-                operator.operator_id
-            )));
-        }
-        operator.payroll_number = operator.payroll_number.trim().to_string();
-        operator.name = operator.name.trim().to_string();
+        Self::validate_and_normalize_operator(&mut operator)?;
         operator.meta.store_id = self.store_id;
         operator.meta.updated_at = Utc::now();
         self.operator_repo().upsert(&operator).await?;
@@ -1285,15 +1303,8 @@ impl OpenScaleApp {
     ) -> Result<usize, AppError> {
         let now = Utc::now();
         for op in &mut operators {
-            if !(1..=99).contains(&op.operator_id) {
-                return Err(AppError::Validation(format!(
-                    "operator_id {} must be between 1 and 99",
-                    op.operator_id
-                )));
-            }
+            Self::validate_and_normalize_operator(op)?;
             op.branch_id = branch_id;
-            op.payroll_number = op.payroll_number.trim().to_string();
-            op.name = op.name.trim().to_string();
             op.meta.store_id = self.store_id;
             op.meta.updated_at = now;
         }
@@ -1351,9 +1362,13 @@ impl OpenScaleApp {
             let trimmed = rec.scale_name.trim();
             let default_en = format!("Operator {}", rec.operator_id);
             let default_es = format!("Operador {}", rec.operator_id);
-            let is_default = trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case(&default_en)
-                || trimmed.eq_ignore_ascii_case(&default_es);
+            let has_custom_name = !trimmed.is_empty()
+                && !trimmed.eq_ignore_ascii_case(&default_en)
+                && !trimmed.eq_ignore_ascii_case(&default_es);
+            let pin = rec.pin.trim().to_string();
+            let has_custom_settings =
+                !pin.is_empty() || rec.security_level != 0 || rec.training_mode || !rec.logged_on;
+            let is_default = !has_custom_name && !has_custom_settings;
 
             if let Some(prev) = existing.get(&rec.operator_id) {
                 if is_default {
@@ -1364,8 +1379,16 @@ impl OpenScaleApp {
                     id: prev.id,
                     branch_id,
                     operator_id: rec.operator_id,
-                    payroll_number: trimmed.to_string(),
+                    payroll_number: if has_custom_name {
+                        trimmed.to_string()
+                    } else {
+                        prev.payroll_number.clone()
+                    },
                     name: prev.name.clone(),
+                    pin,
+                    security_level: rec.security_level.min(9),
+                    training_mode: rec.training_mode,
+                    logged_on: rec.logged_on,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: prev.meta.sync_version + 1,
@@ -1380,8 +1403,16 @@ impl OpenScaleApp {
                     id: new_id(),
                     branch_id,
                     operator_id: rec.operator_id,
-                    payroll_number: trimmed.to_string(),
+                    payroll_number: if has_custom_name {
+                        trimmed.to_string()
+                    } else {
+                        String::new()
+                    },
                     name: String::new(),
+                    pin,
+                    security_level: rec.security_level.min(9),
+                    training_mode: rec.training_mode,
+                    logged_on: rec.logged_on,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: 1,
@@ -1445,7 +1476,13 @@ impl OpenScaleApp {
             None if only_configured => {
                 let mut ids: Vec<u8> = branch_ops
                     .values()
-                    .filter(|op| !op.payroll_number.trim().is_empty())
+                    .filter(|op| {
+                        !op.payroll_number.trim().is_empty()
+                            || !op.pin.trim().is_empty()
+                            || op.security_level != 0
+                            || op.training_mode
+                            || !op.logged_on
+                    })
                     .map(|op| op.operator_id)
                     .collect();
                 ids.sort_unstable();
@@ -1457,15 +1494,30 @@ impl OpenScaleApp {
         let records: Vec<ScaleOperatorRecord> = slots
             .into_iter()
             .map(|op_id| {
-                let scale_name = branch_ops
-                    .get(&op_id)
-                    .map(|op| op.payroll_number.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("Operador {op_id}"));
-                ScaleOperatorRecord {
-                    operator_id: op_id,
-                    scale_name,
+                if let Some(op) = branch_ops.get(&op_id) {
+                    let trimmed = op.payroll_number.trim();
+                    let scale_name = if trimmed.is_empty() {
+                        format!("Operador {op_id}")
+                    } else {
+                        trimmed.to_string()
+                    };
+                    ScaleOperatorRecord {
+                        operator_id: op_id,
+                        scale_name,
+                        pin: op.pin.trim().to_string(),
+                        security_level: op.security_level.min(9),
+                        training_mode: op.training_mode,
+                        logged_on: op.logged_on,
+                    }
+                } else {
+                    ScaleOperatorRecord {
+                        operator_id: op_id,
+                        scale_name: format!("Operador {op_id}"),
+                        pin: String::new(),
+                        security_level: 0,
+                        training_mode: false,
+                        logged_on: true,
+                    }
                 }
             })
             .collect();

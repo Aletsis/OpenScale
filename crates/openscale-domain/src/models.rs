@@ -96,10 +96,18 @@ pub struct Department {
     pub meta: SyncMetadata,
 }
 
+fn default_operator_logged_on() -> bool {
+    true
+}
+
 /// Operator slot (`1..=99`) scoped to a branch (`sucursal`).
 ///
 /// On Avery Berkel XS scales, `payroll_number` is written as the scale's operator name,
 /// while `name` is an administrative field stored only in OpenScale.
+/// `pin` (0..=7 ASCII digits), `security_level` (`0..=9`), `training_mode`
+/// (`false` = Venta normal, `true` = Aprendizaje), and `logged_on`
+/// (`true` = Entra en sistema, `false` = Abandona sistema) map directly to the
+/// 32-byte XS `OPERATORS` (`CMD = 60`, `CVN = 11`) record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchOperator {
     pub id: Uuid,
@@ -107,6 +115,14 @@ pub struct BranchOperator {
     pub operator_id: u8,
     pub payroll_number: String,
     pub name: String,
+    #[serde(default)]
+    pub pin: String,
+    #[serde(default)]
+    pub security_level: u8,
+    #[serde(default)]
+    pub training_mode: bool,
+    #[serde(default = "default_operator_logged_on")]
+    pub logged_on: bool,
     pub meta: SyncMetadata,
 }
 
@@ -115,6 +131,14 @@ pub struct BranchOperator {
 pub struct ScaleOperatorRecord {
     pub operator_id: u8,
     pub scale_name: String,
+    #[serde(default)]
+    pub pin: String,
+    #[serde(default)]
+    pub security_level: u8,
+    #[serde(default)]
+    pub training_mode: bool,
+    #[serde(default = "default_operator_logged_on")]
+    pub logged_on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

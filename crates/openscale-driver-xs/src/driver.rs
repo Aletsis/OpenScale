@@ -1784,11 +1784,19 @@ mod tests {
             .upsert_operator(&ScaleOperatorRecord {
                 operator_id: 1,
                 scale_name: "10452".to_string(),
+                pin: "4296".to_string(),
+                security_level: 9,
+                training_mode: false,
+                logged_on: true,
             })
             .await
             .unwrap();
         let op1_after = driver.read_operator(1).await.unwrap().unwrap();
         assert_eq!(op1_after.scale_name, "10452");
+        assert_eq!(op1_after.pin, "4296");
+        assert_eq!(op1_after.security_level, 9);
+        assert!(!op1_after.training_mode);
+        assert!(op1_after.logged_on);
         let all_ops = driver.list_operators().await.unwrap();
         assert_eq!(all_ops.len(), 99);
         assert_eq!(all_ops[0].scale_name, "10452");

@@ -25,6 +25,8 @@ import { useEffect, useMemo, useState } from "react";
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const MAX_OPERATORS = 99;
 const MAX_SCALE_PAYROLL_LEN = 16;
+const MAX_SCALE_PIN_LEN = 7;
+const SECURITY_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 interface OperatorsViewProps {
   branches: Branch[];
@@ -33,10 +35,17 @@ interface OperatorsViewProps {
   onError: (message: string) => void;
 }
 
-interface DraftRow {
-  operator_id: number;
+interface OperatorDraftFields {
   payroll_number: string;
   name: string;
+  pin: string;
+  security_level: number;
+  training_mode: boolean;
+  logged_on: boolean;
+}
+
+interface DraftRow extends OperatorDraftFields {
+  operator_id: number;
   existing?: BranchOperator;
 }
 
@@ -45,10 +54,35 @@ type FilterMode = "all" | "configured" | "dirty";
 const INPUT_CLASS =
   "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
 
+const SELECT_COMPACT_CLASS =
+  "w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+
+function isRowConfigured(row: OperatorDraftFields): boolean {
+  return (
+    row.payroll_number.trim() !== "" ||
+    row.name.trim() !== "" ||
+    row.pin.trim() !== "" ||
+    row.security_level !== 0 ||
+    row.training_mode ||
+    !row.logged_on
+  );
+}
+
 function isRowDirty(row: DraftRow): boolean {
   const origPayroll = row.existing?.payroll_number ?? "";
   const origName = row.existing?.name ?? "";
-  return row.payroll_number.trim() !== origPayroll || row.name.trim() !== origName;
+  const origPin = row.existing?.pin ?? "";
+  const origSecurity = row.existing?.security_level ?? 0;
+  const origTraining = row.existing?.training_mode ?? false;
+  const origLoggedOn = row.existing?.logged_on ?? true;
+  return (
+    row.payroll_number.trim() !== origPayroll ||
+    row.name.trim() !== origName ||
+    row.pin.trim() !== origPin ||
+    row.security_level !== origSecurity ||
+    row.training_mode !== origTraining ||
+    row.logged_on !== origLoggedOn
+  );
 }
 
 export function OperatorsView({ branches, scales, onSuccess, onError }: OperatorsViewProps) {
@@ -56,9 +90,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "");
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
-  const [drafts, setDrafts] = useState<Record<number, { payroll_number: string; name: string }>>(
-    {},
-  );
+  const [drafts, setDrafts] = useState<Record<number, OperatorDraftFields>>({});
   const [importScaleId, setImportScaleId] = useState<string>("");
   const [syncTargetScaleId, setSyncTargetScaleId] = useState<string>("all_branch");
   const [onlyConfiguredSync, setOnlyConfiguredSync] = useState<boolean>(false);
@@ -143,6 +175,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         operator_id: id,
         payroll_number: draft ? draft.payroll_number : (existing?.payroll_number ?? ""),
         name: draft ? draft.name : (existing?.name ?? ""),
+        pin: draft ? draft.pin : (existing?.pin ?? ""),
+        security_level: draft ? draft.security_level : (existing?.security_level ?? 0),
+        training_mode: draft ? draft.training_mode : (existing?.training_mode ?? false),
+        logged_on: draft ? draft.logged_on : (existing?.logged_on ?? true),
         existing,
       });
     }
@@ -151,15 +187,12 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
 
   const dirtyRows = useMemo(() => rows.filter(isRowDirty), [rows]);
 
-  const configuredCount = useMemo(
-    () => rows.filter((r) => r.payroll_number.trim() !== "" || r.name.trim() !== "").length,
-    [rows],
-  );
+  const configuredCount = useMemo(() => rows.filter(isRowConfigured).length, [rows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
-      const configured = row.payroll_number.trim() !== "" || row.name.trim() !== "";
+      const configured = isRowConfigured(row);
       const dirty = isRowDirty(row);
       if (filterMode === "configured" && !configured) {
         return false;
@@ -170,23 +203,29 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       if (!q) {
         return true;
       }
+      const modeLabel = row.training_mode ? "aprendizaje" : "venta normal";
+      const sessionLabel = row.logged_on ? "entra en sistema" : "abandona sistema";
       return (
         String(row.operator_id).includes(q) ||
         row.payroll_number.toLowerCase().includes(q) ||
-        row.name.toLowerCase().includes(q)
+        row.name.toLowerCase().includes(q) ||
+        row.pin.toLowerCase().includes(q) ||
+        modeLabel.includes(q) ||
+        sessionLabel.includes(q)
       );
     });
   }, [rows, search, filterMode]);
 
-  const updateDraft = (
-    operatorId: number,
-    patch: Partial<{ payroll_number: string; name: string }>,
-  ) => {
+  const updateDraft = (operatorId: number, patch: Partial<OperatorDraftFields>) => {
     const existing = savedBySlot.get(operatorId);
     setDrafts((prev) => {
-      const current = prev[operatorId] ?? {
+      const current: OperatorDraftFields = prev[operatorId] ?? {
         payroll_number: existing?.payroll_number ?? "",
         name: existing?.name ?? "",
+        pin: existing?.pin ?? "",
+        security_level: existing?.security_level ?? 0,
+        training_mode: existing?.training_mode ?? false,
+        logged_on: existing?.logged_on ?? true,
       };
       return {
         ...prev,
@@ -207,7 +246,17 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       for (const row of rowsToSave) {
         const payroll = row.payroll_number.trim().slice(0, MAX_SCALE_PAYROLL_LEN);
         const name = row.name.trim();
-        if (!payroll && !name) {
+        const pin = row.pin.replace(/\D/g, "").slice(0, MAX_SCALE_PIN_LEN);
+        const securityLevel = Math.max(0, Math.min(9, Math.trunc(row.security_level)));
+        const isEmpty = !isRowConfigured({
+          payroll_number: payroll,
+          name,
+          pin,
+          security_level: securityLevel,
+          training_mode: row.training_mode,
+          logged_on: row.logged_on,
+        });
+        if (isEmpty) {
           if (row.existing) {
             toDelete.push(row.operator_id);
           }
@@ -218,6 +267,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             operator_id: row.operator_id,
             payroll_number: payroll,
             name,
+            pin,
+            security_level: securityLevel,
+            training_mode: row.training_mode,
+            logged_on: row.logged_on,
             meta: row.existing
               ? {
                   ...row.existing.meta,
@@ -393,9 +446,11 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         </div>
 
         <p className="mt-2 text-xs text-muted-foreground">
-          El <strong>Número de nómina</strong> se envía a la báscula XS como nombre del operador
-          (máx. {MAX_SCALE_PAYROLL_LEN} caracteres). El <strong>Nombre</strong> es un campo
-          administrativo guardado únicamente en OpenScale.
+          El <strong>Número de nómina</strong> (máx. {MAX_SCALE_PAYROLL_LEN} caracteres),{" "}
+          <strong>PIN</strong> (hasta {MAX_SCALE_PIN_LEN} dígitos),{" "}
+          <strong>Nivel de seguridad</strong> (0–9), <strong>Modo</strong> (Venta normal vs.
+          Aprendizaje) y <strong>Sesión</strong> (Entra/Abandona sistema) se sincronizan directo con
+          la báscula XS. El <strong>Nombre</strong> es administrativo (solo OpenScale).
         </p>
       </div>
 
@@ -548,7 +603,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             type="text"
             value={search}
             onChange={(ev) => setSearch(ev.target.value)}
-            placeholder="Buscar por #, nómina o nombre..."
+            placeholder="Buscar por #, nómina, nombre, PIN o modo..."
             className={`${INPUT_CLASS} pl-8`}
           />
         </div>
@@ -581,33 +636,56 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
 
       {/* Operators 1-99 Table */}
       <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-        <div className="max-h-[60vh] overflow-y-auto">
-          <table className="w-full border-collapse text-sm">
+        <div className="max-h-[60vh] overflow-auto">
+          <table className="w-full min-w-[980px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
               <tr className="text-left text-xs font-medium text-muted-foreground">
-                <th className="w-20 px-3 py-2.5">Op. #</th>
-                <th className="w-64 px-3 py-2.5">
-                  Número de nómina <span className="font-normal opacity-75">(en báscula)</span>
+                <th className="w-16 px-2.5 py-2.5">Op. #</th>
+                <th className="w-44 px-2.5 py-2.5">
+                  Nómina <span className="font-normal opacity-75">(báscula)</span>
                 </th>
-                <th className="px-3 py-2.5">
-                  Nombre del operador{" "}
-                  <span className="font-normal opacity-75">(solo OpenScale)</span>
+                <th className="min-w-[160px] px-2.5 py-2.5">
+                  Nombre <span className="font-normal opacity-75">(OpenScale)</span>
                 </th>
-                <th className="w-36 px-3 py-2.5">Estado</th>
-                <th className="w-28 px-3 py-2.5 text-right">Acciones</th>
+                <th
+                  className="w-28 px-2.5 py-2.5"
+                  title="Clave numérica del operador en la báscula (0 a 7 dígitos)"
+                >
+                  PIN
+                </th>
+                <th
+                  className="w-24 px-2.5 py-2.5"
+                  title="Jerarquía de permisos en la báscula (0 = básico, 9 = supervisor)"
+                >
+                  Seguridad
+                </th>
+                <th
+                  className="w-36 px-2.5 py-2.5"
+                  title="Venta normal acumula ventas reales; Aprendizaje permite practicar sin afectar totales"
+                >
+                  Modo venta
+                </th>
+                <th
+                  className="w-40 px-2.5 py-2.5"
+                  title="Estado de sesión del operador en la báscula (Entra en sistema / Abandona sistema)"
+                >
+                  Sesión
+                </th>
+                <th className="w-28 px-2.5 py-2.5">Estado</th>
+                <th className="w-20 px-2.5 py-2.5 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-muted-foreground">
                     No hay operadores que coincidan con el filtro actual.
                   </td>
                 </tr>
               ) : (
                 filteredRows.map((row) => {
                   const dirty = isRowDirty(row);
-                  const configured = row.payroll_number.trim() !== "" || row.name.trim() !== "";
+                  const configured = isRowConfigured(row);
                   return (
                     <tr
                       key={row.operator_id}
@@ -617,12 +695,12 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           : "transition-colors hover:bg-muted/40"
                       }
                     >
-                      <td className="px-3 py-2">
+                      <td className="px-2.5 py-2">
                         <span className="inline-flex h-7 w-10 items-center justify-center rounded-md bg-muted font-mono text-xs font-semibold tabular-nums">
                           {String(row.operator_id).padStart(2, "0")}
                         </span>
                       </td>
-                      <td className="px-3 py-1.5">
+                      <td className="px-2.5 py-1.5">
                         <input
                           type="text"
                           maxLength={MAX_SCALE_PAYROLL_LEN}
@@ -634,17 +712,85 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           className={`${INPUT_CLASS} font-mono`}
                         />
                       </td>
-                      <td className="px-3 py-1.5">
+                      <td className="px-2.5 py-1.5">
                         <input
                           type="text"
                           maxLength={80}
                           value={row.name}
                           onChange={(ev) => updateDraft(row.operator_id, { name: ev.target.value })}
-                          placeholder="Nombre administrativo (ej. Juan Pérez)"
+                          placeholder="Nombre administrativo"
                           className={INPUT_CLASS}
                         />
                       </td>
-                      <td className="px-3 py-1.5">
+                      <td className="px-2.5 py-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={MAX_SCALE_PIN_LEN}
+                          value={row.pin}
+                          onChange={(ev) =>
+                            updateDraft(row.operator_id, {
+                              pin: ev.target.value.replace(/\D/g, "").slice(0, MAX_SCALE_PIN_LEN),
+                            })
+                          }
+                          placeholder="Sin PIN"
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        <select
+                          value={row.security_level}
+                          onChange={(ev) =>
+                            updateDraft(row.operator_id, {
+                              security_level: Number(ev.target.value),
+                            })
+                          }
+                          className={SELECT_COMPACT_CLASS}
+                        >
+                          {SECURITY_LEVELS.map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              {lvl === 0 ? "0 (Básico)" : lvl === 9 ? "9 (Sup.)" : String(lvl)}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        <select
+                          value={row.training_mode ? "training" : "normal"}
+                          onChange={(ev) =>
+                            updateDraft(row.operator_id, {
+                              training_mode: ev.target.value === "training",
+                            })
+                          }
+                          className={`${SELECT_COMPACT_CLASS} ${
+                            row.training_mode
+                              ? "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                              : ""
+                          }`}
+                        >
+                          <option value="normal">Venta normal</option>
+                          <option value="training">Aprendizaje</option>
+                        </select>
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        <select
+                          value={row.logged_on ? "on" : "off"}
+                          onChange={(ev) =>
+                            updateDraft(row.operator_id, {
+                              logged_on: ev.target.value === "on",
+                            })
+                          }
+                          className={`${SELECT_COMPACT_CLASS} ${
+                            !row.logged_on
+                              ? "border-destructive/40 bg-destructive/5 text-destructive"
+                              : ""
+                          }`}
+                        >
+                          <option value="on">Entra en sistema</option>
+                          <option value="off">Abandona sistema</option>
+                        </select>
+                      </td>
+                      <td className="px-2.5 py-1.5">
                         {dirty ? (
                           <Badge variant="warning" className="text-[11px]">
                             Sin guardar
@@ -657,7 +803,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           <span className="text-xs text-muted-foreground">Sin asignar</span>
                         )}
                       </td>
-                      <td className="px-3 py-1.5 text-right">
+                      <td className="px-2.5 py-1.5 text-right">
                         <div className="inline-flex items-center gap-1">
                           {dirty && (
                             <Button
@@ -674,9 +820,16 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                             <Button
                               size="sm"
                               variant="ghost"
-                              title="Limpiar operador"
+                              title="Restablecer operador a valores por defecto"
                               onClick={() =>
-                                updateDraft(row.operator_id, { payroll_number: "", name: "" })
+                                updateDraft(row.operator_id, {
+                                  payroll_number: "",
+                                  name: "",
+                                  pin: "",
+                                  security_level: 0,
+                                  training_mode: false,
+                                  logged_on: true,
+                                })
                               }
                             >
                               <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />

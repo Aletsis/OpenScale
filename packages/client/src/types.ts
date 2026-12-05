@@ -45,6 +45,10 @@ export interface BranchOperator {
   operator_id: number;
   payroll_number: string;
   name: string;
+  pin: string;
+  security_level: number;
+  training_mode: boolean;
+  logged_on: boolean;
   meta: SyncMetadata;
 }
 

@@ -194,15 +194,22 @@ pub fn decode_barcode_format_read(
 
 pub const XS_OPERATOR_RECORD_LEN: usize = 32;
 pub const XS_OPERATOR_NAME_MAX_LEN: usize = 16;
+pub const XS_OPERATOR_PIN_MAX_LEN: usize = 7;
+pub const XS_OPERATOR_MAX_SECURITY_LEVEL: u8 = 9;
 pub const XS_MIN_OPERATOR_ID: u8 = 1;
 pub const XS_MAX_OPERATOR_ID: u8 = 99;
 
 /// Decodes `OPERATORS` (`CMD = 60`, `CVN = 11`, 32-byte fixed record).
 ///
-/// Layout validated on XS200 (`APP. v4.1.7.0`, `PROTOCOL 8000`):
+/// Layout validated live on XS200 (`APP. v4.1.7.0`, `PROTOCOL 8000`):
 /// - `byte[0]`: `OPID` (`1..=99`)
 /// - `bytes[1..18]`: CP1252 operator name (up to 16 chars + NUL padding)
-/// - `bytes[18..32]`: internal scale operator flags/settings (preserved on write)
+/// - `bytes[18..26]`: PIN (up to 7 ASCII digits, bit-reversed per byte + NUL padding)
+/// - `byte[26]`: reserved (`0x00`)
+/// - `byte[27]`: training mode (`0x00` = Venta normal, `0x01` = Aprendizaje)
+/// - `byte[28]`: logged on (`0x01` = Entra en sistema, `0x00` = Abandona sistema)
+/// - `byte[29]`: security level (`0..=9`)
+/// - `bytes[30..32]`: reserved (`0x00 0x00`, preserved on write)
 pub fn decode_operator_read(payload: &[u8]) -> Result<ScaleOperatorRecord, DriverError> {
     if payload.len() < 18 {
         return Err(DriverError::Protocol {
@@ -220,16 +227,41 @@ pub fn decode_operator_read(payload: &[u8]) -> Result<ScaleOperatorRecord, Drive
         });
     }
     let scale_name = decode_cp1252_zstr(&payload[1..18]);
+
+    let (pin, training_mode, logged_on, security_level) = if payload.len() >= 30 {
+        let mut pin_buf = String::with_capacity(XS_OPERATOR_PIN_MAX_LEN);
+        for &raw_byte in &payload[18..26] {
+            if raw_byte == 0 {
+                break;
+            }
+            let decoded = raw_byte.reverse_bits();
+            if decoded.is_ascii_digit() && pin_buf.len() < XS_OPERATOR_PIN_MAX_LEN {
+                pin_buf.push(char::from(decoded));
+            }
+        }
+        let training_mode = payload[27] != 0;
+        let logged_on = payload[28] != 0;
+        let security_level = payload[29].min(XS_OPERATOR_MAX_SECURITY_LEVEL);
+        (pin_buf, training_mode, logged_on, security_level)
+    } else {
+        (String::new(), false, true, 0)
+    };
+
     Ok(ScaleOperatorRecord {
         operator_id,
         scale_name,
+        pin,
+        security_level,
+        training_mode,
+        logged_on,
     })
 }
 
 /// Encodes `OPERATORS` (`CMD = 60`, `CVN = 11`, 32-byte fixed record).
 ///
-/// When `existing_raw` is provided (from a prior read), bytes `18..32` are preserved
-/// intact so scale-internal operator flags/settings are never clobbered.
+/// When `existing_raw` is provided (from a prior read), reserved bytes (`26`, `30..32`)
+/// are preserved intact while name, PIN, training mode, logged-on status, and security
+/// level are updated.
 pub fn encode_operator_write(
     op: &ScaleOperatorRecord,
     existing_raw: Option<&[u8]>,
@@ -244,14 +276,33 @@ pub fn encode_operator_write(
         });
     }
 
+    let trimmed_pin = op.pin.trim();
+    if trimmed_pin.len() > XS_OPERATOR_PIN_MAX_LEN
+        || !trimmed_pin.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS operator PIN must be 0..={XS_OPERATOR_PIN_MAX_LEN} ASCII digits"
+            ),
+        });
+    }
+
+    if op.security_level > XS_OPERATOR_MAX_SECURITY_LEVEL {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS operator security_level {} out of range (0..={XS_OPERATOR_MAX_SECURITY_LEVEL})",
+                op.security_level
+            ),
+        });
+    }
+
     let mut buf = [0u8; XS_OPERATOR_RECORD_LEN];
     if let Some(raw) = existing_raw
         && raw.len() >= XS_OPERATOR_RECORD_LEN
     {
         buf.copy_from_slice(&raw[..XS_OPERATOR_RECORD_LEN]);
-    } else {
-        // Default factory tail observed on XS200 (OPID 2..99: byte 28 = 0x01)
-        buf[28] = 0x01;
     }
 
     buf[0] = op.operator_id;
@@ -270,6 +321,15 @@ pub fn encode_operator_write(
         buf[write_pos] = b;
         write_pos += 1;
     }
+
+    buf[18..26].fill(0);
+    for (idx, b) in trimmed_pin.bytes().enumerate() {
+        buf[18 + idx] = b.reverse_bits();
+    }
+
+    buf[27] = u8::from(op.training_mode);
+    buf[28] = u8::from(op.logged_on);
+    buf[29] = op.security_level;
 
     Ok(buf)
 }
@@ -392,28 +452,53 @@ mod tests {
         assert_eq!(st_dec.text_id, 3);
         assert_eq!(st_dec.content, "GRACIAS POR SU COMPRA");
 
-        // Operator (CMD=60, CVN=11, 32-byte record preserving tail bytes)
+        // Operator (CMD=60, CVN=11, 32-byte record with PIN bit-reversal, flags, security level)
         let mut raw_op = [0u8; XS_OPERATOR_RECORD_LEN];
         raw_op[0] = 7;
         raw_op[1..11].copy_from_slice(b"Operator 7");
-        raw_op[18..22].copy_from_slice(&[0x2C, 0x4C, 0x9C, 0x6C]);
-        raw_op[28] = 0x01;
-        raw_op[29] = 0x09;
+        raw_op[18..22].copy_from_slice(&[0x2C, 0x4C, 0x9C, 0x6C]); // "4296"
+        raw_op[27] = 0x00; // Venta normal
+        raw_op[28] = 0x01; // Entra en sistema
+        raw_op[29] = 0x09; // Nivel 9
+        raw_op[30..32].copy_from_slice(&[0xAA, 0x55]); // reserved bytes preserved
         let op_dec = decode_operator_read(&raw_op).unwrap();
         assert_eq!(op_dec.operator_id, 7);
         assert_eq!(op_dec.scale_name, "Operator 7");
+        assert_eq!(op_dec.pin, "4296");
+        assert_eq!(op_dec.security_level, 9);
+        assert!(!op_dec.training_mode);
+        assert!(op_dec.logged_on);
 
         let updated = ScaleOperatorRecord {
             operator_id: 7,
             scale_name: "EMP-12345".to_string(),
+            pin: "1234567".to_string(),
+            security_level: 5,
+            training_mode: true,
+            logged_on: false,
         };
         let encoded_op = encode_operator_write(&updated, Some(&raw_op)).unwrap();
         assert_eq!(encoded_op[0], 7);
-        assert_eq!(&encoded_op[18..22], &[0x2C, 0x4C, 0x9C, 0x6C]);
-        assert_eq!(encoded_op[28], 0x01);
-        assert_eq!(encoded_op[29], 0x09);
+        assert_eq!(
+            &encoded_op[18..26],
+            &[0x8C, 0x4C, 0xCC, 0x2C, 0xAC, 0x6C, 0xEC, 0x00]
+        );
+        assert_eq!(encoded_op[27], 0x01);
+        assert_eq!(encoded_op[28], 0x00);
+        assert_eq!(encoded_op[29], 0x05);
+        assert_eq!(&encoded_op[30..32], &[0xAA, 0x55]);
         let op_roundtrip = decode_operator_read(&encoded_op).unwrap();
         assert_eq!(op_roundtrip, updated);
+
+        // Reject invalid PIN / security_level
+        let mut bad_pin = updated.clone();
+        bad_pin.pin = "12345678".to_string();
+        assert!(encode_operator_write(&bad_pin, None).is_err());
+        bad_pin.pin = "12A4".to_string();
+        assert!(encode_operator_write(&bad_pin, None).is_err());
+        let mut bad_sec = updated.clone();
+        bad_sec.security_level = 10;
+        assert!(encode_operator_write(&bad_sec, None).is_err());
     }
 
     #[test]
