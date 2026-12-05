@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use openscale_domain::{Branch, BranchCatalogMode, PluKey, SyncMetadata};
+use openscale_domain::{
+    Branch, BranchCatalogMode, BranchPluPrice, MoneyCents, PluKey, SyncMetadata,
+};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
@@ -169,6 +171,118 @@ impl BranchRepository {
         tx.commit().await?;
         Ok(keys.len())
     }
+
+    /// Lists per-branch PLU price overrides for a specific branch.
+    pub async fn list_plu_prices(
+        &self,
+        branch_id: Uuid,
+    ) -> Result<Vec<BranchPluPrice>, StorageError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT branch_id, did, plu_number, price_1_cents, price_2_cents, price_3_cents, updated_at
+            FROM branch_plu_prices
+            WHERE branch_id = ?
+            ORDER BY did ASC, plu_number ASC
+            "#,
+        )
+        .bind(branch_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(row_to_branch_plu_price).collect()
+    }
+
+    /// Lists all per-branch PLU price overrides across all active branches of a store.
+    pub async fn list_all_plu_prices(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<BranchPluPrice>, StorageError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT p.branch_id, p.did, p.plu_number, p.price_1_cents, p.price_2_cents, p.price_3_cents, p.updated_at
+            FROM branch_plu_prices p
+            INNER JOIN branches b ON b.id = p.branch_id
+            WHERE b.store_id = ? AND b.deleted_at IS NULL
+            ORDER BY p.branch_id ASC, p.did ASC, p.plu_number ASC
+            "#,
+        )
+        .bind(store_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(row_to_branch_plu_price).collect()
+    }
+
+    /// Inserts or updates a per-branch PLU price override.
+    pub async fn upsert_plu_price(&self, price: &BranchPluPrice) -> Result<(), StorageError> {
+        let updated_at = price.updated_at.to_rfc3339();
+        sqlx::query(
+            r#"
+            INSERT INTO branch_plu_prices (
+                branch_id, did, plu_number, price_1_cents, price_2_cents, price_3_cents, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(branch_id, did, plu_number) DO UPDATE SET
+                price_1_cents = excluded.price_1_cents,
+                price_2_cents = excluded.price_2_cents,
+                price_3_cents = excluded.price_3_cents,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(price.branch_id.to_string())
+        .bind(i64::from(price.key.did))
+        .bind(price.key.plu as i64)
+        .bind(price.price_1.0)
+        .bind(price.price_2.0)
+        .bind(price.price_3.0)
+        .bind(updated_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Removes a per-branch PLU price override so the branch inherits the Master Catalog price.
+    pub async fn delete_plu_price(
+        &self,
+        branch_id: Uuid,
+        key: PluKey,
+    ) -> Result<bool, StorageError> {
+        let res = sqlx::query(
+            "DELETE FROM branch_plu_prices WHERE branch_id = ? AND did = ? AND plu_number = ?",
+        )
+        .bind(branch_id.to_string())
+        .bind(i64::from(key.did))
+        .bind(key.plu as i64)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+fn row_to_branch_plu_price(row: sqlx::sqlite::SqliteRow) -> Result<BranchPluPrice, StorageError> {
+    let branch_id_str: String = row.try_get("branch_id")?;
+    let did: i64 = row.try_get("did")?;
+    let plu_number: i64 = row.try_get("plu_number")?;
+    let price_1_cents: i64 = row.try_get("price_1_cents")?;
+    let price_2_cents: i64 = row.try_get("price_2_cents")?;
+    let price_3_cents: i64 = row.try_get("price_3_cents")?;
+    let updated_at_str: String = row.try_get("updated_at")?;
+
+    let key =
+        PluKey::new(did as u32, plu_number as u64).map_err(|_| StorageError::InvalidEnumValue {
+            column: "plu_number",
+            value: format!("{did}:{plu_number}"),
+        })?;
+
+    Ok(BranchPluPrice {
+        branch_id: Uuid::parse_str(&branch_id_str)?,
+        key,
+        price_1: MoneyCents(price_1_cents),
+        price_2: MoneyCents(price_2_cents),
+        price_3: MoneyCents(price_3_cents),
+        updated_at: DateTime::parse_from_rfc3339(&updated_at_str)?.with_timezone(&Utc),
+    })
 }
 
 fn catalog_mode_to_str(mode: BranchCatalogMode) -> &'static str {
@@ -245,6 +359,29 @@ mod tests {
         let keys = vec![PluKey::new(1, 100).unwrap(), PluKey::new(2, 200).unwrap()];
         assert_eq!(repo.set_plu_keys(branch.id, &keys).await.unwrap(), 2);
         assert_eq!(repo.list_plu_keys(branch.id).await.unwrap(), keys);
+
+        let override_price = BranchPluPrice {
+            branch_id: branch.id,
+            key: keys[0],
+            price_1: MoneyCents(9950),
+            price_2: MoneyCents(8950),
+            price_3: MoneyCents(0),
+            updated_at: Utc::now(),
+        };
+        repo.upsert_plu_price(&override_price).await.unwrap();
+        let listed_prices = repo.list_plu_prices(branch.id).await.unwrap();
+        assert_eq!(listed_prices.len(), 1);
+        assert_eq!(listed_prices[0].price_1, MoneyCents(9950));
+        assert_eq!(listed_prices[0].price_2, MoneyCents(8950));
+        assert_eq!(
+            repo.list_all_plu_prices(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(repo.delete_plu_price(branch.id, keys[0]).await.unwrap());
+        assert!(repo.list_plu_prices(branch.id).await.unwrap().is_empty());
 
         assert!(
             repo.soft_delete(DEFAULT_LOCAL_STORE_ID, branch.id)

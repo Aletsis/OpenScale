@@ -15,8 +15,9 @@ use openscale_app::{
     default_user_data_dir, inspect_installation_with_fallback, record_installation_with_fallback,
 };
 use openscale_domain::{
-    BarcodeFormat, Branch, BranchOperator, Department, LabelFormat, Plu, PluKey, SalesSnapshot,
-    Scale, ScaleSalesReport, StoredText, Tare, TaxRate,
+    BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, LabelFormat, MoneyCents,
+    Plu, PluKey, SalesSnapshot, Scale, ScalePluSyncState, ScaleSalesReport, StoredText, Tare,
+    TaxRate,
 };
 use openscale_driver::{DiscoveredScale, DriverError, LcdFrame, ScaleDriver};
 use openscale_driver_xs::{
@@ -414,6 +415,61 @@ async fn set_branch_plu_keys(
 }
 
 #[tauri::command]
+async fn list_branch_plu_prices(
+    state: State<'_, DesktopState>,
+    branch_id: Option<Uuid>,
+) -> Result<Vec<BranchPluPrice>, String> {
+    let ctx = format!("branch_id={branch_id:?}");
+    state
+        .app
+        .list_branch_plu_prices(branch_id)
+        .await
+        .map_err(|e| log_cmd_err("list_branch_plu_prices", &ctx, e))
+}
+
+#[tauri::command]
+async fn set_branch_plu_price(
+    state: State<'_, DesktopState>,
+    branch_id: Uuid,
+    key: PluKey,
+    price_1: MoneyCents,
+    price_2: MoneyCents,
+    price_3: MoneyCents,
+) -> Result<BranchPluPrice, String> {
+    let ctx = format!("branch_id={branch_id} key={}:{}", key.did, key.plu);
+    state
+        .app
+        .set_branch_plu_price(branch_id, key, price_1, price_2, price_3)
+        .await
+        .map_err(|e| log_cmd_err("set_branch_plu_price", &ctx, e))
+}
+
+#[tauri::command]
+async fn delete_branch_plu_price(
+    state: State<'_, DesktopState>,
+    branch_id: Uuid,
+    key: PluKey,
+) -> Result<bool, String> {
+    let ctx = format!("branch_id={branch_id} key={}:{}", key.did, key.plu);
+    state
+        .app
+        .delete_branch_plu_price(branch_id, key)
+        .await
+        .map_err(|e| log_cmd_err("delete_branch_plu_price", &ctx, e))
+}
+
+#[tauri::command]
+async fn list_scale_plu_sync_states(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<ScalePluSyncState>, String> {
+    state
+        .app
+        .list_scale_plu_sync_states()
+        .await
+        .map_err(|e| log_cmd_err("list_scale_plu_sync_states", "", e))
+}
+
+#[tauri::command]
 async fn list_scales(state: State<'_, DesktopState>) -> Result<Vec<Scale>, String> {
     state
         .app
@@ -702,10 +758,7 @@ async fn retry_scale_pending_sync(
 }
 
 #[tauri::command]
-async fn dismiss_sync_item(
-    state: State<'_, DesktopState>,
-    item_id: Uuid,
-) -> Result<bool, String> {
+async fn dismiss_sync_item(state: State<'_, DesktopState>, item_id: Uuid) -> Result<bool, String> {
     let ctx = format!("item_id={item_id}");
     state
         .app
@@ -720,15 +773,16 @@ async fn apply_price_changes(
     items: Vec<PriceChangeItem>,
     target_scale_ids: Vec<Uuid>,
     send_immediately: bool,
+    branch_id: Option<Uuid>,
 ) -> Result<PriceChangeReport, String> {
     let ctx = format!(
-        "items={} target_scales={} send_immediately={send_immediately}",
+        "items={} target_scales={} send_immediately={send_immediately} branch_id={branch_id:?}",
         items.len(),
         target_scale_ids.len()
     );
     state
         .app
-        .apply_price_changes(items, target_scale_ids, send_immediately)
+        .apply_price_changes(items, target_scale_ids, send_immediately, branch_id)
         .await
         .map_err(|e| log_cmd_err("apply_price_changes", &ctx, e))
 }
@@ -1492,6 +1546,10 @@ pub fn run() {
             delete_branch,
             list_branch_plu_keys,
             set_branch_plu_keys,
+            list_branch_plu_prices,
+            set_branch_plu_price,
+            delete_branch_plu_price,
+            list_scale_plu_sync_states,
             list_branch_operators,
             upsert_branch_operator,
             upsert_branch_operators_batch,

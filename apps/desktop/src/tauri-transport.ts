@@ -1,5 +1,6 @@
 import type {
   Branch,
+  BranchPluPrice,
   DeltaSyncPreview,
   DiscoveredScale,
   DiscoveredScaleMatch,
@@ -16,6 +17,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScalePluSyncState,
   SyncJobItemRecord,
   SyncJobRecord,
   SyncMode,
@@ -47,6 +49,34 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   setBranchPluKeys(branchId: string, keys: PluKey[]): Promise<number> {
     return invoke<number>("set_branch_plu_keys", { branchId, keys });
+  }
+
+  listBranchPluPrices(branchId?: string | null): Promise<BranchPluPrice[]> {
+    return invoke<BranchPluPrice[]>("list_branch_plu_prices", { branchId: branchId ?? null });
+  }
+
+  setBranchPluPrice(
+    branchId: string,
+    key: PluKey,
+    price1: number,
+    price2: number,
+    price3: number,
+  ): Promise<BranchPluPrice> {
+    return invoke<BranchPluPrice>("set_branch_plu_price", {
+      branchId,
+      key,
+      price1,
+      price2,
+      price3,
+    });
+  }
+
+  deleteBranchPluPrice(branchId: string, key: PluKey): Promise<boolean> {
+    return invoke<boolean>("delete_branch_plu_price", { branchId, key });
+  }
+
+  listScalePluSyncStates(): Promise<ScalePluSyncState[]> {
+    return invoke<ScalePluSyncState[]>("list_scale_plu_sync_states");
   }
 
   discoverScales(): Promise<DiscoveredScale[]> {
@@ -157,11 +187,13 @@ export class TauriIpcTransport implements OpenScaleTransport {
     items: PriceChangeItem[],
     targetScaleIds: string[],
     sendImmediately: boolean,
+    branchId?: string | null,
   ): Promise<PriceChangeReport> {
     return invoke<PriceChangeReport>("apply_price_changes", {
       items,
       targetScaleIds,
       sendImmediately,
+      branchId: branchId ?? null,
     });
   }
 

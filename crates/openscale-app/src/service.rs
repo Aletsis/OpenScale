@@ -4,9 +4,9 @@ use std::time::Duration;
 use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    AuditLog, BarcodeFormat, Branch, BranchOperator, Department, LabelFormat, MoneyCents, Plu,
-    PluKey, SalesSnapshot, Scale, ScaleFamily, ScaleOperatorRecord, ScaleSalesReport, StoredText,
-    SyncMetadata, Tare, TaxRate,
+    AuditLog, BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, LabelFormat,
+    MoneyCents, Plu, PluKey, SalesSnapshot, Scale, ScaleFamily, ScaleOperatorRecord,
+    ScalePluSyncState, ScaleSalesReport, StoredText, SyncMetadata, Tare, TaxRate,
 };
 use openscale_driver::DiscoveredScale;
 use openscale_storage::repos::{
@@ -291,6 +291,49 @@ impl OpenScaleApp {
         Ok(self.branch_repo().set_plu_keys(branch_id, &keys).await?)
     }
 
+    pub async fn list_branch_plu_prices(
+        &self,
+        branch_id: Option<Uuid>,
+    ) -> Result<Vec<BranchPluPrice>, AppError> {
+        let repo = self.branch_repo();
+        match branch_id {
+            Some(bid) => Ok(repo.list_plu_prices(bid).await?),
+            None => Ok(repo.list_all_plu_prices(self.store_id).await?),
+        }
+    }
+
+    pub async fn set_branch_plu_price(
+        &self,
+        branch_id: Uuid,
+        key: PluKey,
+        price_1: MoneyCents,
+        price_2: MoneyCents,
+        price_3: MoneyCents,
+    ) -> Result<BranchPluPrice, AppError> {
+        let record = BranchPluPrice {
+            branch_id,
+            key,
+            price_1,
+            price_2,
+            price_3,
+            updated_at: Utc::now(),
+        };
+        self.branch_repo().upsert_plu_price(&record).await?;
+        Ok(record)
+    }
+
+    pub async fn delete_branch_plu_price(
+        &self,
+        branch_id: Uuid,
+        key: PluKey,
+    ) -> Result<bool, AppError> {
+        Ok(self.branch_repo().delete_plu_price(branch_id, key).await?)
+    }
+
+    pub async fn list_scale_plu_sync_states(&self) -> Result<Vec<ScalePluSyncState>, AppError> {
+        self.sync.list_scale_plu_sync_states(self.store_id).await
+    }
+
     pub async fn list_scales(&self) -> Result<Vec<Scale>, AppError> {
         Ok(self.scale_repo().list_active(self.store_id).await?)
     }
@@ -450,62 +493,136 @@ impl OpenScaleApp {
         Ok(self.sync_job_repo().dismiss_item(item_id).await?)
     }
 
-    /// Updates global Master Catalog prices (P1/P2/P3) for the given PLUs, records an audit entry,
-    /// and optionally pushes fast `CHANGE_PRICE` (`CMD 5` on XS / `READONE+WRITE` on XTi) directly
-    /// to each selected scale whose branch includes that PLU.
+    /// Updates global Master Catalog prices (when `branch_id` is `None`) or per-branch price
+    /// overrides (when `branch_id` is `Some`), records an audit entry, and optionally pushes fast
+    /// `CHANGE_PRICE` (`CMD 5` on XS / `READONE+WRITE` on XTi) directly to each selected scale
+    /// whose branch includes that PLU.
     pub async fn apply_price_changes(
         &self,
         items: Vec<PriceChangeItem>,
         target_scale_ids: Vec<Uuid>,
         send_immediately: bool,
+        branch_id: Option<Uuid>,
     ) -> Result<PriceChangeReport, AppError> {
         let plu_repo = self.plu_repo();
+        let branch_repo = self.branch_repo();
         let now = Utc::now();
         let mut updated_records: Vec<(Plu, String)> = Vec::new();
+
+        let existing_branch_overrides: HashMap<PluKey, BranchPluPrice> = match branch_id {
+            Some(bid) => branch_repo
+                .list_plu_prices(bid)
+                .await?
+                .into_iter()
+                .map(|p| (p.key, p))
+                .collect(),
+            None => HashMap::new(),
+        };
 
         for item in &items {
             let Some(mut plu) = plu_repo.get_by_key(self.store_id, item.key).await? else {
                 continue;
             };
-            let prev_hash = plu.delta_hash.clone();
-            let prev_p1 = plu.price_1.0;
 
-            plu.price_1 = item.price_1;
-            if let Some(p2) = item.price_2 {
-                plu.price_2 = p2;
+            if let Some(bid) = branch_id {
+                let mut prev_effective = plu.clone();
+                if let Some(ov) = existing_branch_overrides.get(&item.key) {
+                    prev_effective.price_1 = ov.price_1;
+                    prev_effective.price_2 = ov.price_2;
+                    prev_effective.price_3 = ov.price_3;
+                    prev_effective.delta_hash = prev_effective.compute_delta_hash();
+                }
+                let prev_hash = prev_effective.delta_hash.clone();
+                let prev_p1 = prev_effective.price_1.0;
+
+                let new_p1 = item.price_1;
+                let new_p2 = item.price_2.unwrap_or(prev_effective.price_2);
+                let new_p3 = item.price_3.unwrap_or(prev_effective.price_3);
+
+                branch_repo
+                    .upsert_plu_price(&BranchPluPrice {
+                        branch_id: bid,
+                        key: item.key,
+                        price_1: new_p1,
+                        price_2: new_p2,
+                        price_3: new_p3,
+                        updated_at: now,
+                    })
+                    .await?;
+
+                plu.price_1 = new_p1;
+                plu.price_2 = new_p2;
+                plu.price_3 = new_p3;
+                plu.delta_hash = plu.compute_delta_hash();
+
+                let _ = self
+                    .audit_repo()
+                    .record(&AuditLog {
+                        id: new_id(),
+                        store_id: self.store_id,
+                        actor_id: None,
+                        actor_name: "local".to_string(),
+                        action: "price_change".to_string(),
+                        target_type: "branch_plu".to_string(),
+                        target_id: Some(format!("{}:{}:{}", bid, plu.key.did, plu.key.plu)),
+                        details_json: Some(
+                            serde_json::json!({
+                                "scope": "branch",
+                                "branch_id": bid.to_string(),
+                                "previous_price_1": prev_p1,
+                                "new_price_1": plu.price_1.0,
+                                "new_price_2": plu.price_2.0,
+                                "new_price_3": plu.price_3.0,
+                            })
+                            .to_string(),
+                        ),
+                        created_at: now,
+                    })
+                    .await;
+
+                updated_records.push((plu, prev_hash));
+            } else {
+                let prev_hash = plu.delta_hash.clone();
+                let prev_p1 = plu.price_1.0;
+
+                plu.price_1 = item.price_1;
+                if let Some(p2) = item.price_2 {
+                    plu.price_2 = p2;
+                }
+                if let Some(p3) = item.price_3 {
+                    plu.price_3 = p3;
+                }
+                plu.delta_hash = plu.compute_delta_hash();
+                plu.meta.sync_version += 1;
+                plu.meta.updated_at = now;
+                plu_repo.upsert(&plu).await?;
+
+                let _ = self
+                    .audit_repo()
+                    .record(&AuditLog {
+                        id: new_id(),
+                        store_id: self.store_id,
+                        actor_id: None,
+                        actor_name: "local".to_string(),
+                        action: "price_change".to_string(),
+                        target_type: "plu".to_string(),
+                        target_id: Some(format!("{}:{}", plu.key.did, plu.key.plu)),
+                        details_json: Some(
+                            serde_json::json!({
+                                "scope": "global",
+                                "previous_price_1": prev_p1,
+                                "new_price_1": plu.price_1.0,
+                                "new_price_2": plu.price_2.0,
+                                "new_price_3": plu.price_3.0,
+                            })
+                            .to_string(),
+                        ),
+                        created_at: now,
+                    })
+                    .await;
+
+                updated_records.push((plu, prev_hash));
             }
-            if let Some(p3) = item.price_3 {
-                plu.price_3 = p3;
-            }
-            plu.delta_hash = plu.compute_delta_hash();
-            plu.meta.sync_version += 1;
-            plu.meta.updated_at = now;
-            plu_repo.upsert(&plu).await?;
-
-            let _ = self
-                .audit_repo()
-                .record(&AuditLog {
-                    id: new_id(),
-                    store_id: self.store_id,
-                    actor_id: None,
-                    actor_name: "local".to_string(),
-                    action: "price_change".to_string(),
-                    target_type: "plu".to_string(),
-                    target_id: Some(format!("{}:{}", plu.key.did, plu.key.plu)),
-                    details_json: Some(
-                        serde_json::json!({
-                            "previous_price_1": prev_p1,
-                            "new_price_1": plu.price_1.0,
-                            "new_price_2": plu.price_2.0,
-                            "new_price_3": plu.price_3.0,
-                        })
-                        .to_string(),
-                    ),
-                    created_at: now,
-                })
-                .await;
-
-            updated_records.push((plu, prev_hash));
         }
 
         let mut scale_results = Vec::new();
@@ -536,13 +653,13 @@ impl OpenScaleApp {
                 let records = std::sync::Arc::clone(&shared_records);
                 join_set.spawn(async move {
                     let job_repo = app.sync_job_repo();
-                    let allowed_keys: std::collections::HashSet<PluKey> = app
+                    let effective_map: HashMap<PluKey, Plu> = app
                         .sync
                         .effective_catalog_for_scale(app.store_id, scale_id)
                         .await
                         .unwrap_or_default()
                         .into_iter()
-                        .map(|p| p.key)
+                        .map(|p| (p.key, p))
                         .collect();
 
                     let handle = match app.scales.get(scale_id).await {
@@ -552,7 +669,7 @@ impl OpenScaleApp {
                             let (error_kind, retryable) = classify_sync_error(&err);
                             let mut failures = Vec::new();
                             for (plu, _) in records.iter() {
-                                if !allowed_keys.contains(&plu.key) {
+                                if !effective_map.contains_key(&plu.key) {
                                     continue;
                                 }
                                 let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
@@ -608,10 +725,10 @@ impl OpenScaleApp {
                     let mut scale_unreachable_reason: Option<String> = None;
 
                     for (plu, prev_hash) in records.iter() {
-                        if !allowed_keys.contains(&plu.key) {
+                        let Some(eff_plu) = effective_map.get(&plu.key) else {
                             continue;
-                        }
-                        let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
+                        };
+                        let entity_key = format!("{}:{}", eff_plu.key.did, eff_plu.key.plu);
 
                         if let Some(ref offline_reason) = scale_unreachable_reason {
                             let _ = job_repo
@@ -645,10 +762,10 @@ impl OpenScaleApp {
 
                         let res = match handle
                             .change_price(
-                                plu.key,
-                                plu.price_1,
-                                Some(plu.price_2),
-                                Some(plu.price_3),
+                                eff_plu.key,
+                                eff_plu.price_1,
+                                Some(eff_plu.price_2),
+                                Some(eff_plu.price_3),
                             )
                             .await
                         {
@@ -659,10 +776,10 @@ impl OpenScaleApp {
                                 } else {
                                     handle
                                         .change_price(
-                                            plu.key,
-                                            plu.price_1,
-                                            Some(plu.price_2),
-                                            Some(plu.price_3),
+                                            eff_plu.key,
+                                            eff_plu.price_1,
+                                            Some(eff_plu.price_2),
+                                            Some(eff_plu.price_3),
                                         )
                                         .await
                                 }
@@ -676,9 +793,10 @@ impl OpenScaleApp {
                                     .sync
                                     .record_plu_checksum_if_synced(
                                         scale_id,
-                                        plu.key,
+                                        eff_plu.key,
                                         prev_hash,
-                                        &plu.delta_hash,
+                                        &eff_plu.delta_hash,
+                                        (eff_plu.price_1, eff_plu.price_2, eff_plu.price_3),
                                     )
                                     .await;
                                 let _ = job_repo

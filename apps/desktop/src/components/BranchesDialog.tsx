@@ -96,7 +96,7 @@ export function BranchesDialog({
       open={open}
       onClose={onClose}
       title="Sucursales de Básculas"
-      description="Administra las sucursales. Todas comparten los mismos precios globales, pero cada sucursal puede manejar un catálogo distinto de PLUs."
+      description="Administra las sucursales. Cada sucursal puede manejar un catálogo distinto de PLUs y precios propios opcionales."
       size="lg"
       closeLabel="Cerrar"
     >

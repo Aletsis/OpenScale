@@ -1728,3 +1728,162 @@ async fn sync_scales_batch_runs_in_parallel_and_isolates_offline_scales() {
     app.scales.unregister(online_id).await;
     app.scales.unregister(offline_id).await;
 }
+
+#[tokio::test]
+async fn per_branch_price_override_and_partial_send_visibility() {
+    use openscale_app::PriceChangeItem;
+    use openscale_domain::{Branch, BranchCatalogMode};
+
+    let db = Database::connect_in_memory().await.unwrap();
+    let app = OpenScaleApp::new(db);
+
+    // Create two branches: Norte and Sur
+    let branch_norte = Branch {
+        id: new_id(),
+        code: "NTE".to_string(),
+        name: "Sucursal Norte".to_string(),
+        address: None,
+        notes: None,
+        catalog_mode: BranchCatalogMode::All,
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    let branch_sur = Branch {
+        id: new_id(),
+        code: "SUR".to_string(),
+        name: "Sucursal Sur".to_string(),
+        address: None,
+        notes: None,
+        catalog_mode: BranchCatalogMode::All,
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    app.upsert_branch(branch_norte.clone()).await.unwrap();
+    app.upsert_branch(branch_sur.clone()).await.unwrap();
+
+    let scale_n1 = new_id();
+    let scale_n2 = new_id();
+    let scale_s1 = new_id();
+
+    for (id, name, ip, branch_id) in [
+        (scale_n1, "Norte 1", "192.168.10.1", Some(branch_norte.id)),
+        (scale_n2, "Norte 2", "192.168.10.2", Some(branch_norte.id)),
+        (scale_s1, "Sur 1", "192.168.10.3", Some(branch_sur.id)),
+    ] {
+        app.scale_repo()
+            .upsert(&Scale {
+                id,
+                name: name.to_string(),
+                family: ScaleFamily::AveryBerkelXs,
+                ip_address: ip.to_string(),
+                data_port: 3001,
+                service_port: Some(28822),
+                branch_id,
+                group_id: None,
+                model: None,
+                serial_number: Some(format!("SN-{name}")),
+                mac_address: None,
+                firmware_version: None,
+                status: ScaleStatus::Online,
+                last_seen_at: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        let st = Arc::new(Mutex::new(OutboxTestState {
+            reachable: true,
+            ..Default::default()
+        }));
+        app.scales
+            .register_driver(id, Box::new(OutboxTestDriver { state: st }))
+            .await;
+    }
+
+    // Create global PLU at $10.00 (1000 cents) and sync all 3 scales initially
+    let plu = sample_plu(101, "QUESO PANELA", 1000);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    app.sync_scales_batch(vec![scale_n1, scale_n2, scale_s1], SyncMode::Full, false)
+        .await
+        .unwrap();
+
+    // Verify all 3 scales recorded synced_price_1 == 1000
+    let states_before = app.list_scale_plu_sync_states().await.unwrap();
+    assert_eq!(states_before.len(), 3);
+    assert!(
+        states_before
+            .iter()
+            .all(|s| s.synced_price_1 == Some(MoneyCents(1000)))
+    );
+
+    // Apply a per-branch price override of $12.50 ONLY to Norte, and send partially ONLY to scale_n1
+    let report = app
+        .apply_price_changes(
+            vec![PriceChangeItem {
+                key: plu.key,
+                price_1: MoneyCents(1250),
+                price_2: None,
+                price_3: None,
+            }],
+            vec![scale_n1],
+            true,
+            Some(branch_norte.id),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.updated_catalog, 1);
+    assert_eq!(report.scale_results.len(), 1);
+    assert_eq!(report.scale_results[0].updated, 1);
+
+    // Global Master Catalog price MUST remain $10.00
+    let global_plu = app.get_plu(plu.key).await.unwrap().unwrap();
+    assert_eq!(global_plu.price_1, MoneyCents(1000));
+
+    // Branch Norte has override $12.50; Branch Sur has none
+    let norte_prices = app
+        .list_branch_plu_prices(Some(branch_norte.id))
+        .await
+        .unwrap();
+    assert_eq!(norte_prices.len(), 1);
+    assert_eq!(norte_prices[0].price_1, MoneyCents(1250));
+    assert!(
+        app.list_branch_plu_prices(Some(branch_sur.id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Partial send visibility:
+    // - scale_n1 has synced_price_1 == 1250
+    // - scale_n2 STILL has synced_price_1 == 1000 (drifted vs Norte's 1250!)
+    // - scale_s1 has synced_price_1 == 1000 (synced with Sur's global 1000)
+    let states_after = app.list_scale_plu_sync_states().await.unwrap();
+    let by_scale: std::collections::HashMap<_, _> =
+        states_after.into_iter().map(|s| (s.scale_id, s)).collect();
+    assert_eq!(by_scale[&scale_n1].synced_price_1, Some(MoneyCents(1250)));
+    assert_eq!(by_scale[&scale_n2].synced_price_1, Some(MoneyCents(1000)));
+    assert_eq!(by_scale[&scale_s1].synced_price_1, Some(MoneyCents(1000)));
+
+    // Delta preview confirms:
+    // - scale_n1: 0 modified
+    // - scale_n2: 1 modified with effective price 1250
+    // - scale_s1: 0 modified
+    let prev_n1 = app.preview_delta_sync(scale_n1).await.unwrap();
+    let prev_n2 = app.preview_delta_sync(scale_n2).await.unwrap();
+    let prev_s1 = app.preview_delta_sync(scale_s1).await.unwrap();
+    assert!(prev_n1.modified_plus.is_empty());
+    assert_eq!(prev_n2.modified_plus.len(), 1);
+    assert_eq!(prev_n2.modified_plus[0].price_1, MoneyCents(1250));
+    assert!(prev_s1.modified_plus.is_empty());
+
+    // Now sync scale_n2 and verify it catches up to 1250
+    let sync_n2 = app.sync_scale(scale_n2, SyncMode::Delta).await.unwrap();
+    assert_eq!(sync_n2.sent_plus, 1);
+    let states_final = app.list_scale_plu_sync_states().await.unwrap();
+    let n2_final = states_final
+        .iter()
+        .find(|s| s.scale_id == scale_n2)
+        .unwrap();
+    assert_eq!(n2_final.synced_price_1, Some(MoneyCents(1250)));
+
+    app.scales.unregister(scale_n1).await;
+    app.scales.unregister(scale_n2).await;
+    app.scales.unregister(scale_s1).await;
+}

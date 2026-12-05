@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use openscale_domain::types::new_id;
-use openscale_domain::{BranchCatalogMode, Plu, PluKey};
+use openscale_domain::{
+    BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, ScalePluSyncState,
+};
 use openscale_storage::Database;
 use openscale_storage::repos::{
     BranchRepository, PluRepository, ScaleRepository, SyncJobItemRecord, SyncJobRecord,
@@ -139,8 +141,14 @@ impl SyncEngine {
 
         for plu in &remote_plus {
             plu_repo.upsert(plu).await?;
-            self.record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
-                .await?;
+            self.record_checksum(
+                scale_id,
+                plu.key,
+                &plu.delta_hash,
+                Some((plu.price_1, plu.price_2, plu.price_3)),
+                &now,
+            )
+            .await?;
             imported += 1;
         }
 
@@ -148,7 +156,7 @@ impl SyncEngine {
     }
 
     /// Resolves the effective PLU catalog for a scale, applying its branch's `catalog_mode`
-    /// while keeping global Master Catalog prices identical across all branches.
+    /// and any per-branch price overrides from `branch_plu_prices` (recomputing `delta_hash`).
     pub async fn effective_catalog_for_scale(
         &self,
         store_id: Uuid,
@@ -170,19 +178,136 @@ impl SyncEngine {
             return Ok(all_plus);
         };
 
-        if branch.catalog_mode == BranchCatalogMode::All {
-            return Ok(all_plus);
-        }
-
-        let allowed: HashSet<PluKey> = branch_repo
-            .list_plu_keys(branch_id)
+        let price_overrides: HashMap<PluKey, BranchPluPrice> = branch_repo
+            .list_plu_prices(branch_id)
             .await?
             .into_iter()
+            .map(|p| (p.key, p))
             .collect();
-        Ok(all_plus
+
+        let filtered: Vec<Plu> = if branch.catalog_mode == BranchCatalogMode::All {
+            all_plus
+        } else {
+            let allowed: HashSet<PluKey> = branch_repo
+                .list_plu_keys(branch_id)
+                .await?
+                .into_iter()
+                .collect();
+            all_plus
+                .into_iter()
+                .filter(|plu| allowed.contains(&plu.key))
+                .collect()
+        };
+
+        if price_overrides.is_empty() {
+            return Ok(filtered);
+        }
+
+        Ok(filtered
             .into_iter()
-            .filter(|plu| allowed.contains(&plu.key))
+            .map(|mut plu| {
+                if let Some(ov) = price_overrides.get(&plu.key) {
+                    plu.price_1 = ov.price_1;
+                    plu.price_2 = ov.price_2;
+                    plu.price_3 = ov.price_3;
+                    plu.delta_hash = plu.compute_delta_hash();
+                }
+                plu
+            })
             .collect())
+    }
+
+    /// Resolves a single PLU with the scale's branch price override applied (if any).
+    pub async fn effective_plu_for_scale(
+        &self,
+        store_id: Uuid,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<Option<Plu>, AppError> {
+        let plu_repo = PluRepository::new(self.db.pool().clone());
+        let Some(mut plu) = plu_repo.get_by_key(store_id, key).await? else {
+            return Ok(None);
+        };
+
+        let scale_repo = ScaleRepository::new(self.db.pool().clone());
+        if let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await?
+            && let Some(branch_id) = scale.branch_id
+        {
+            let branch_repo = BranchRepository::new(self.db.pool().clone());
+            if let Some(ov) = branch_repo
+                .list_plu_prices(branch_id)
+                .await?
+                .into_iter()
+                .find(|p| p.key == key)
+            {
+                plu.price_1 = ov.price_1;
+                plu.price_2 = ov.price_2;
+                plu.price_3 = ov.price_3;
+                plu.delta_hash = plu.compute_delta_hash();
+            }
+        }
+
+        Ok(Some(plu))
+    }
+
+    /// Returns all recorded per-scale PLU sync states (hash + last synced prices) for active scales.
+    pub async fn list_scale_plu_sync_states(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<ScalePluSyncState>, AppError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                c.scale_id,
+                c.did,
+                c.plu_number,
+                c.delta_hash,
+                c.synced_price_1_cents,
+                c.synced_price_2_cents,
+                c.synced_price_3_cents,
+                c.synced_at
+            FROM scale_plu_checksums c
+            INNER JOIN scales s ON s.id = c.scale_id
+            WHERE s.store_id = ? AND s.deleted_at IS NULL
+            ORDER BY c.scale_id ASC, c.did ASC, c.plu_number ASC
+            "#,
+        )
+        .bind(store_id.to_string())
+        .fetch_all(self.db.pool())
+        .await?;
+
+        let mut states = Vec::with_capacity(rows.len());
+        for row in rows {
+            let scale_id_str: String = row.try_get("scale_id")?;
+            let did: i64 = row.try_get("did")?;
+            let plu_number: i64 = row.try_get("plu_number")?;
+            let delta_hash: String = row.try_get("delta_hash")?;
+            let p1: Option<i64> = row.try_get("synced_price_1_cents")?;
+            let p2: Option<i64> = row.try_get("synced_price_2_cents")?;
+            let p3: Option<i64> = row.try_get("synced_price_3_cents")?;
+            let synced_at_str: String = row.try_get("synced_at")?;
+
+            let Ok(scale_id) = Uuid::parse_str(&scale_id_str) else {
+                continue;
+            };
+            let Ok(key) = PluKey::new(did as u32, plu_number as u64) else {
+                continue;
+            };
+            let Ok(synced_at) = DateTime::parse_from_rfc3339(&synced_at_str) else {
+                continue;
+            };
+
+            states.push(ScalePluSyncState {
+                scale_id,
+                key,
+                delta_hash,
+                synced_price_1: p1.map(MoneyCents),
+                synced_price_2: p2.map(MoneyCents),
+                synced_price_3: p3.map(MoneyCents),
+                synced_at: synced_at.with_timezone(&Utc),
+            });
+        }
+        Ok(states)
     }
 
     /// Previews which PLUs are new, modified, or removed for a specific scale before sending.
@@ -351,8 +476,14 @@ impl SyncEngine {
 
             match upsert_res {
                 Ok(()) => {
-                    self.record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
-                        .await?;
+                    self.record_checksum(
+                        scale_id,
+                        plu.key,
+                        &plu.delta_hash,
+                        Some((plu.price_1, plu.price_2, plu.price_3)),
+                        &now,
+                    )
+                    .await?;
                     let _ = job_repo
                         .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
                         .await;
@@ -587,7 +718,6 @@ impl SyncEngine {
         }
 
         let handle = self.scales.get(scale_id).await?;
-        let plu_repo = PluRepository::new(self.db.pool().clone());
         let now = Utc::now().to_rfc3339();
         let job_id = new_id();
 
@@ -698,7 +828,10 @@ impl SyncEngine {
                     }
                 }
                 "price_change" => {
-                    let Some(plu) = plu_repo.get_by_key(store_id, key).await? else {
+                    let Some(plu) = self
+                        .effective_plu_for_scale(store_id, scale_id, key)
+                        .await?
+                    else {
                         let _ = job_repo
                             .update_item_retry_result(item.id, "sent", None, None, false)
                             .await;
@@ -735,7 +868,13 @@ impl SyncEngine {
                     match res {
                         Ok(()) => {
                             let _ = self
-                                .record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
+                                .record_checksum(
+                                    scale_id,
+                                    plu.key,
+                                    &plu.delta_hash,
+                                    Some((plu.price_1, plu.price_2, plu.price_3)),
+                                    &now,
+                                )
                                 .await;
                             let _ = job_repo
                                 .update_item_retry_result(item.id, "sent", None, None, false)
@@ -775,7 +914,10 @@ impl SyncEngine {
                     }
                 }
                 _ => {
-                    let Some(plu) = plu_repo.get_by_key(store_id, key).await? else {
+                    let Some(plu) = self
+                        .effective_plu_for_scale(store_id, scale_id, key)
+                        .await?
+                    else {
                         let _ = job_repo
                             .update_item_retry_result(item.id, "sent", None, None, false)
                             .await;
@@ -795,8 +937,14 @@ impl SyncEngine {
 
                     match res {
                         Ok(()) => {
-                            self.record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
-                                .await?;
+                            self.record_checksum(
+                                scale_id,
+                                plu.key,
+                                &plu.delta_hash,
+                                Some((plu.price_1, plu.price_2, plu.price_3)),
+                                &now,
+                            )
+                            .await?;
                             let _ = job_repo
                                 .update_item_retry_result(item.id, "sent", None, None, false)
                                 .await;
@@ -874,12 +1022,17 @@ impl SyncEngine {
         key: PluKey,
         previous_hash: &str,
         new_hash: &str,
+        synced_prices: (MoneyCents, MoneyCents, MoneyCents),
     ) -> Result<(), AppError> {
         let existing = self.load_checksums(scale_id).await?;
-        if existing.get(&key).is_some_and(|h| h == previous_hash) {
-            let now = Utc::now().to_rfc3339();
-            self.record_checksum(scale_id, key, new_hash, &now).await?;
-        }
+        let now = Utc::now().to_rfc3339();
+        let next_hash = match existing.get(&key) {
+            Some(h) if h == previous_hash => new_hash,
+            Some(h) => h.as_str(),
+            None => "",
+        };
+        self.record_checksum(scale_id, key, next_hash, Some(synced_prices), &now)
+            .await?;
         Ok(())
     }
 
@@ -920,14 +1073,26 @@ impl SyncEngine {
         scale_id: Uuid,
         key: PluKey,
         delta_hash: &str,
+        synced_prices: Option<(MoneyCents, MoneyCents, MoneyCents)>,
         synced_at: &str,
     ) -> Result<(), AppError> {
+        let (p1, p2, p3) = match synced_prices {
+            Some((a, b, c)) => (Some(a.0), Some(b.0), Some(c.0)),
+            None => (None, None, None),
+        };
         sqlx::query(
             r#"
-            INSERT INTO scale_plu_checksums (scale_id, did, plu_number, delta_hash, synced_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO scale_plu_checksums (
+                scale_id, did, plu_number, delta_hash,
+                synced_price_1_cents, synced_price_2_cents, synced_price_3_cents,
+                synced_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(scale_id, did, plu_number) DO UPDATE SET
                 delta_hash = excluded.delta_hash,
+                synced_price_1_cents = COALESCE(excluded.synced_price_1_cents, scale_plu_checksums.synced_price_1_cents),
+                synced_price_2_cents = COALESCE(excluded.synced_price_2_cents, scale_plu_checksums.synced_price_2_cents),
+                synced_price_3_cents = COALESCE(excluded.synced_price_3_cents, scale_plu_checksums.synced_price_3_cents),
                 synced_at = excluded.synced_at
             "#,
         )
@@ -935,6 +1100,9 @@ impl SyncEngine {
         .bind(i64::from(key.did))
         .bind(key.plu as i64)
         .bind(delta_hash)
+        .bind(p1)
+        .bind(p2)
+        .bind(p3)
         .bind(synced_at)
         .execute(self.db.pool())
         .await?;

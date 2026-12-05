@@ -48,6 +48,25 @@ export interface BranchOperator {
   meta: SyncMetadata;
 }
 
+export interface BranchPluPrice {
+  branch_id: string;
+  key: PluKey;
+  price_1: number;
+  price_2: number;
+  price_3: number;
+  updated_at: string;
+}
+
+export interface ScalePluSyncState {
+  scale_id: string;
+  key: PluKey;
+  delta_hash: string;
+  synced_price_1: number | null;
+  synced_price_2: number | null;
+  synced_price_3: number | null;
+  synced_at: string;
+}
+
 export interface OperatorImportResult {
   scale_id: string;
   branch_id: string;

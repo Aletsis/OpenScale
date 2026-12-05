@@ -37,6 +37,29 @@ pub struct Branch {
     pub meta: SyncMetadata,
 }
 
+/// Per-branch price override for a PLU. When absent, the branch inherits the Master Catalog price.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPluPrice {
+    pub branch_id: Uuid,
+    pub key: PluKey,
+    pub price_1: MoneyCents,
+    pub price_2: MoneyCents,
+    pub price_3: MoneyCents,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Last known synchronization state (hash + actual synced prices) of a PLU on a specific scale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScalePluSyncState {
+    pub scale_id: Uuid,
+    pub key: PluKey,
+    pub delta_hash: String,
+    pub synced_price_1: Option<MoneyCents>,
+    pub synced_price_2: Option<MoneyCents>,
+    pub synced_price_3: Option<MoneyCents>,
+    pub synced_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleGroup {
     pub id: Uuid,

@@ -481,10 +481,17 @@ pub async fn apply_scale_import(
         plu_repo.upsert(&plu).await?;
         sqlx::query(
             r#"
-            INSERT INTO scale_plu_checksums (scale_id, did, plu_number, delta_hash, synced_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO scale_plu_checksums (
+                scale_id, did, plu_number, delta_hash,
+                synced_price_1_cents, synced_price_2_cents, synced_price_3_cents,
+                synced_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(scale_id, did, plu_number) DO UPDATE SET
                 delta_hash = excluded.delta_hash,
+                synced_price_1_cents = excluded.synced_price_1_cents,
+                synced_price_2_cents = excluded.synced_price_2_cents,
+                synced_price_3_cents = excluded.synced_price_3_cents,
                 synced_at = excluded.synced_at
             "#,
         )
@@ -492,6 +499,9 @@ pub async fn apply_scale_import(
         .bind(i64::from(plu.key.did))
         .bind(plu.key.plu as i64)
         .bind(&plu.delta_hash)
+        .bind(plu.price_1.0)
+        .bind(plu.price_2.0)
+        .bind(plu.price_3.0)
         .bind(&now)
         .execute(db.pool())
         .await?;

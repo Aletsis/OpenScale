@@ -1,5 +1,6 @@
 import type {
   Branch,
+  BranchPluPrice,
   DeltaSyncPreview,
   DiscoveredScale,
   DiscoveredScaleMatch,
@@ -15,6 +16,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScalePluSyncState,
   SyncJobItemRecord,
   SyncJobRecord,
   SyncMode,
@@ -35,6 +37,16 @@ export interface OpenScaleTransport {
   deleteBranch?(branchId: string): Promise<boolean>;
   listBranchPluKeys?(branchId: string): Promise<PluKey[]>;
   setBranchPluKeys?(branchId: string, keys: PluKey[]): Promise<number>;
+  listBranchPluPrices?(branchId?: string | null): Promise<BranchPluPrice[]>;
+  setBranchPluPrice?(
+    branchId: string,
+    key: PluKey,
+    price1: number,
+    price2: number,
+    price3: number,
+  ): Promise<BranchPluPrice>;
+  deleteBranchPluPrice?(branchId: string, key: PluKey): Promise<boolean>;
+  listScalePluSyncStates?(): Promise<ScalePluSyncState[]>;
 
   // Scales
   discoverScales(): Promise<DiscoveredScale[]>;
@@ -77,6 +89,7 @@ export interface OpenScaleTransport {
     items: PriceChangeItem[],
     targetScaleIds: string[],
     sendImmediately: boolean,
+    branchId?: string | null,
   ): Promise<PriceChangeReport>;
 
   // Installation & version detection
