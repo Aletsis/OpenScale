@@ -52,6 +52,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Users,
   Wifi,
   WifiOff,
   Wrench,
@@ -66,6 +67,7 @@ import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
 import { LabelFormatsView } from "./components/LabelFormatsView.js";
 import { MasterTablesView } from "./components/MasterTablesView.js";
+import { OperatorsView } from "./components/OperatorsView.js";
 import { PluFormDialog } from "./components/PluFormDialog.js";
 import { PriceChangeView } from "./components/PriceChangeView.js";
 import { SalesReportsView } from "./components/SalesReportsView.js";
@@ -79,6 +81,7 @@ type Tab =
   | "scales"
   | "catalog"
   | "priceChange"
+  | "operators"
   | "masterTables"
   | "reports"
   | "service"
@@ -1467,6 +1470,14 @@ export function App() {
             </span>
           </Button>
           <Button
+            variant={activeTab === "operators" ? "default" : "ghost"}
+            className="justify-start"
+            onClick={() => setActiveTab("operators")}
+          >
+            <Users className="h-4 w-4" />
+            {t("nav.operators")}
+          </Button>
+          <Button
             variant={activeTab === "masterTables" ? "default" : "ghost"}
             className="justify-start"
             onClick={() => setActiveTab("masterTables")}
@@ -1560,6 +1571,20 @@ export function App() {
                 }}
                 onError={(msg) =>
                   toast({ variant: "error", message: t("notifications.error", { message: msg }) })
+                }
+              />
+            </>
+          )}
+
+          {activeTab === "operators" && (
+            <>
+              <h2 className="text-xl font-semibold tracking-tight">{t("nav.operators")}</h2>
+              <OperatorsView
+                branches={branches}
+                scales={scales}
+                onSuccess={(message) => toast({ variant: "success", message })}
+                onError={(message) =>
+                  toast({ variant: "error", message: t("notifications.error", { message }) })
                 }
               />
             </>

@@ -5,7 +5,7 @@ use std::time::Duration;
 use chrono::Utc;
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, Scale, ScaleFamily,
-    ScaleSalesReport, StoredText, Tare, TaxRate,
+    ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare, TaxRate,
 };
 use openscale_driver::{
     ConnectionState, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleEvent,
@@ -54,6 +54,9 @@ enum ScaleCommand {
     ListStoredTexts(oneshot::Sender<Result<Vec<StoredText>, DriverError>>),
     ListBarcodeFormats(oneshot::Sender<Result<Vec<BarcodeFormat>, DriverError>>),
     ListLabelFormats(oneshot::Sender<Result<Vec<LabelFormat>, DriverError>>),
+    ReadOperator(u8, oneshot::Sender<Result<Option<ScaleOperatorRecord>, DriverError>>),
+    UpsertOperator(ScaleOperatorRecord, oneshot::Sender<Result<(), DriverError>>),
+    ListOperators(oneshot::Sender<Result<Vec<ScaleOperatorRecord>, DriverError>>),
     CaptureSalesReport(u8, oneshot::Sender<Result<ScaleSalesReport, DriverError>>),
 }
 
@@ -316,6 +319,36 @@ impl ScaleHandle {
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
     }
 
+    pub async fn read_operator(
+        &self,
+        operator_id: u8,
+    ) -> Result<Option<ScaleOperatorRecord>, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadOperator(operator_id, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn upsert_operator(&self, operator: ScaleOperatorRecord) -> Result<(), AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::UpsertOperator(operator, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_operators(&self) -> Result<Vec<ScaleOperatorRecord>, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListOperators(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
     pub async fn capture_sales_report(&self, period: u8) -> Result<ScaleSalesReport, AppError> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -556,6 +589,15 @@ async fn run_scale_actor(
             }
             ScaleCommand::ListLabelFormats(reply) => {
                 let _ = reply.send(driver.list_label_formats().await);
+            }
+            ScaleCommand::ReadOperator(operator_id, reply) => {
+                let _ = reply.send(driver.read_operator(operator_id).await);
+            }
+            ScaleCommand::UpsertOperator(operator, reply) => {
+                let _ = reply.send(driver.upsert_operator(&operator).await);
+            }
+            ScaleCommand::ListOperators(reply) => {
+                let _ = reply.send(driver.list_operators().await);
             }
             ScaleCommand::CaptureSalesReport(period, reply) => {
                 let res = async {

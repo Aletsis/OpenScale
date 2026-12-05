@@ -1,6 +1,8 @@
+use encoding_rs::WINDOWS_1252;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BarcodeFormat, Department, MediaAsset, StoredText, SyncMetadata, Tare, TaxRate,
+    BarcodeFormat, Department, MediaAsset, ScaleOperatorRecord, StoredText, SyncMetadata, Tare,
+    TaxRate,
 };
 use openscale_driver::DriverError;
 use serde::{Deserialize, Serialize};
@@ -190,6 +192,88 @@ pub fn decode_barcode_format_read(
     })
 }
 
+pub const XS_OPERATOR_RECORD_LEN: usize = 32;
+pub const XS_OPERATOR_NAME_MAX_LEN: usize = 16;
+pub const XS_MIN_OPERATOR_ID: u8 = 1;
+pub const XS_MAX_OPERATOR_ID: u8 = 99;
+
+/// Decodes `OPERATORS` (`CMD = 60`, `CVN = 11`, 32-byte fixed record).
+///
+/// Layout validated on XS200 (`APP. v4.1.7.0`, `PROTOCOL 8000`):
+/// - `byte[0]`: `OPID` (`1..=99`)
+/// - `bytes[1..18]`: CP1252 operator name (up to 16 chars + NUL padding)
+/// - `bytes[18..32]`: internal scale operator flags/settings (preserved on write)
+pub fn decode_operator_read(payload: &[u8]) -> Result<ScaleOperatorRecord, DriverError> {
+    if payload.len() < 18 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("OPERATORS payload too short: {} bytes", payload.len()),
+        });
+    }
+    let operator_id = payload[0];
+    if !(XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID).contains(&operator_id) {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS operator ID {operator_id} out of range ({XS_MIN_OPERATOR_ID}..={XS_MAX_OPERATOR_ID})"
+            ),
+        });
+    }
+    let scale_name = decode_cp1252_zstr(&payload[1..18]);
+    Ok(ScaleOperatorRecord {
+        operator_id,
+        scale_name,
+    })
+}
+
+/// Encodes `OPERATORS` (`CMD = 60`, `CVN = 11`, 32-byte fixed record).
+///
+/// When `existing_raw` is provided (from a prior read), bytes `18..32` are preserved
+/// intact so scale-internal operator flags/settings are never clobbered.
+pub fn encode_operator_write(
+    op: &ScaleOperatorRecord,
+    existing_raw: Option<&[u8]>,
+) -> Result<[u8; XS_OPERATOR_RECORD_LEN], DriverError> {
+    if !(XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID).contains(&op.operator_id) {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS operator ID {} out of range ({XS_MIN_OPERATOR_ID}..={XS_MAX_OPERATOR_ID})",
+                op.operator_id
+            ),
+        });
+    }
+
+    let mut buf = [0u8; XS_OPERATOR_RECORD_LEN];
+    if let Some(raw) = existing_raw
+        && raw.len() >= XS_OPERATOR_RECORD_LEN
+    {
+        buf.copy_from_slice(&raw[..XS_OPERATOR_RECORD_LEN]);
+    } else {
+        // Default factory tail observed on XS200 (OPID 2..99: byte 28 = 0x01)
+        buf[28] = 0x01;
+    }
+
+    buf[0] = op.operator_id;
+    buf[1..18].fill(0);
+
+    let trimmed = op.scale_name.trim();
+    let (encoded, _, _) = WINDOWS_1252.encode(trimmed);
+    let mut write_pos = 1usize;
+    for &b in encoded.as_ref() {
+        if b == 0 {
+            continue;
+        }
+        if write_pos > XS_OPERATOR_NAME_MAX_LEN {
+            break;
+        }
+        buf[write_pos] = b;
+        write_pos += 1;
+    }
+
+    Ok(buf)
+}
+
 pub fn decode_media_asset_read(
     media_id: u32,
     payload: &[u8],
@@ -307,6 +391,29 @@ mod tests {
         let st_dec = decode_stored_text_read(&st_read_payload, store_id).unwrap();
         assert_eq!(st_dec.text_id, 3);
         assert_eq!(st_dec.content, "GRACIAS POR SU COMPRA");
+
+        // Operator (CMD=60, CVN=11, 32-byte record preserving tail bytes)
+        let mut raw_op = [0u8; XS_OPERATOR_RECORD_LEN];
+        raw_op[0] = 7;
+        raw_op[1..11].copy_from_slice(b"Operator 7");
+        raw_op[18..22].copy_from_slice(&[0x2C, 0x4C, 0x9C, 0x6C]);
+        raw_op[28] = 0x01;
+        raw_op[29] = 0x09;
+        let op_dec = decode_operator_read(&raw_op).unwrap();
+        assert_eq!(op_dec.operator_id, 7);
+        assert_eq!(op_dec.scale_name, "Operator 7");
+
+        let updated = ScaleOperatorRecord {
+            operator_id: 7,
+            scale_name: "EMP-12345".to_string(),
+        };
+        let encoded_op = encode_operator_write(&updated, Some(&raw_op)).unwrap();
+        assert_eq!(encoded_op[0], 7);
+        assert_eq!(&encoded_op[18..22], &[0x2C, 0x4C, 0x9C, 0x6C]);
+        assert_eq!(encoded_op[28], 0x01);
+        assert_eq!(encoded_op[29], 0x09);
+        let op_roundtrip = decode_operator_read(&encoded_op).unwrap();
+        assert_eq!(op_roundtrip, updated);
     }
 
     #[test]

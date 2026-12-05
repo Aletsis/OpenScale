@@ -1,14 +1,16 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    AuditLog, BarcodeFormat, Branch, Department, LabelFormat, MoneyCents, Plu, PluKey,
-    SalesSnapshot, Scale, ScaleSalesReport, StoredText, SyncMetadata, Tare, TaxRate,
+    AuditLog, BarcodeFormat, Branch, BranchOperator, Department, LabelFormat, MoneyCents, Plu,
+    PluKey, SalesSnapshot, Scale, ScaleFamily, ScaleOperatorRecord, ScaleSalesReport, StoredText,
+    SyncMetadata, Tare, TaxRate,
 };
 use openscale_driver::DiscoveredScale;
 use openscale_storage::repos::{
-    AuditRepository, BranchRepository, MasterTablesRepository, PluRepository,
+    AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
     SalesSnapshotRepository, ScaleConfigProfile, ScaleRepository, SettingsRepository,
 };
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
@@ -55,6 +57,30 @@ pub struct PriceChangeReport {
     pub scale_results: Vec<PriceChangeScaleResult>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorImportResult {
+    pub scale_id: Uuid,
+    pub branch_id: Uuid,
+    pub total_read: usize,
+    pub imported: usize,
+    pub skipped_default: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorScaleSyncResult {
+    pub scale_id: Uuid,
+    pub scale_name: String,
+    pub updated: usize,
+    pub failed: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorSyncReport {
+    pub branch_id: Uuid,
+    pub scale_results: Vec<OperatorScaleSyncResult>,
+}
+
 /// High-level application facade shared by Phase 1 Tauri IPC and Phase 2 Axum API.
 #[derive(Clone)]
 pub struct OpenScaleApp {
@@ -90,6 +116,10 @@ impl OpenScaleApp {
 
     pub fn master_tables_repo(&self) -> MasterTablesRepository {
         MasterTablesRepository::new(self.db.pool().clone())
+    }
+
+    pub fn operator_repo(&self) -> OperatorRepository {
+        OperatorRepository::new(self.db.pool().clone())
     }
 
     pub fn sales_repo(&self) -> SalesSnapshotRepository {
@@ -667,5 +697,298 @@ impl OpenScaleApp {
             .sales_repo()
             .list_recent(self.store_id, scale_id, limit)
             .await?)
+    }
+
+    // --- Branch Operators (1..=99, XS) ---
+
+    pub async fn list_branch_operators(
+        &self,
+        branch_id: Uuid,
+    ) -> Result<Vec<BranchOperator>, AppError> {
+        Ok(self
+            .operator_repo()
+            .list_by_branch(self.store_id, branch_id)
+            .await?)
+    }
+
+    pub async fn upsert_branch_operator(
+        &self,
+        mut operator: BranchOperator,
+    ) -> Result<BranchOperator, AppError> {
+        if !(1..=99).contains(&operator.operator_id) {
+            return Err(AppError::Validation(format!(
+                "operator_id {} must be between 1 and 99",
+                operator.operator_id
+            )));
+        }
+        operator.payroll_number = operator.payroll_number.trim().to_string();
+        operator.name = operator.name.trim().to_string();
+        operator.meta.store_id = self.store_id;
+        operator.meta.updated_at = Utc::now();
+        self.operator_repo().upsert(&operator).await?;
+        Ok(operator)
+    }
+
+    pub async fn upsert_branch_operators_batch(
+        &self,
+        branch_id: Uuid,
+        mut operators: Vec<BranchOperator>,
+    ) -> Result<usize, AppError> {
+        let now = Utc::now();
+        for op in &mut operators {
+            if !(1..=99).contains(&op.operator_id) {
+                return Err(AppError::Validation(format!(
+                    "operator_id {} must be between 1 and 99",
+                    op.operator_id
+                )));
+            }
+            op.branch_id = branch_id;
+            op.payroll_number = op.payroll_number.trim().to_string();
+            op.name = op.name.trim().to_string();
+            op.meta.store_id = self.store_id;
+            op.meta.updated_at = now;
+        }
+        Ok(self.operator_repo().upsert_batch(&operators).await?)
+    }
+
+    pub async fn delete_branch_operator(
+        &self,
+        branch_id: Uuid,
+        operator_id: u8,
+    ) -> Result<bool, AppError> {
+        Ok(self
+            .operator_repo()
+            .delete(self.store_id, branch_id, operator_id)
+            .await?)
+    }
+
+    pub async fn copy_branch_operators(
+        &self,
+        from_branch_id: Uuid,
+        to_branch_id: Uuid,
+    ) -> Result<usize, AppError> {
+        Ok(self
+            .operator_repo()
+            .copy_between_branches(self.store_id, from_branch_id, to_branch_id)
+            .await?)
+    }
+
+    /// Reads operators (1..=99) from an XS scale and imports their scale names as
+    /// `payroll_number` into `branch_id`, preserving any existing administrative `name`.
+    pub async fn import_operators_from_scale(
+        &self,
+        scale_id: Uuid,
+        branch_id: Uuid,
+    ) -> Result<OperatorImportResult, AppError> {
+        let handle = self.scales.get(scale_id).await?;
+        if handle.ping().await.is_err() {
+            handle.connect().await?;
+        }
+        let scale_ops = handle.list_operators().await?;
+        let total_read = scale_ops.len();
+
+        let existing: HashMap<u8, BranchOperator> = self
+            .list_branch_operators(branch_id)
+            .await?
+            .into_iter()
+            .map(|op| (op.operator_id, op))
+            .collect();
+
+        let now = Utc::now();
+        let mut to_upsert = Vec::new();
+        let mut skipped_default = 0usize;
+
+        for rec in scale_ops {
+            let trimmed = rec.scale_name.trim();
+            let default_en = format!("Operator {}", rec.operator_id);
+            let default_es = format!("Operador {}", rec.operator_id);
+            let is_default = trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case(&default_en)
+                || trimmed.eq_ignore_ascii_case(&default_es);
+
+            if let Some(prev) = existing.get(&rec.operator_id) {
+                if is_default {
+                    skipped_default += 1;
+                    continue;
+                }
+                to_upsert.push(BranchOperator {
+                    id: prev.id,
+                    branch_id,
+                    operator_id: rec.operator_id,
+                    payroll_number: trimmed.to_string(),
+                    name: prev.name.clone(),
+                    meta: SyncMetadata {
+                        store_id: self.store_id,
+                        sync_version: prev.meta.sync_version + 1,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                });
+            } else if is_default {
+                skipped_default += 1;
+            } else {
+                to_upsert.push(BranchOperator {
+                    id: new_id(),
+                    branch_id,
+                    operator_id: rec.operator_id,
+                    payroll_number: trimmed.to_string(),
+                    name: String::new(),
+                    meta: SyncMetadata {
+                        store_id: self.store_id,
+                        sync_version: 1,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                });
+            }
+        }
+
+        let imported = self.operator_repo().upsert_batch(&to_upsert).await?;
+        Ok(OperatorImportResult {
+            scale_id,
+            branch_id,
+            total_read,
+            imported,
+            skipped_default,
+        })
+    }
+
+    /// Syncs a branch's operators to all XS scales in that branch (or a specified subset of scales).
+    ///
+    /// For each operator slot (`1..=99` or the requested `operator_ids`), writes `payroll_number`
+    /// as the scale's operator name, or resets empty slots to `"Operator N"`.
+    pub async fn sync_branch_operators(
+        &self,
+        branch_id: Uuid,
+        scale_ids: Option<Vec<Uuid>>,
+        operator_ids: Option<Vec<u8>>,
+        only_configured: bool,
+    ) -> Result<OperatorSyncReport, AppError> {
+        let all_scales = self.list_scales().await?;
+        let target_scales: Vec<Scale> = match scale_ids {
+            Some(ids) => all_scales
+                .into_iter()
+                .filter(|s| ids.contains(&s.id))
+                .collect(),
+            None => all_scales
+                .into_iter()
+                .filter(|s| {
+                    s.branch_id == Some(branch_id) && s.family == ScaleFamily::AveryBerkelXs
+                })
+                .collect(),
+        };
+
+        let branch_ops: HashMap<u8, BranchOperator> = self
+            .list_branch_operators(branch_id)
+            .await?
+            .into_iter()
+            .map(|op| (op.operator_id, op))
+            .collect();
+
+        let slots: Vec<u8> = match operator_ids {
+            Some(ids) => {
+                let mut valid: Vec<u8> = ids
+                    .into_iter()
+                    .filter(|id| (1..=99).contains(id))
+                    .collect();
+                valid.sort_unstable();
+                valid.dedup();
+                valid
+            }
+            None if only_configured => {
+                let mut ids: Vec<u8> = branch_ops
+                    .values()
+                    .filter(|op| !op.payroll_number.trim().is_empty())
+                    .map(|op| op.operator_id)
+                    .collect();
+                ids.sort_unstable();
+                ids
+            }
+            None => (1u8..=99).collect(),
+        };
+
+        let records: Vec<ScaleOperatorRecord> = slots
+            .into_iter()
+            .map(|op_id| {
+                let scale_name = branch_ops
+                    .get(&op_id)
+                    .map(|op| op.payroll_number.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| format!("Operador {op_id}"));
+                ScaleOperatorRecord {
+                    operator_id: op_id,
+                    scale_name,
+                }
+            })
+            .collect();
+
+        let mut scale_results = Vec::with_capacity(target_scales.len());
+        for scale in target_scales {
+            if scale.family != ScaleFamily::AveryBerkelXs {
+                scale_results.push(OperatorScaleSyncResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    updated: 0,
+                    failed: records.len(),
+                    error: Some("Solo básculas serie XS soportan operadores por ahora".to_string()),
+                });
+                continue;
+            }
+
+            let handle = match self.scales.get(scale.id).await {
+                Ok(h) => h,
+                Err(err) => {
+                    scale_results.push(OperatorScaleSyncResult {
+                        scale_id: scale.id,
+                        scale_name: scale.name,
+                        updated: 0,
+                        failed: records.len(),
+                        error: Some(err.to_string()),
+                    });
+                    continue;
+                }
+            };
+
+            if handle.ping().await.is_err()
+                && let Err(err) = handle.connect().await
+            {
+                scale_results.push(OperatorScaleSyncResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    updated: 0,
+                    failed: records.len(),
+                    error: Some(err.to_string()),
+                });
+                continue;
+            }
+
+            let mut updated = 0usize;
+            let mut failed = 0usize;
+            let mut last_error = None;
+
+            for rec in &records {
+                match handle.upsert_operator(rec.clone()).await {
+                    Ok(()) => updated += 1,
+                    Err(err) => {
+                        failed += 1;
+                        last_error = Some(err.to_string());
+                    }
+                }
+            }
+
+            scale_results.push(OperatorScaleSyncResult {
+                scale_id: scale.id,
+                scale_name: scale.name,
+                updated,
+                failed,
+                error: last_error,
+            });
+        }
+
+        Ok(OperatorSyncReport {
+            branch_id,
+            scale_results,
+        })
     }
 }

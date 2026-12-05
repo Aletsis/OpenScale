@@ -39,6 +39,36 @@ export interface Branch {
   meta: SyncMetadata;
 }
 
+export interface BranchOperator {
+  id: string;
+  branch_id: string;
+  operator_id: number;
+  payroll_number: string;
+  name: string;
+  meta: SyncMetadata;
+}
+
+export interface OperatorImportResult {
+  scale_id: string;
+  branch_id: string;
+  total_read: number;
+  imported: number;
+  skipped_default: number;
+}
+
+export interface OperatorScaleSyncResult {
+  scale_id: string;
+  scale_name: string;
+  updated: number;
+  failed: number;
+  error: string | null;
+}
+
+export interface OperatorSyncReport {
+  branch_id: string;
+  scale_results: OperatorScaleSyncResult[];
+}
+
 export interface Scale {
   id: string;
   branch_id?: string | null;

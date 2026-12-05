@@ -23,4 +23,7 @@ pub enum AppError {
 
     #[error("database error: {0}")]
     Sqlx(#[from] sqlx::Error),
+
+    #[error("validation error: {0}")]
+    Validation(String),
 }

@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use openscale_domain::types::{XS_MAX_DID, XS_MAX_PLU_NUMBER, new_id};
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, LabelFormat, MachTotals,
-    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, ScaleFamily, StoredText,
-    SyncMetadata, Tare, TaxRate,
+    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, ScaleFamily,
+    ScaleOperatorRecord, StoredText, SyncMetadata, Tare, TaxRate,
 };
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,20 +20,23 @@ use crate::codec::{
 use crate::label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 use crate::machine_params::MachineParameters;
 use crate::master_tables::{
-    XsBarcodeFormatDef, decode_barcode_format_read, decode_department_read,
-    decode_media_asset_read, decode_stored_text_read, decode_tare_read, decode_tax_read,
-    encode_barcode_format_write, encode_department_write, encode_stored_text_write,
-    encode_tare_read, encode_tare_write, encode_tax_read, encode_tax_write,
+    XS_MAX_OPERATOR_ID, XS_MIN_OPERATOR_ID, XS_OPERATOR_RECORD_LEN, XsBarcodeFormatDef,
+    decode_barcode_format_read, decode_department_read, decode_media_asset_read,
+    decode_operator_read, decode_stored_text_read, decode_tare_read, decode_tax_read,
+    encode_barcode_format_write, encode_department_write, encode_operator_write,
+    encode_stored_text_write, encode_tare_read, encode_tare_write, encode_tax_read,
+    encode_tax_write,
 };
 use crate::protocol::{
     ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ASSETINFO, CMD_BARCODE_FORMATS,
     CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS, CMD_GRAND_TOTALS,
     CMD_GROUP_TOTALS, CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS,
-    CMD_MACHNETCONFIG, CMD_MEDIA, CMD_OPERATOR_TOTALS, CMD_PLU_RECORD, CMD_PLU_TOTALS,
-    CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO,
-    CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES, CVN_LABEL_FORMATS,
-    CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA, CVN_PLU_RECORD, CVN_PLU_TOTALS,
-    CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES, CVN_TOTALS_BASIC, CVN_VERSION_DETAILS,
+    CMD_MACHNETCONFIG, CMD_MEDIA, CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD,
+    CMD_PLU_TOTALS, CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS,
+    CVN_ASSETINFO, CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES,
+    CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA, CVN_OPERATORS,
+    CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES,
+    CVN_TOTALS_BASIC, CVN_VERSION_DETAILS,
     HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND, STATUS_PLU_LAST_PLU,
     STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
 };
@@ -989,6 +992,82 @@ impl ScaleDriver for XsDriver {
         Ok(items)
     }
 
+    async fn read_operator(
+        &mut self,
+        operator_id: u8,
+    ) -> Result<Option<ScaleOperatorRecord>, DriverError> {
+        if !(XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID).contains(&operator_id) {
+            return Err(DriverError::Protocol {
+                code: None,
+                message: format!(
+                    "XS operator ID {operator_id} out of range ({XS_MIN_OPERATOR_ID}..={XS_MAX_OPERATOR_ID})"
+                ),
+            });
+        }
+        let (status, payload) = self
+            .send_command(CMD_OPERATORS, ACTION_REQUEST, CVN_OPERATORS, &[operator_id])
+            .await?;
+        if status == STATUS_SUCCESS {
+            Ok(Some(decode_operator_read(&payload)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn upsert_operator(
+        &mut self,
+        operator: &ScaleOperatorRecord,
+    ) -> Result<(), DriverError> {
+        if !(XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID).contains(&operator.operator_id) {
+            return Err(DriverError::Protocol {
+                code: None,
+                message: format!(
+                    "XS operator ID {} out of range ({XS_MIN_OPERATOR_ID}..={XS_MAX_OPERATOR_ID})",
+                    operator.operator_id
+                ),
+            });
+        }
+
+        // Read existing 32-byte record first to preserve internal scale flags/settings (bytes 18..32).
+        let existing_raw = match self
+            .send_command(
+                CMD_OPERATORS,
+                ACTION_REQUEST,
+                CVN_OPERATORS,
+                &[operator.operator_id],
+            )
+            .await
+        {
+            Ok((STATUS_SUCCESS, payload)) if payload.len() >= XS_OPERATOR_RECORD_LEN => {
+                Some(payload)
+            }
+            _ => None,
+        };
+
+        let payload = encode_operator_write(operator, existing_raw.as_deref())?;
+        let (status, _) = self
+            .send_command(CMD_OPERATORS, ACTION_UPDATE, CVN_OPERATORS, &payload)
+            .await?;
+        if status == STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(DriverError::Protocol {
+                code: Some(i32::from(status)),
+                message: format!("OPERATORS write failed with status {status}"),
+            })
+        }
+    }
+
+    async fn list_operators(&mut self) -> Result<Vec<ScaleOperatorRecord>, DriverError> {
+        let mut items = Vec::with_capacity(usize::from(XS_MAX_OPERATOR_ID));
+        for operator_id in XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID {
+            if let Some(op) = self.read_operator(operator_id).await? {
+                items.push(op);
+            }
+        }
+        Ok(items)
+    }
+
     async fn read_grand_totals(&mut self, period: u8) -> Result<Option<GrandTotals>, DriverError> {
         let (status, payload) = self
             .send_command(
@@ -1222,6 +1301,16 @@ mod tests {
                 };
                 plus.insert(key, encode_plu_write(&plu, Some([0xAA, 0xBB])).unwrap());
             }
+            let mut operators: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
+            for opid in 1u8..=99 {
+                let mut raw = vec![0u8; XS_OPERATOR_RECORD_LEN];
+                raw[0] = opid;
+                let default_name = format!("Operator {opid}");
+                raw[1..1 + default_name.len()].copy_from_slice(default_name.as_bytes());
+                raw[28] = 0x01;
+                raw[29] = 0x09;
+                operators.insert(opid, raw);
+            }
 
             let mut hdr_buf = [0u8; HEADER_LEN];
             while socket.read_exact(&mut hdr_buf).await.is_ok() {
@@ -1415,6 +1504,27 @@ mod tests {
                         mach[0x4D..0x55].copy_from_slice(&50_000i64.to_be_bytes());
                         (STATUS_SUCCESS, mach)
                     }
+                    (CMD_OPERATORS, ACTION_REQUEST) => {
+                        let opid = payload.first().copied().unwrap_or(0);
+                        if let Some(raw) = operators.get(&opid) {
+                            (STATUS_SUCCESS, raw.clone())
+                        } else {
+                            (-1109, vec![])
+                        }
+                    }
+                    (CMD_OPERATORS, ACTION_UPDATE) => {
+                        if payload.len() >= XS_OPERATOR_RECORD_LEN {
+                            let opid = payload[0];
+                            if (1..=99).contains(&opid) {
+                                operators.insert(opid, payload[..XS_OPERATOR_RECORD_LEN].to_vec());
+                                (STATUS_SUCCESS, vec![])
+                            } else {
+                                (-1109, vec![])
+                            }
+                        } else {
+                            (-1108, vec![])
+                        }
+                    }
                     (CMD_PLU_TOTALS, ACTION_REQUEST) => {
                         let idx = u32::from_be_bytes([
                             payload[33],
@@ -1584,6 +1694,24 @@ mod tests {
             MoneyCents(50_000)
         );
         assert_eq!(driver.list_plu_totals(0).await.unwrap().len(), 1);
+
+        // Operators (CMD=60, CVN=11)
+        let op1 = driver.read_operator(1).await.unwrap().unwrap();
+        assert_eq!(op1.operator_id, 1);
+        assert_eq!(op1.scale_name, "Operator 1");
+        driver
+            .upsert_operator(&ScaleOperatorRecord {
+                operator_id: 1,
+                scale_name: "10452".to_string(),
+            })
+            .await
+            .unwrap();
+        let op1_after = driver.read_operator(1).await.unwrap().unwrap();
+        assert_eq!(op1_after.scale_name, "10452");
+        let all_ops = driver.list_operators().await.unwrap();
+        assert_eq!(all_ops.len(), 99);
+        assert_eq!(all_ops[0].scale_name, "10452");
+        assert_eq!(all_ops[98].operator_id, 99);
 
         driver.disconnect().await.unwrap();
     }

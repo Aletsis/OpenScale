@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, LabelFormat, MachTotals,
-    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, StoredText, Tare, TaxRate,
+    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, ScaleOperatorRecord,
+    StoredText, Tare, TaxRate,
 };
 
 use crate::capabilities::DriverCapabilities;
@@ -150,6 +151,26 @@ pub trait ScaleDriver: Send + Sync {
 
     async fn list_label_formats(&mut self) -> Result<Vec<LabelFormat>, DriverError> {
         Err(DriverError::Unsupported("list_label_formats"))
+    }
+
+    // --- Operators (1..=99) ---
+
+    async fn read_operator(
+        &mut self,
+        _operator_id: u8,
+    ) -> Result<Option<ScaleOperatorRecord>, DriverError> {
+        Err(DriverError::Unsupported("read_operator"))
+    }
+
+    async fn upsert_operator(
+        &mut self,
+        _operator: &ScaleOperatorRecord,
+    ) -> Result<(), DriverError> {
+        Err(DriverError::Unsupported("upsert_operator"))
+    }
+
+    async fn list_operators(&mut self) -> Result<Vec<ScaleOperatorRecord>, DriverError> {
+        Err(DriverError::Unsupported("list_operators"))
     }
 
     // --- Sales & Totals (v0.2) ---

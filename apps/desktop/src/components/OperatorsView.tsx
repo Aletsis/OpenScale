@@ -1,0 +1,697 @@
+import type {
+  Branch,
+  BranchOperator,
+  OperatorImportResult,
+  OperatorSyncReport,
+  Scale,
+} from "@openscale/client";
+import { Badge, Button } from "@openscale/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Building2,
+  Check,
+  Copy,
+  Download,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  Trash2,
+  Users,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
+const MAX_OPERATORS = 99;
+const MAX_SCALE_PAYROLL_LEN = 16;
+
+interface OperatorsViewProps {
+  branches: Branch[];
+  scales: Scale[];
+  onSuccess: (message: string) => void;
+  onError: (message: string) => void;
+}
+
+interface DraftRow {
+  operator_id: number;
+  payroll_number: string;
+  name: string;
+  existing?: BranchOperator;
+}
+
+type FilterMode = "all" | "configured" | "dirty";
+
+const INPUT_CLASS =
+  "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+
+function isRowDirty(row: DraftRow): boolean {
+  const origPayroll = row.existing?.payroll_number ?? "";
+  const origName = row.existing?.name ?? "";
+  return row.payroll_number.trim() !== origPayroll || row.name.trim() !== origName;
+}
+
+export function OperatorsView({ branches, scales, onSuccess, onError }: OperatorsViewProps) {
+  const queryClient = useQueryClient();
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "");
+  const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<FilterMode>("all");
+  const [drafts, setDrafts] = useState<Record<number, { payroll_number: string; name: string }>>(
+    {},
+  );
+  const [importScaleId, setImportScaleId] = useState<string>("");
+  const [syncTargetScaleId, setSyncTargetScaleId] = useState<string>("all_branch");
+  const [onlyConfiguredSync, setOnlyConfiguredSync] = useState<boolean>(false);
+  const [copySourceBranchId, setCopySourceBranchId] = useState<string>("");
+  const [lastSyncReport, setLastSyncReport] = useState<OperatorSyncReport | null>(null);
+
+  useEffect(() => {
+    const firstBranchId = branches[0]?.id ?? "";
+    if (!selectedBranchId && firstBranchId) {
+      setSelectedBranchId(firstBranchId);
+    } else if (selectedBranchId && !branches.some((b) => b.id === selectedBranchId)) {
+      setSelectedBranchId(firstBranchId);
+    }
+  }, [branches, selectedBranchId]);
+
+  const branchScalesXs = useMemo(
+    () => scales.filter((s) => s.branch_id === selectedBranchId && s.family === "avery_berkel_xs"),
+    [scales, selectedBranchId],
+  );
+
+  const allXsScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xs"), [scales]);
+
+  const otherBranches = useMemo(
+    () => branches.filter((b) => b.id !== selectedBranchId),
+    [branches, selectedBranchId],
+  );
+
+  useEffect(() => {
+    const firstBranchScaleId = branchScalesXs[0]?.id ?? "";
+    const firstAnyScaleId = allXsScales[0]?.id ?? "";
+    if (firstBranchScaleId) {
+      setImportScaleId((prev) =>
+        branchScalesXs.some((s) => s.id === prev) ? prev : firstBranchScaleId,
+      );
+    } else if (firstAnyScaleId) {
+      setImportScaleId((prev) => (allXsScales.some((s) => s.id === prev) ? prev : firstAnyScaleId));
+    } else {
+      setImportScaleId("");
+    }
+  }, [branchScalesXs, allXsScales]);
+
+  useEffect(() => {
+    if (selectedBranchId) {
+      setSyncTargetScaleId("all_branch");
+      setLastSyncReport(null);
+      setDrafts({});
+    }
+  }, [selectedBranchId]);
+
+  useEffect(() => {
+    const firstOtherBranchId = otherBranches[0]?.id ?? "";
+    if (firstOtherBranchId) {
+      setCopySourceBranchId((prev) =>
+        otherBranches.some((b) => b.id === prev) ? prev : firstOtherBranchId,
+      );
+    } else {
+      setCopySourceBranchId("");
+    }
+  }, [otherBranches]);
+
+  const operatorsQuery = useQuery({
+    queryKey: ["branch_operators", selectedBranchId],
+    enabled: Boolean(selectedBranchId),
+    queryFn: () =>
+      invoke<BranchOperator[]>("list_branch_operators", { branchId: selectedBranchId }),
+  });
+
+  const savedBySlot = useMemo(() => {
+    const map = new Map<number, BranchOperator>();
+    for (const op of operatorsQuery.data ?? []) {
+      map.set(op.operator_id, op);
+    }
+    return map;
+  }, [operatorsQuery.data]);
+
+  const rows: DraftRow[] = useMemo(() => {
+    const result: DraftRow[] = [];
+    for (let id = 1; id <= MAX_OPERATORS; id++) {
+      const existing = savedBySlot.get(id);
+      const draft = drafts[id];
+      result.push({
+        operator_id: id,
+        payroll_number: draft ? draft.payroll_number : (existing?.payroll_number ?? ""),
+        name: draft ? draft.name : (existing?.name ?? ""),
+        existing,
+      });
+    }
+    return result;
+  }, [savedBySlot, drafts]);
+
+  const dirtyRows = useMemo(() => rows.filter(isRowDirty), [rows]);
+
+  const configuredCount = useMemo(
+    () => rows.filter((r) => r.payroll_number.trim() !== "" || r.name.trim() !== "").length,
+    [rows],
+  );
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((row) => {
+      const configured = row.payroll_number.trim() !== "" || row.name.trim() !== "";
+      const dirty = isRowDirty(row);
+      if (filterMode === "configured" && !configured) {
+        return false;
+      }
+      if (filterMode === "dirty" && !dirty) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        String(row.operator_id).includes(q) ||
+        row.payroll_number.toLowerCase().includes(q) ||
+        row.name.toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, filterMode]);
+
+  const updateDraft = (
+    operatorId: number,
+    patch: Partial<{ payroll_number: string; name: string }>,
+  ) => {
+    const existing = savedBySlot.get(operatorId);
+    setDrafts((prev) => {
+      const current = prev[operatorId] ?? {
+        payroll_number: existing?.payroll_number ?? "",
+        name: existing?.name ?? "",
+      };
+      return {
+        ...prev,
+        [operatorId]: { ...current, ...patch },
+      };
+    });
+  };
+
+  const saveAllMutation = useMutation({
+    mutationFn: async (rowsToSave: DraftRow[]) => {
+      if (!selectedBranchId || rowsToSave.length === 0) {
+        return 0;
+      }
+      const now = new Date().toISOString();
+      const toUpsert: BranchOperator[] = [];
+      const toDelete: number[] = [];
+
+      for (const row of rowsToSave) {
+        const payroll = row.payroll_number.trim().slice(0, MAX_SCALE_PAYROLL_LEN);
+        const name = row.name.trim();
+        if (!payroll && !name) {
+          if (row.existing) {
+            toDelete.push(row.operator_id);
+          }
+        } else {
+          toUpsert.push({
+            id: row.existing?.id ?? crypto.randomUUID(),
+            branch_id: selectedBranchId,
+            operator_id: row.operator_id,
+            payroll_number: payroll,
+            name,
+            meta: row.existing
+              ? {
+                  ...row.existing.meta,
+                  sync_version: row.existing.meta.sync_version + 1,
+                  updated_at: now,
+                }
+              : {
+                  store_id: DEFAULT_STORE_ID,
+                  sync_version: 1,
+                  updated_at: now,
+                  deleted_at: null,
+                },
+          });
+        }
+      }
+
+      if (toUpsert.length > 0) {
+        await invoke<number>("upsert_branch_operators_batch", {
+          branchId: selectedBranchId,
+          operators: toUpsert,
+        });
+      }
+      for (const opId of toDelete) {
+        await invoke<boolean>("delete_branch_operator", {
+          branchId: selectedBranchId,
+          operatorId: opId,
+        });
+      }
+      return toUpsert.length + toDelete.length;
+    },
+    onSuccess: (count) => {
+      setDrafts({});
+      void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
+      onSuccess(`Se guardaron ${count} operador(es) en la sucursal.`);
+    },
+    onError: (err) => onError(String(err)),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: async () => {
+      if (!importScaleId || !selectedBranchId) {
+        throw new Error("Selecciona una báscula XS y una sucursal.");
+      }
+      return invoke<OperatorImportResult>("import_operators_from_scale", {
+        scaleId: importScaleId,
+        branchId: selectedBranchId,
+      });
+    },
+    onSuccess: (res) => {
+      setDrafts({});
+      void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
+      onSuccess(
+        `Importados ${res.imported} operador(es) desde báscula (${res.total_read} leídos, ${res.skipped_default} por defecto omitidos).`,
+      );
+    },
+    onError: (err) => onError(String(err)),
+  });
+
+  const copyMutation = useMutation({
+    mutationFn: async () => {
+      if (!copySourceBranchId || !selectedBranchId) {
+        throw new Error("Selecciona la sucursal de origen.");
+      }
+      return invoke<number>("copy_branch_operators", {
+        fromBranchId: copySourceBranchId,
+        toBranchId: selectedBranchId,
+      });
+    },
+    onSuccess: (count) => {
+      setDrafts({});
+      void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
+      onSuccess(`Se copiaron ${count} operador(es) a la sucursal actual.`);
+    },
+    onError: (err) => onError(String(err)),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedBranchId) {
+        throw new Error("Selecciona una sucursal.");
+      }
+      if (dirtyRows.length > 0) {
+        await saveAllMutation.mutateAsync(dirtyRows);
+      }
+      const scaleIds = syncTargetScaleId === "all_branch" ? null : [syncTargetScaleId];
+      return invoke<OperatorSyncReport>("sync_branch_operators", {
+        branchId: selectedBranchId,
+        scaleIds,
+        operatorIds: null,
+        onlyConfigured: onlyConfiguredSync,
+      });
+    },
+    onSuccess: (report) => {
+      setLastSyncReport(report);
+      if (report.scale_results.length === 0) {
+        onError("No hay básculas XS asignadas a esta sucursal.");
+        return;
+      }
+      const totalUpdated = report.scale_results.reduce((acc, r) => acc + r.updated, 0);
+      const totalFailed = report.scale_results.reduce((acc, r) => acc + r.failed, 0);
+      if (totalFailed === 0) {
+        onSuccess(
+          `Operadores enviados a ${report.scale_results.length} báscula(s) XS (${totalUpdated} registros actualizados).`,
+        );
+      } else {
+        onError(
+          `Envío completado con errores: ${totalUpdated} actualizados, ${totalFailed} con error.`,
+        );
+      }
+    },
+    onError: (err) => onError(String(err)),
+  });
+
+  const selectedBranch = branches.find((b) => b.id === selectedBranchId);
+
+  return (
+    <div className="space-y-4">
+      {/* Header card: Branch selector + stats */}
+      <div className="rounded-lg border border-border bg-card p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-primary" />
+              <span className="text-sm font-medium">Sucursal:</span>
+              <select
+                value={selectedBranchId}
+                onChange={(ev) => setSelectedBranchId(ev.target.value)}
+                className="rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name} ({branch.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="default" className="gap-1">
+                <Users className="h-3 w-3" />
+                {configuredCount} / {MAX_OPERATORS} configurados
+              </Badge>
+              <Badge variant={branchScalesXs.length > 0 ? "success" : "default"}>
+                {branchScalesXs.length} báscula(s) XS en sucursal
+              </Badge>
+              {dirtyRows.length > 0 && (
+                <Badge variant="warning">{dirtyRows.length} cambio(s) sin guardar</Badge>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {dirtyRows.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDrafts({})}
+                disabled={saveAllMutation.isPending}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Descartar
+              </Button>
+            )}
+            <Button
+              size="sm"
+              onClick={() => saveAllMutation.mutate(dirtyRows)}
+              disabled={dirtyRows.length === 0 || saveAllMutation.isPending}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saveAllMutation.isPending ? "Guardando..." : "Guardar cambios"}
+            </Button>
+          </div>
+        </div>
+
+        <p className="mt-2 text-xs text-muted-foreground">
+          El <strong>Número de nómina</strong> se envía a la báscula XS como nombre del operador
+          (máx. {MAX_SCALE_PAYROLL_LEN} caracteres). El <strong>Nombre</strong> es un campo
+          administrativo guardado únicamente en OpenScale.
+        </p>
+      </div>
+
+      {/* Sync / Import / Copy bar */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        {/* Push to scales */}
+        <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm lg:col-span-2">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Enviar operadores a básculas XS
+                </span>
+                <select
+                  value={syncTargetScaleId}
+                  onChange={(ev) => setSyncTargetScaleId(ev.target.value)}
+                  className="rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+                >
+                  <option value="all_branch">
+                    Todas las XS de {selectedBranch?.name ?? "esta sucursal"} (
+                    {branchScalesXs.length})
+                  </option>
+                  {branchScalesXs.map((scale) => (
+                    <option key={scale.id} value={scale.id}>
+                      {scale.name} ({scale.ip_address})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2 pb-1.5 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={onlyConfiguredSync}
+                  onChange={(ev) => setOnlyConfiguredSync(ev.target.checked)}
+                  className="h-4 w-4 rounded border-border accent-primary"
+                />
+                Enviar solo configurados (no resetear vacíos)
+              </label>
+            </div>
+
+            <Button
+              size="sm"
+              onClick={() => syncMutation.mutate()}
+              disabled={
+                syncMutation.isPending ||
+                (syncTargetScaleId === "all_branch" && branchScalesXs.length === 0)
+              }
+            >
+              <Send className="h-3.5 w-3.5" />
+              {syncMutation.isPending ? "Enviando..." : "Enviar a básculas"}
+            </Button>
+          </div>
+
+          {lastSyncReport && lastSyncReport.scale_results.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2.5 text-xs">
+              {lastSyncReport.scale_results.map((res) => (
+                <div
+                  key={res.scale_id}
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 ${
+                    res.failed === 0 && !res.error
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-destructive/30 bg-destructive/10 text-destructive"
+                  }`}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span className="font-medium">{res.scale_name}:</span>
+                  <span>
+                    {res.updated} OK{res.failed > 0 ? ` · ${res.failed} error(es)` : ""}
+                  </span>
+                  {res.error && <span className="opacity-80">({res.error})</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Import / Copy */}
+        <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-card p-3.5 shadow-sm">
+          <div className="flex items-end gap-2">
+            <label className="flex flex-1 flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                Importar desde báscula XS
+              </span>
+              <select
+                value={importScaleId}
+                onChange={(ev) => setImportScaleId(ev.target.value)}
+                disabled={allXsScales.length === 0}
+                className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+              >
+                {allXsScales.length === 0 ? (
+                  <option value="">Sin básculas XS registradas</option>
+                ) : (
+                  allXsScales.map((scale) => (
+                    <option key={scale.id} value={scale.id}>
+                      {scale.name} ({scale.ip_address})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => importMutation.mutate()}
+              disabled={!importScaleId || importMutation.isPending}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {importMutation.isPending ? "Leyendo..." : "Importar"}
+            </Button>
+          </div>
+
+          {otherBranches.length > 0 && (
+            <div className="flex items-end gap-2 border-t border-border pt-2">
+              <label className="flex flex-1 flex-col gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Copiar de otra sucursal
+                </span>
+                <select
+                  value={copySourceBranchId}
+                  onChange={(ev) => setCopySourceBranchId(ev.target.value)}
+                  className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  {otherBranches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => copyMutation.mutate()}
+                disabled={!copySourceBranchId || copyMutation.isPending}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copiar
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Filter & Search bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
+          <input
+            type="text"
+            value={search}
+            onChange={(ev) => setSearch(ev.target.value)}
+            placeholder="Buscar por #, nómina o nombre..."
+            className={`${INPUT_CLASS} pl-8`}
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant={filterMode === "all" ? "default" : "outline"}
+            onClick={() => setFilterMode("all")}
+          >
+            Todos (1–99)
+          </Button>
+          <Button
+            size="sm"
+            variant={filterMode === "configured" ? "default" : "outline"}
+            onClick={() => setFilterMode("configured")}
+          >
+            Configurados ({configuredCount})
+          </Button>
+          <Button
+            size="sm"
+            variant={filterMode === "dirty" ? "default" : "outline"}
+            onClick={() => setFilterMode("dirty")}
+            disabled={dirtyRows.length === 0 && filterMode !== "dirty"}
+          >
+            Modificados ({dirtyRows.length})
+          </Button>
+        </div>
+      </div>
+
+      {/* Operators 1-99 Table */}
+      <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+        <div className="max-h-[60vh] overflow-y-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
+              <tr className="text-left text-xs font-medium text-muted-foreground">
+                <th className="w-20 px-3 py-2.5">Op. #</th>
+                <th className="w-64 px-3 py-2.5">
+                  Número de nómina <span className="font-normal opacity-75">(en báscula)</span>
+                </th>
+                <th className="px-3 py-2.5">
+                  Nombre del operador{" "}
+                  <span className="font-normal opacity-75">(solo OpenScale)</span>
+                </th>
+                <th className="w-36 px-3 py-2.5">Estado</th>
+                <th className="w-28 px-3 py-2.5 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredRows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                    No hay operadores que coincidan con el filtro actual.
+                  </td>
+                </tr>
+              ) : (
+                filteredRows.map((row) => {
+                  const dirty = isRowDirty(row);
+                  const configured = row.payroll_number.trim() !== "" || row.name.trim() !== "";
+                  return (
+                    <tr
+                      key={row.operator_id}
+                      className={
+                        dirty
+                          ? "bg-amber-500/5 transition-colors hover:bg-amber-500/10"
+                          : "transition-colors hover:bg-muted/40"
+                      }
+                    >
+                      <td className="px-3 py-2">
+                        <span className="inline-flex h-7 w-10 items-center justify-center rounded-md bg-muted font-mono text-xs font-semibold tabular-nums">
+                          {String(row.operator_id).padStart(2, "0")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5">
+                        <input
+                          type="text"
+                          maxLength={MAX_SCALE_PAYROLL_LEN}
+                          value={row.payroll_number}
+                          onChange={(ev) =>
+                            updateDraft(row.operator_id, { payroll_number: ev.target.value })
+                          }
+                          placeholder={`Operador ${row.operator_id}`}
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </td>
+                      <td className="px-3 py-1.5">
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={row.name}
+                          onChange={(ev) => updateDraft(row.operator_id, { name: ev.target.value })}
+                          placeholder="Nombre administrativo (ej. Juan Pérez)"
+                          className={INPUT_CLASS}
+                        />
+                      </td>
+                      <td className="px-3 py-1.5">
+                        {dirty ? (
+                          <Badge variant="warning" className="text-[11px]">
+                            Sin guardar
+                          </Badge>
+                        ) : configured ? (
+                          <Badge variant="success" className="text-[11px]">
+                            Configurado
+                          </Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Sin asignar</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-1.5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          {dirty && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title="Guardar este operador"
+                              disabled={saveAllMutation.isPending}
+                              onClick={() => saveAllMutation.mutate([row])}
+                            >
+                              <Save className="h-3.5 w-3.5 text-primary" />
+                            </Button>
+                          )}
+                          {configured && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title="Limpiar operador"
+                              onClick={() =>
+                                updateDraft(row.operator_id, { payroll_number: "", name: "" })
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

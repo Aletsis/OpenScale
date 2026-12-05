@@ -1,0 +1,273 @@
+use chrono::{DateTime, Utc};
+use openscale_domain::types::new_id;
+use openscale_domain::{BranchOperator, SyncMetadata};
+use sqlx::{Row, SqlitePool};
+use uuid::Uuid;
+
+use crate::error::StorageError;
+
+#[derive(Debug, Clone)]
+pub struct OperatorRepository {
+    pool: SqlitePool,
+}
+
+impl OperatorRepository {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn list_by_branch(
+        &self,
+        store_id: Uuid,
+        branch_id: Uuid,
+    ) -> Result<Vec<BranchOperator>, StorageError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                id, store_id, branch_id, operator_id, payroll_number, name,
+                sync_version, updated_at, deleted_at
+            FROM branch_operators
+            WHERE store_id = ? AND branch_id = ? AND deleted_at IS NULL
+            ORDER BY operator_id ASC
+            "#,
+        )
+        .bind(store_id.to_string())
+        .bind(branch_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(row_to_operator).collect()
+    }
+
+    pub async fn upsert(&self, op: &BranchOperator) -> Result<(), StorageError> {
+        let updated_at = op.meta.updated_at.to_rfc3339();
+        let deleted_at = op.meta.deleted_at.map(|dt| dt.to_rfc3339());
+
+        sqlx::query(
+            r#"
+            INSERT INTO branch_operators (
+                id, store_id, branch_id, operator_id, payroll_number, name,
+                sync_version, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(branch_id, operator_id) DO UPDATE SET
+                payroll_number = excluded.payroll_number,
+                name = excluded.name,
+                sync_version = branch_operators.sync_version + 1,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at
+            "#,
+        )
+        .bind(op.id.to_string())
+        .bind(op.meta.store_id.to_string())
+        .bind(op.branch_id.to_string())
+        .bind(i64::from(op.operator_id))
+        .bind(&op.payroll_number)
+        .bind(&op.name)
+        .bind(op.meta.sync_version)
+        .bind(updated_at)
+        .bind(deleted_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn upsert_batch(&self, operators: &[BranchOperator]) -> Result<usize, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        for op in operators {
+            let updated_at = op.meta.updated_at.to_rfc3339();
+            let deleted_at = op.meta.deleted_at.map(|dt| dt.to_rfc3339());
+
+            sqlx::query(
+                r#"
+                INSERT INTO branch_operators (
+                    id, store_id, branch_id, operator_id, payroll_number, name,
+                    sync_version, updated_at, deleted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(branch_id, operator_id) DO UPDATE SET
+                    payroll_number = excluded.payroll_number,
+                    name = excluded.name,
+                    sync_version = branch_operators.sync_version + 1,
+                    updated_at = excluded.updated_at,
+                    deleted_at = excluded.deleted_at
+                "#,
+            )
+            .bind(op.id.to_string())
+            .bind(op.meta.store_id.to_string())
+            .bind(op.branch_id.to_string())
+            .bind(i64::from(op.operator_id))
+            .bind(&op.payroll_number)
+            .bind(&op.name)
+            .bind(op.meta.sync_version)
+            .bind(updated_at)
+            .bind(deleted_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(operators.len())
+    }
+
+    pub async fn delete(
+        &self,
+        store_id: Uuid,
+        branch_id: Uuid,
+        operator_id: u8,
+    ) -> Result<bool, StorageError> {
+        let res = sqlx::query(
+            r#"
+            DELETE FROM branch_operators
+            WHERE store_id = ? AND branch_id = ? AND operator_id = ?
+            "#,
+        )
+        .bind(store_id.to_string())
+        .bind(branch_id.to_string())
+        .bind(i64::from(operator_id))
+        .execute(&self.pool)
+        .await?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn copy_between_branches(
+        &self,
+        store_id: Uuid,
+        from_branch_id: Uuid,
+        to_branch_id: Uuid,
+    ) -> Result<usize, StorageError> {
+        let source = self.list_by_branch(store_id, from_branch_id).await?;
+        let now = Utc::now();
+        let copies: Vec<BranchOperator> = source
+            .into_iter()
+            .map(|op| BranchOperator {
+                id: new_id(),
+                branch_id: to_branch_id,
+                operator_id: op.operator_id,
+                payroll_number: op.payroll_number,
+                name: op.name,
+                meta: SyncMetadata {
+                    store_id,
+                    sync_version: 1,
+                    updated_at: now,
+                    deleted_at: None,
+                },
+            })
+            .collect();
+        self.upsert_batch(&copies).await
+    }
+}
+
+fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, StorageError> {
+    let id_str: String = row.try_get("id")?;
+    let store_id_str: String = row.try_get("store_id")?;
+    let branch_id_str: String = row.try_get("branch_id")?;
+    let op_id: i64 = row.try_get("operator_id")?;
+    let updated_at_str: String = row.try_get("updated_at")?;
+    let deleted_at_str: Option<String> = row.try_get("deleted_at")?;
+
+    Ok(BranchOperator {
+        id: Uuid::parse_str(&id_str)?,
+        branch_id: Uuid::parse_str(&branch_id_str)?,
+        operator_id: u8::try_from(op_id).map_err(|_| StorageError::InvalidEnumValue {
+            column: "operator_id",
+            value: op_id.to_string(),
+        })?,
+        payroll_number: row.try_get("payroll_number")?,
+        name: row.try_get("name")?,
+        meta: SyncMetadata {
+            store_id: Uuid::parse_str(&store_id_str)?,
+            sync_version: row.try_get("sync_version")?,
+            updated_at: DateTime::parse_from_rfc3339(&updated_at_str)?.with_timezone(&Utc),
+            deleted_at: deleted_at_str
+                .as_deref()
+                .map(|s| DateTime::parse_from_rfc3339(s).map(|dt| dt.with_timezone(&Utc)))
+                .transpose()?,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repos::BranchRepository;
+    use crate::{DEFAULT_LOCAL_BRANCH_ID, DEFAULT_LOCAL_STORE_ID, Database};
+    use openscale_domain::{Branch, BranchCatalogMode};
+
+    #[tokio::test]
+    async fn operator_crud_batch_and_copy_between_branches() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let op_repo = OperatorRepository::new(db.pool().clone());
+        let branch_repo = BranchRepository::new(db.pool().clone());
+
+        let branch2 = Branch {
+            id: new_id(),
+            code: "SUC02".to_string(),
+            name: "Sucursal Sur".to_string(),
+            address: None,
+            notes: None,
+            catalog_mode: BranchCatalogMode::All,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        branch_repo.upsert(&branch2).await.unwrap();
+
+        let op1 = BranchOperator {
+            id: new_id(),
+            branch_id: DEFAULT_LOCAL_BRANCH_ID,
+            operator_id: 1,
+            payroll_number: "10452".to_string(),
+            name: "Juan Pérez".to_string(),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        op_repo.upsert(&op1).await.unwrap();
+
+        let list = op_repo
+            .list_by_branch(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID)
+            .await
+            .unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].payroll_number, "10452");
+        assert_eq!(list[0].name, "Juan Pérez");
+
+        // Upsert same (branch_id, operator_id) updates in place
+        let mut op1_updated = op1.clone();
+        op1_updated.payroll_number = "10999".to_string();
+        op1_updated.name = "María López".to_string();
+        op_repo.upsert(&op1_updated).await.unwrap();
+        let list2 = op_repo
+            .list_by_branch(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID)
+            .await
+            .unwrap();
+        assert_eq!(list2.len(), 1);
+        assert_eq!(list2[0].payroll_number, "10999");
+        assert_eq!(list2[0].meta.sync_version, 2);
+
+        // Copy to branch2
+        let copied = op_repo
+            .copy_between_branches(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID, branch2.id)
+            .await
+            .unwrap();
+        assert_eq!(copied, 1);
+        let list_b2 = op_repo
+            .list_by_branch(DEFAULT_LOCAL_STORE_ID, branch2.id)
+            .await
+            .unwrap();
+        assert_eq!(list_b2.len(), 1);
+        assert_eq!(list_b2[0].payroll_number, "10999");
+        assert_eq!(list_b2[0].name, "María López");
+
+        // Delete
+        assert!(
+            op_repo
+                .delete(DEFAULT_LOCAL_STORE_ID, branch2.id, 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            op_repo
+                .list_by_branch(DEFAULT_LOCAL_STORE_ID, branch2.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

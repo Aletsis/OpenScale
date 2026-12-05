@@ -73,6 +73,27 @@ pub struct Department {
     pub meta: SyncMetadata,
 }
 
+/// Operator slot (`1..=99`) scoped to a branch (`sucursal`).
+///
+/// On Avery Berkel XS scales, `payroll_number` is written as the scale's operator name,
+/// while `name` is an administrative field stored only in OpenScale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchOperator {
+    pub id: Uuid,
+    pub branch_id: Uuid,
+    pub operator_id: u8,
+    pub payroll_number: String,
+    pub name: String,
+    pub meta: SyncMetadata,
+}
+
+/// Wire-level operator record exchanged directly with a physical scale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleOperatorRecord {
+    pub operator_id: u8,
+    pub scale_name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plu {
     pub id: Uuid,
