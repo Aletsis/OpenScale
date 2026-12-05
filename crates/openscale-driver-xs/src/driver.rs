@@ -105,7 +105,35 @@ impl XsDriver {
         };
 
         if matches!(result, Err(DriverError::Io(_) | DriverError::Timeout)) {
+            tracing::warn!(
+                host = %self.config.host,
+                port = self.config.port,
+                command = command_type,
+                action,
+                seq,
+                "XS command transport error; dropping TCP session"
+            );
             self.stream = None;
+        } else if let Err(ref err) = result {
+            tracing::warn!(
+                host = %self.config.host,
+                port = self.config.port,
+                command = command_type,
+                action,
+                seq,
+                error = %err,
+                "XS command failed"
+            );
+        } else if let Ok((status, ref resp)) = result {
+            tracing::debug!(
+                host = %self.config.host,
+                command = command_type,
+                action,
+                seq,
+                status,
+                response_bytes = resp.len(),
+                "XS command completed"
+            );
         }
 
         result
@@ -407,13 +435,23 @@ impl ScaleDriver for XsDriver {
                     if e.kind() == std::io::ErrorKind::ConnectionRefused
                         && attempt < retry_delays.len() =>
                 {
+                    tracing::warn!(
+                        addr = %addr,
+                        attempt = attempt + 1,
+                        delay_ms = retry_delays[attempt].as_millis() as u64,
+                        "XS TCP connection refused; retrying"
+                    );
                     tokio::time::sleep(retry_delays[attempt]).await;
                     attempt += 1;
                 }
                 Ok(Err(e)) => {
+                    tracing::error!(addr = %addr, error = %e, "XS TCP connection failed");
                     return Err(DriverError::ConnectionFailed(format!("{addr}: {e}")));
                 }
-                Err(_) => return Err(DriverError::Timeout),
+                Err(_) => {
+                    tracing::error!(addr = %addr, "XS TCP connection timed out");
+                    return Err(DriverError::Timeout);
+                }
             }
         };
 
@@ -421,8 +459,18 @@ impl ScaleDriver for XsDriver {
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
         match self.get_info().await {
-            Ok(info) => Ok(info),
+            Ok(info) => {
+                tracing::info!(
+                    addr = %addr,
+                    model = %info.model,
+                    serial = ?info.serial_number,
+                    firmware = %info.firmware_version,
+                    "Connected to Avery Berkel XS scale"
+                );
+                Ok(info)
+            }
             Err(err) => {
+                tracing::error!(addr = %addr, error = %err, "XS handshake/get_info failed");
                 self.stream = None;
                 Err(err)
             }
@@ -431,6 +479,11 @@ impl ScaleDriver for XsDriver {
 
     async fn disconnect(&mut self) -> Result<(), DriverError> {
         if let Some(mut stream) = self.stream.take() {
+            tracing::debug!(
+                host = %self.config.host,
+                port = self.config.port,
+                "Disconnecting from XS scale"
+            );
             let _ = stream.shutdown().await;
         }
         Ok(())

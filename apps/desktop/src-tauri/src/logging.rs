@@ -1,4 +1,5 @@
 use std::backtrace::Backtrace;
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{self, Write as FmtWrite};
 use std::fs::{self, File, OpenOptions};
@@ -13,18 +14,86 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
-/// Maximum size of a single daily log file before rotating (10 MiB).
+/// Maximum size of a single daily log file per channel before rotating (10 MiB).
 const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
-/// Maximum number of `openscale-*.log` files retained on disk.
+/// Maximum number of `<channel>-*.log` files retained on disk per channel.
 const DEFAULT_MAX_RETAINED_FILES: usize = 14;
 /// Default number of lines returned when reading recent logs for the UI.
 pub const DEFAULT_LOG_TAIL_LINES: usize = 500;
 
 static GLOBAL_LOG_MANAGER: OnceLock<Arc<LogManager>> = OnceLock::new();
 
+/// Logical layer/module channel used to segment log files on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogChannel {
+    Backend,
+    Scales,
+    Database,
+    Frontend,
+}
+
+impl LogChannel {
+    pub const ALL: [LogChannel; 4] = [
+        LogChannel::Backend,
+        LogChannel::Scales,
+        LogChannel::Database,
+        LogChannel::Frontend,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            LogChannel::Backend => "backend",
+            LogChannel::Scales => "scales",
+            LogChannel::Database => "database",
+            LogChannel::Frontend => "frontend",
+        }
+    }
+
+    /// Maps a `tracing` event target to its corresponding log channel.
+    pub fn from_target(target: &str) -> Self {
+        if target == "frontend" || target.starts_with("frontend::") {
+            return LogChannel::Frontend;
+        }
+        if target.starts_with("openscale_driver")
+            || target.starts_with("openscale_desktop::service_port")
+            || target.starts_with("openscale_app::sync_engine")
+            || target.starts_with("openscale_app::health_monitor")
+            || target.starts_with("openscale_app::scale_manager")
+            || target.starts_with("openscale_app::discovery")
+            || target.starts_with("openscale_app::import_engine")
+            || target.starts_with("openscale_app::identity")
+        {
+            return LogChannel::Scales;
+        }
+        if target.starts_with("openscale_storage")
+            || target.starts_with("openscale_desktop::database")
+            || target.starts_with("sqlx")
+        {
+            return LogChannel::Database;
+        }
+        LogChannel::Backend
+    }
+
+    /// Infers the channel label for a `.log` filename on disk.
+    pub fn channel_name_from_filename(name: &str) -> &'static str {
+        for ch in Self::ALL {
+            let prefix = ch.as_str();
+            if name
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('-'))
+            {
+                return prefix;
+            }
+        }
+        "legacy"
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogFileEntry {
     pub name: String,
+    pub channel: String,
     pub path: String,
     pub size_bytes: u64,
     pub modified_at: Option<String>,
@@ -36,6 +105,7 @@ pub struct LogInfo {
     pub log_dir: String,
     pub current_log_file: String,
     pub current_size_bytes: u64,
+    pub channels: Vec<String>,
     pub files: Vec<LogFileEntry>,
 }
 
@@ -59,11 +129,11 @@ pub struct LogManager {
     log_dir: PathBuf,
     max_file_bytes: u64,
     max_retained_files: usize,
-    state: Mutex<LogWriterState>,
+    writers: HashMap<LogChannel, Mutex<LogWriterState>>,
 }
 
 impl LogManager {
-    /// Creates the log directory and opens today's log file in append mode.
+    /// Creates the log directory and opens today's segmented log files in append mode.
     pub fn init(log_dir: PathBuf) -> std::io::Result<Arc<Self>> {
         Self::with_limits(log_dir, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_RETAINED_FILES)
     }
@@ -75,26 +145,32 @@ impl LogManager {
     ) -> std::io::Result<Arc<Self>> {
         fs::create_dir_all(&log_dir)?;
         let today = Local::now().format("%Y-%m-%d").to_string();
-        let current_path = log_dir.join(format!("openscale-{today}.log"));
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&current_path)?;
-        let bytes_written = file.metadata().map(|m| m.len()).unwrap_or(0);
+
+        let mut writers = HashMap::with_capacity(LogChannel::ALL.len());
+        for channel in LogChannel::ALL {
+            let (current_path, file, bytes_written) =
+                open_daily_channel_file(&log_dir, channel, &today)?;
+            writers.insert(
+                channel,
+                Mutex::new(LogWriterState {
+                    current_date: today.clone(),
+                    current_path,
+                    file: Some(file),
+                    bytes_written,
+                }),
+            );
+        }
 
         let manager = Arc::new(Self {
             log_dir,
             max_file_bytes,
             max_retained_files,
-            state: Mutex::new(LogWriterState {
-                current_date: today,
-                current_path,
-                file: Some(file),
-                bytes_written,
-            }),
+            writers,
         });
 
-        manager.prune_old_files();
+        for channel in LogChannel::ALL {
+            manager.prune_old_files_for_channel(channel);
+        }
         Ok(manager)
     }
 
@@ -119,16 +195,28 @@ impl LogManager {
     }
 
     pub fn current_log_path(&self) -> PathBuf {
-        self.state
+        self.current_log_path_for(LogChannel::Backend)
+    }
+
+    pub fn current_log_path_for(&self, channel: LogChannel) -> PathBuf {
+        let mutex = self
+            .writers
+            .get(&channel)
+            .expect("all log channels initialized");
+        mutex
             .lock()
             .map(|s| s.current_path.clone())
             .unwrap_or_else(|e| e.into_inner().current_path.clone())
     }
 
-    /// Writes a pre-formatted line (or multi-line entry) to the active log file,
+    /// Writes a pre-formatted line (or multi-line entry) to the specified channel's active log file,
     /// rotating by date or size as needed and flushing immediately.
-    pub fn write_entry(&self, entry: &str) {
-        let mut guard = match self.state.lock() {
+    pub fn write_entry(&self, channel: LogChannel, entry: &str) {
+        let mutex = self
+            .writers
+            .get(&channel)
+            .expect("all log channels initialized");
+        let mut guard = match mutex.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -136,20 +224,22 @@ impl LogManager {
         let today = Local::now().format("%Y-%m-%d").to_string();
         if guard.current_date != today {
             guard.file = None;
-            if let Ok((new_path, new_file, size)) = self.open_daily_file(&today) {
+            if let Ok((new_path, new_file, size)) =
+                open_daily_channel_file(&self.log_dir, channel, &today)
+            {
                 guard.current_date = today;
                 guard.current_path = new_path;
                 guard.file = Some(new_file);
                 guard.bytes_written = size;
                 drop(guard);
-                self.prune_old_files();
-                guard = match self.state.lock() {
+                self.prune_old_files_for_channel(channel);
+                guard = match mutex.lock() {
                     Ok(g) => g,
                     Err(poisoned) => poisoned.into_inner(),
                 };
             }
         } else if guard.bytes_written >= self.max_file_bytes {
-            let _ = self.rotate_oversized_locked(&mut guard);
+            let _ = self.rotate_oversized_locked(channel, &mut guard);
         }
 
         let needs_newline = !entry.ends_with('\n');
@@ -167,48 +257,48 @@ impl LogManager {
         guard.bytes_written += written;
     }
 
-    fn open_daily_file(&self, date: &str) -> std::io::Result<(PathBuf, File, u64)> {
-        let path = self.log_dir.join(format!("openscale-{date}.log"));
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok((path, file, size))
-    }
-
-    fn rotate_oversized_locked(&self, state: &mut LogWriterState) -> std::io::Result<()> {
+    fn rotate_oversized_locked(
+        &self,
+        channel: LogChannel,
+        state: &mut LogWriterState,
+    ) -> std::io::Result<()> {
         if let Some(mut old_file) = state.file.take() {
             let _ = old_file.flush();
             drop(old_file);
         }
+        let prefix = channel.as_str();
         let stamp = Local::now().format("%H%M%S").to_string();
         let mut archive = self
             .log_dir
-            .join(format!("openscale-{}-{stamp}.log", state.current_date));
+            .join(format!("{prefix}-{}-{stamp}.log", state.current_date));
         let mut counter = 1u32;
         while archive.exists() {
             archive = self.log_dir.join(format!(
-                "openscale-{}-{stamp}-{counter}.log",
+                "{prefix}-{}-{stamp}-{counter}.log",
                 state.current_date
             ));
             counter += 1;
         }
         let _ = fs::rename(&state.current_path, &archive);
-        let (path, file, size) = self.open_daily_file(&state.current_date)?;
+        let (path, file, size) =
+            open_daily_channel_file(&self.log_dir, channel, &state.current_date)?;
         state.current_path = path;
         state.file = Some(file);
         state.bytes_written = size;
         Ok(())
     }
 
-    fn prune_old_files(&self) {
+    fn prune_old_files_for_channel(&self, channel: LogChannel) {
         let Ok(entries) = fs::read_dir(&self.log_dir) else {
             return;
         };
+        let prefix = format!("{}-", channel.as_str());
         let mut log_files: Vec<(PathBuf, std::time::SystemTime)> = entries
             .flatten()
             .filter_map(|e| {
                 let path = e.path();
                 let name = path.file_name()?.to_str()?;
-                if name.starts_with("openscale-") && name.ends_with(".log") {
+                if name.starts_with(&prefix) && name.ends_with(".log") {
                     let modified = e
                         .metadata()
                         .ok()
@@ -225,7 +315,7 @@ impl LogManager {
             return;
         }
 
-        // Sort newest first, delete oldest beyond retention limit.
+        // Sort newest first, delete oldest beyond retention limit for this channel.
         log_files.sort_by(|a, b| b.1.cmp(&a.1));
         for (old_path, _) in log_files.into_iter().skip(self.max_retained_files) {
             let _ = fs::remove_file(old_path);
@@ -268,18 +358,25 @@ impl LogManager {
         if cfg!(debug_assertions) {
             eprintln!("{line}");
         }
-        self.write_entry(&line);
+        self.write_entry(LogChannel::Frontend, &line);
     }
 
-    /// Returns metadata about the log directory and available log files.
+    /// Returns metadata about the log directory and all available segmented log files.
     pub fn info(&self) -> Result<LogInfo, String> {
-        let current_path = self.current_log_path();
-        let current_name = current_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let current_size_bytes = fs::metadata(&current_path).map(|m| m.len()).unwrap_or(0);
+        let current_backend_path = self.current_log_path_for(LogChannel::Backend);
+        let current_size_bytes = fs::metadata(&current_backend_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        let current_names: Vec<String> = LogChannel::ALL
+            .iter()
+            .filter_map(|&ch| {
+                self.current_log_path_for(ch)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(ToOwned::to_owned)
+            })
+            .collect();
 
         let mut files = Vec::new();
         if let Ok(entries) = fs::read_dir(&self.log_dir) {
@@ -296,8 +393,11 @@ impl LogManager {
                 let modified_at = meta
                     .and_then(|m| m.modified().ok())
                     .map(|t| DateTime::<Local>::from(t).to_rfc3339());
+                let is_current = current_names.iter().any(|cn| cn == name);
+                let channel = LogChannel::channel_name_from_filename(name).to_string();
                 files.push(LogFileEntry {
-                    is_current: name == current_name,
+                    is_current,
+                    channel,
                     name: name.to_string(),
                     path: path.to_string_lossy().into_owned(),
                     size_bytes,
@@ -309,18 +409,23 @@ impl LogManager {
         files.sort_by(|a, b| {
             b.is_current
                 .cmp(&a.is_current)
+                .then_with(|| a.channel.cmp(&b.channel))
                 .then_with(|| b.name.cmp(&a.name))
         });
 
         Ok(LogInfo {
             log_dir: self.log_dir.to_string_lossy().into_owned(),
-            current_log_file: current_path.to_string_lossy().into_owned(),
+            current_log_file: current_backend_path.to_string_lossy().into_owned(),
             current_size_bytes,
+            channels: LogChannel::ALL
+                .iter()
+                .map(|c| c.as_str().to_string())
+                .collect(),
             files,
         })
     }
 
-    /// Reads the tail of a log file (defaults to today's log), optionally filtered by severity.
+    /// Reads the tail of a log file (defaults to today's backend log), optionally filtered by severity.
     pub fn read_entries(
         &self,
         file_name: Option<&str>,
@@ -406,6 +511,17 @@ impl LogManager {
     }
 }
 
+fn open_daily_channel_file(
+    log_dir: &Path,
+    channel: LogChannel,
+    date: &str,
+) -> std::io::Result<(PathBuf, File, u64)> {
+    let path = log_dir.join(format!("{}-{date}.log", channel.as_str()));
+    let file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok((path, file, size))
+}
+
 fn is_log_header_line(line: &str) -> bool {
     let bytes = line.as_bytes();
     bytes.len() >= 20
@@ -465,7 +581,7 @@ fn install_panic_hook(manager: Arc<LogManager>) {
             let _ = writeln!(entry, "    {bt_line}");
         }
 
-        manager.write_entry(&entry);
+        manager.write_entry(LogChannel::Backend, &entry);
         prev_hook(panic_info);
     }));
 }
@@ -512,6 +628,7 @@ impl Subscriber for FileTracingSubscriber {
         let ts = Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z");
         let level = meta.level();
         let target = meta.target();
+        let channel = LogChannel::from_target(target);
         let thread = std::thread::current();
         let thread_name = thread.name().unwrap_or("worker");
 
@@ -533,7 +650,7 @@ impl Subscriber for FileTracingSubscriber {
         if cfg!(debug_assertions) {
             eprintln!("{line}");
         }
-        self.manager.write_entry(&line);
+        self.manager.write_entry(channel, &line);
     }
 
     fn enter(&self, _span: &Id) {}
@@ -596,11 +713,59 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_filters_multiline_log_entries() {
-        let dir = temp_log_dir("filter");
+    fn routes_targets_to_expected_channels() {
+        assert_eq!(
+            LogChannel::from_target("openscale_driver_xs::driver"),
+            LogChannel::Scales
+        );
+        assert_eq!(
+            LogChannel::from_target("openscale_driver_xti::driver"),
+            LogChannel::Scales
+        );
+        assert_eq!(
+            LogChannel::from_target("openscale_desktop::service_port"),
+            LogChannel::Scales
+        );
+        assert_eq!(
+            LogChannel::from_target("openscale_app::sync_engine"),
+            LogChannel::Scales
+        );
+        assert_eq!(
+            LogChannel::from_target("openscale_storage::pool"),
+            LogChannel::Database
+        );
+        assert_eq!(
+            LogChannel::from_target("sqlx::query"),
+            LogChannel::Database
+        );
+        assert_eq!(
+            LogChannel::from_target("frontend::App.tsx"),
+            LogChannel::Frontend
+        );
+        assert_eq!(
+            LogChannel::from_target("openscale_desktop::ipc"),
+            LogChannel::Backend
+        );
+        assert_eq!(LogChannel::from_target("panic"), LogChannel::Backend);
+    }
+
+    #[test]
+    fn segments_logs_into_separate_channel_files_and_filters_multiline() {
+        let dir = temp_log_dir("segmented");
         let manager = LogManager::init(dir.clone()).expect("init log manager");
 
-        manager.write_entry("2026-11-25T10:00:00.000-06:00 [INFO] [openscale_desktop] startup ok");
+        manager.write_entry(
+            LogChannel::Backend,
+            "2026-11-25T10:00:00.000-06:00 [INFO] [openscale_desktop] startup ok",
+        );
+        manager.write_entry(
+            LogChannel::Scales,
+            "2026-11-25T10:00:01.000-06:00 [WARN] [openscale_driver_xs] scale offline",
+        );
+        manager.write_entry(
+            LogChannel::Database,
+            "2026-11-25T10:00:01.500-06:00 [INFO] [openscale_storage] migrations ok",
+        );
         manager.log_frontend(
             "error",
             "App.tsx",
@@ -608,28 +773,60 @@ mod tests {
             Some("Error: boom\n    at syncScale (App.tsx:10:5)"),
             Some("scaleId=123"),
         );
-        manager.write_entry("2026-11-25T10:00:02.000-06:00 [WARN] [openscale_app] scale offline");
-
-        let all = manager
-            .read_entries(None, 100, None)
-            .expect("read all entries");
-        assert!(all.content.contains("startup ok"));
-        assert!(all.content.contains("Sync failed"));
-        assert!(all.content.contains("at syncScale"));
-        assert!(all.content.contains("scale offline"));
-
-        let errors_only = manager
-            .read_entries(None, 100, Some("ERROR"))
-            .expect("read error entries");
-        assert!(!errors_only.content.contains("startup ok"));
-        assert!(!errors_only.content.contains("scale offline"));
-        assert!(errors_only.content.contains("Sync failed"));
-        assert!(errors_only.content.contains("at syncScale"));
 
         let info = manager.info().expect("log info");
-        assert_eq!(info.files.len(), 1);
-        assert!(info.files[0].is_current);
-        assert!(info.current_size_bytes > 0);
+        assert_eq!(info.files.len(), 4);
+        assert_eq!(info.channels, vec!["backend", "scales", "database", "frontend"]);
+        assert!(info.files.iter().all(|f| f.is_current));
+
+        let backend_file = manager
+            .current_log_path_for(LogChannel::Backend)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let scales_file = manager
+            .current_log_path_for(LogChannel::Scales)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let db_file = manager
+            .current_log_path_for(LogChannel::Database)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let frontend_file = manager
+            .current_log_path_for(LogChannel::Frontend)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+
+        let backend_entries = manager
+            .read_entries(Some(&backend_file), 100, None)
+            .expect("read backend");
+        assert!(backend_entries.content.contains("startup ok"));
+        assert!(!backend_entries.content.contains("scale offline"));
+        assert!(!backend_entries.content.contains("Sync failed"));
+
+        let scales_entries = manager
+            .read_entries(Some(&scales_file), 100, None)
+            .expect("read scales");
+        assert!(scales_entries.content.contains("scale offline"));
+        assert!(!scales_entries.content.contains("startup ok"));
+
+        let db_entries = manager
+            .read_entries(Some(&db_file), 100, None)
+            .expect("read db");
+        assert!(db_entries.content.contains("migrations ok"));
+
+        let frontend_errors = manager
+            .read_entries(Some(&frontend_file), 100, Some("ERROR"))
+            .expect("read frontend errors");
+        assert!(frontend_errors.content.contains("Sync failed"));
+        assert!(frontend_errors.content.contains("at syncScale"));
 
         let _ = fs::remove_dir_all(&dir);
     }

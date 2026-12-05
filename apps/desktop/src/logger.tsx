@@ -37,6 +37,14 @@ export function installGlobalErrorHandlers(): void {
   }
   handlersInstalled = true;
 
+  logFrontendEvent(
+    "INFO",
+    "bootstrap",
+    "Frontend UI initialized",
+    undefined,
+    `userAgent=${navigator.userAgent}`,
+  );
+
   window.addEventListener("error", (event) => {
     const location = event.filename
       ? `${event.filename}:${event.lineno}:${event.colno}`

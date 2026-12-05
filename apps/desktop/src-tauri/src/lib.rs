@@ -1319,6 +1319,7 @@ pub fn run() {
                 arch = std::env::consts::ARCH,
                 data_dir = %data_dir.display(),
                 db_path = %db_path.display(),
+                log_dir = %logger.log_dir().display(),
                 log_file = %logger.current_log_path().display(),
                 "Starting OpenScale desktop application"
             );
@@ -1330,7 +1331,7 @@ pub fn run() {
                     Ok(db) => db,
                     Err(err) => {
                         tracing::error!(
-                            target: "openscale_desktop::startup",
+                            target: "openscale_desktop::database",
                             error = %err,
                             error_chain = %format_error_chain(&err),
                             error_debug = ?err,
@@ -1343,7 +1344,7 @@ pub fn run() {
                 if let Ok(serialized) = serde_json::to_string(&install_info_for_db) {
                     if let Err(err) = app_core.set_app_setting("install_state", &serialized).await {
                         tracing::warn!(
-                            target: "openscale_desktop::startup",
+                            target: "openscale_desktop::database",
                             error = %err,
                             "Failed to mirror install_state into SQLite app_settings"
                         );
@@ -1352,7 +1353,7 @@ pub fn run() {
                 match app_core.list_scales().await {
                     Ok(saved_scales) => {
                         tracing::info!(
-                            target: "openscale_desktop::startup",
+                            target: "openscale_desktop::database",
                             scale_count = saved_scales.len(),
                             "Loaded registered scales from database"
                         );
@@ -1362,7 +1363,7 @@ pub fn run() {
                     }
                     Err(err) => {
                         tracing::error!(
-                            target: "openscale_desktop::startup",
+                            target: "openscale_desktop::database",
                             error = %err,
                             error_debug = ?err,
                             "Failed to load registered scales on startup"

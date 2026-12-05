@@ -99,6 +99,14 @@ impl XtiDriver {
         let batch = match batch_res {
             Ok(batch) => batch,
             Err(err) => {
+                tracing::warn!(
+                    host = %self.config.host,
+                    port = self.config.port,
+                    table = table_id,
+                    action = action_id,
+                    error = %err,
+                    "XTi instruction failed"
+                );
                 if matches!(err, DriverError::Io(_) | DriverError::Timeout) {
                     self.stream = None;
                     self.banner = None;
@@ -108,6 +116,14 @@ impl XtiDriver {
         };
 
         if !batch.is_ok() {
+            tracing::warn!(
+                host = %self.config.host,
+                table = table_id,
+                action = action_id,
+                status = %batch.status(),
+                message = ?batch.message(),
+                "XTi instruction returned non-OK status"
+            );
             return Err(DriverError::Protocol {
                 code: batch.status().parse::<i32>().ok(),
                 message: batch.message().map(ToOwned::to_owned).unwrap_or_else(|| {
@@ -119,6 +135,13 @@ impl XtiDriver {
             });
         }
 
+        tracing::debug!(
+            host = %self.config.host,
+            table = table_id,
+            action = action_id,
+            records = batch.records.len(),
+            "XTi instruction completed"
+        );
         Ok(batch)
     }
 
@@ -161,21 +184,46 @@ impl ScaleDriver for XtiDriver {
         let addr = format!("{}:{}", self.config.host, self.config.port);
         let mut stream = tokio::time::timeout(self.config.io_timeout, TcpStream::connect(&addr))
             .await
-            .map_err(|_| DriverError::Timeout)?
-            .map_err(|e| DriverError::ConnectionFailed(format!("{addr}: {e}")))?;
+            .map_err(|_| {
+                tracing::error!(addr = %addr, "XTi TCP connection timed out");
+                DriverError::Timeout
+            })?
+            .map_err(|e| {
+                tracing::error!(addr = %addr, error = %e, "XTi TCP connection failed");
+                DriverError::ConnectionFailed(format!("{addr}: {e}"))
+            })?;
 
         // XTi sends its XML Banner immediately upon TCP connection
         let banner = tokio::time::timeout(self.config.io_timeout, read_banner(&mut stream))
             .await
-            .map_err(|_| DriverError::Timeout)??;
+            .map_err(|_| {
+                tracing::error!(addr = %addr, "XTi banner read timed out");
+                DriverError::Timeout
+            })?
+            .inspect_err(|err| {
+                tracing::error!(addr = %addr, error = %err, "XTi banner read failed");
+            })?;
 
         self.stream = Some(stream);
         self.banner = Some(banner);
-        self.get_info().await
+        let info = self.get_info().await?;
+        tracing::info!(
+            addr = %addr,
+            model = %info.model,
+            serial = ?info.serial_number,
+            firmware = %info.firmware_version,
+            "Connected to Avery Berkel XTi scale"
+        );
+        Ok(info)
     }
 
     async fn disconnect(&mut self) -> Result<(), DriverError> {
         if let Some(mut stream) = self.stream.take() {
+            tracing::debug!(
+                host = %self.config.host,
+                port = self.config.port,
+                "Disconnecting from XTi scale"
+            );
             let _ = stream.shutdown().await;
         }
         self.banner = None;

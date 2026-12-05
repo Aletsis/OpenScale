@@ -184,9 +184,16 @@ impl XsServiceClient {
         let addr = format!("{}:{}", host, port.unwrap_or(XS_SERVICE_PORT));
         let stream = tokio::time::timeout(timeout, TcpStream::connect(&addr))
             .await
-            .map_err(|_| DriverError::Timeout)?
-            .map_err(|e| DriverError::ConnectionFailed(format!("{addr}: {e}")))?;
+            .map_err(|_| {
+                tracing::error!(addr = %addr, "XsServicePort TCP connection timed out");
+                DriverError::Timeout
+            })?
+            .map_err(|e| {
+                tracing::error!(addr = %addr, error = %e, "XsServicePort TCP connection failed");
+                DriverError::ConnectionFailed(format!("{addr}: {e}"))
+            })?;
         stream.set_nodelay(true)?;
+        tracing::info!(addr = %addr, "Connected to XsServicePort");
         Ok(Self { stream, timeout })
     }
 
@@ -258,6 +265,12 @@ impl XsServiceClient {
             let (is_err, code, data) = self.read_encrypted_frame_with_timeout(timeout).await?;
             let parsed_code = code.trim().parse::<i32>().ok();
             if is_err {
+                tracing::warn!(
+                    cmd,
+                    reply_code = %code,
+                    error_data = %data,
+                    "XsServicePort returned CommandError"
+                );
                 return Err(DriverError::Protocol {
                     code: parsed_code,
                     message: format!("XsServicePort error {code}: {data}"),
@@ -267,9 +280,11 @@ impl XsServiceClient {
             if !matches_cmd {
                 continue;
             }
+            tracing::debug!(cmd, reply_len = data.len(), "XsServicePort command succeeded");
             return Ok(data);
         }
 
+        tracing::warn!(cmd, "XsServicePort timed out waiting for matching command reply");
         Err(DriverError::Timeout)
     }
 

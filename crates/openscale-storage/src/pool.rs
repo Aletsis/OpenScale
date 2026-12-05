@@ -40,6 +40,12 @@ pub struct Database {
 impl Database {
     /// Opens a persistent SQLite database configured with WAL mode and foreign keys.
     pub async fn connect(config: &StorageConfig) -> Result<Self, StorageError> {
+        tracing::info!(
+            path = %config.path.display(),
+            max_connections = config.max_connections,
+            busy_timeout_ms = config.busy_timeout.as_millis() as u64,
+            "Connecting to SQLite database"
+        );
         let options = SqliteConnectOptions::new()
             .filename(&config.path)
             .create_if_missing(true)
@@ -51,10 +57,21 @@ impl Database {
         let pool = SqlitePoolOptions::new()
             .max_connections(config.max_connections)
             .connect_with(options)
-            .await?;
+            .await
+            .inspect_err(|err| {
+                tracing::error!(
+                    path = %config.path.display(),
+                    error = %err,
+                    "Failed to open SQLite connection pool"
+                );
+            })?;
 
         let db = Self { pool };
         db.run_migrations().await?;
+        tracing::info!(
+            path = %config.path.display(),
+            "SQLite database connected and migrations applied"
+        );
         Ok(db)
     }
 
@@ -75,7 +92,13 @@ impl Database {
     }
 
     pub async fn run_migrations(&self) -> Result<(), StorageError> {
-        sqlx::migrate!("./migrations").run(&self.pool).await?;
+        tracing::debug!("Running SQLite database migrations");
+        sqlx::migrate!("./migrations")
+            .run(&self.pool)
+            .await
+            .inspect_err(|err| {
+                tracing::error!(error = %err, "SQLite database migration failed");
+            })?;
         Ok(())
     }
 

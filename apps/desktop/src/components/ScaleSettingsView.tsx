@@ -69,6 +69,7 @@ interface ScaleConfigProfileDto {
 
 interface LogFileEntryDto {
   name: string;
+  channel: string;
   path: string;
   size_bytes: number;
   modified_at: string | null;
@@ -79,7 +80,25 @@ interface LogInfoDto {
   log_dir: string;
   current_log_file: string;
   current_size_bytes: number;
+  channels?: string[];
   files: LogFileEntryDto[];
+}
+
+function formatLogChannelLabel(channel: string): string {
+  switch (channel) {
+    case "backend":
+      return "Backend";
+    case "scales":
+      return "Básculas";
+    case "database":
+      return "Base de datos";
+    case "frontend":
+      return "Frontend";
+    case "legacy":
+      return "General (anterior)";
+    default:
+      return channel;
+  }
 }
 
 interface LogReadResultDto {
@@ -148,10 +167,17 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
   // Application log viewer state
   const [logInfo, setLogInfo] = useState<LogInfoDto | null>(null);
   const [installInfo, setInstallInfo] = useState<InstallCheckResult | null>(null);
+  const [logChannelFilter, setLogChannelFilter] = useState<string>("ALL");
   const [selectedLogFile, setSelectedLogFile] = useState<string>("");
   const [logLevelFilter, setLogLevelFilter] = useState<"ALL" | "ERROR" | "WARN">("ALL");
   const [logResult, setLogResult] = useState<LogReadResultDto | null>(null);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+
+  const visibleLogFiles = useMemo(() => {
+    if (!logInfo) return [];
+    if (logChannelFilter === "ALL") return logInfo.files;
+    return logInfo.files.filter((f) => f.channel === logChannelFilter);
+  }, [logInfo, logChannelFilter]);
 
   const loadLogs = useCallback(
     async (fileNameOverride?: string, filterOverride?: "ALL" | "ERROR" | "WARN") => {
@@ -657,13 +683,12 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
                   Archivo de Logs y Diagnóstico
                 </h3>
                 <p className="text-muted-foreground">
-                  Los errores detallados de backend, drivers de básculas, base de datos, panics e
-                  interfaz se guardan automáticamente con rotación diaria.
+                  Los logs se segmentan automáticamente por módulo (Backend, Básculas, Base de
+                  datos y Frontend) con rotación diaria.
                 </p>
                 {logInfo && (
                   <p className="font-mono text-[11px] text-muted-foreground select-all">
-                    Archivo activo: {logInfo.current_log_file} (
-                    {formatBytes(logInfo.current_size_bytes)})
+                    Carpeta de logs: {logInfo.log_dir}
                   </p>
                 )}
               </div>
@@ -693,9 +718,39 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {logInfo && logInfo.files.length > 0 && (
+              <select
+                value={logChannelFilter}
+                onChange={(ev) => {
+                  const nextChannel = ev.target.value;
+                  setLogChannelFilter(nextChannel);
+                  const matching =
+                    logInfo?.files.filter(
+                      (f) => nextChannel === "ALL" || f.channel === nextChannel,
+                    ) ?? [];
+                  const nextFile = matching[0]?.name ?? "";
+                  setSelectedLogFile(nextFile);
+                  if (nextFile) {
+                    void loadLogs(nextFile, logLevelFilter);
+                  }
+                }}
+                className="rounded border border-border bg-background px-2 py-1 text-xs"
+              >
+                <option value="ALL">Todos los módulos</option>
+                <option value="backend">Backend</option>
+                <option value="scales">Básculas</option>
+                <option value="database">Base de datos</option>
+                <option value="frontend">Frontend</option>
+                {logInfo?.files.some((f) => f.channel === "legacy") && (
+                  <option value="legacy">General (anterior)</option>
+                )}
+              </select>
+              {visibleLogFiles.length > 0 && (
                 <select
-                  value={selectedLogFile || logInfo.files[0]?.name || ""}
+                  value={
+                    visibleLogFiles.some((f) => f.name === selectedLogFile)
+                      ? selectedLogFile
+                      : visibleLogFiles[0]?.name || ""
+                  }
                   onChange={(ev) => {
                     const next = ev.target.value;
                     setSelectedLogFile(next);
@@ -703,10 +758,10 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
                   }}
                   className="rounded border border-border bg-background px-2 py-1 font-mono text-xs"
                 >
-                  {logInfo.files.map((file) => (
+                  {visibleLogFiles.map((file) => (
                     <option key={file.name} value={file.name}>
-                      {file.name} ({formatBytes(file.size_bytes)})
-                      {file.is_current ? " — actual" : ""}
+                      [{formatLogChannelLabel(file.channel)}] {file.name} (
+                      {formatBytes(file.size_bytes)}){file.is_current ? " — actual" : ""}
                     </option>
                   ))}
                 </select>
