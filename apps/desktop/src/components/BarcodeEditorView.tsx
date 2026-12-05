@@ -1,13 +1,22 @@
 import {
   BARCODE_CATEGORIES,
+  BARCODE_PRESETS,
   BARCODE_SYMBOLOGIES,
   BARCODE_TEMPLATE_TOKENS,
+  type BarcodeBlockKind,
+  type BarcodeDeployReport,
   type BarcodeFormat,
+  type BarcodePreset,
+  type BarcodeTemplateBlock,
+  type Branch,
+  type BranchOperator,
   type Plu,
   type Scale,
   type XsBarcodeFormatDef,
+  blocksToTemplate,
   encodeBarcodeToBars,
   parseBarcodeDefinition,
+  parseTemplateToBlocks,
   resolveBarcodeTemplate,
 } from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
@@ -15,52 +24,141 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Barcode,
+  Building2,
   CheckCircle2,
+  Info,
   Loader2,
   Plus,
   RefreshCw,
   Save,
   Send,
+  Sparkles,
+  Trash2,
+  User,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
+const DEFAULT_OPERATOR_DEF: XsBarcodeFormatDef = {
+  bmc: 0,
+  bt: 5,
+  bpd: 1,
+  subtype: 3,
+  template: "2OOOOAAAAWWWWWC",
+};
+
+const BLOCK_KIND_OPTIONS: Array<{ value: BarcodeBlockKind; label: string; color: string }> = [
+  { value: "fixed", label: "Prefijo / Fijo", color: "#475569" },
+  ...BARCODE_TEMPLATE_TOKENS.map((t) => ({
+    value: t.token as BarcodeBlockKind,
+    label: `${t.token} — ${t.label}`,
+    color: t.color,
+  })),
+  { value: "custom", label: "Token personalizado", color: "#64748b" },
+];
+
+function blockColor(kind: BarcodeBlockKind): string {
+  return BLOCK_KIND_OPTIONS.find((opt) => opt.value === kind)?.color ?? "#64748b";
+}
+
+function tokenLabel(token: string): string {
+  if (/^\d+$/.test(token)) {
+    return "Fijo";
+  }
+  return BARCODE_TEMPLATE_TOKENS.find((t) => t.token === token)?.label ?? `Token ${token}`;
+}
+
 interface BarcodeEditorViewProps {
+  branches: Branch[];
   scales: Scale[];
   plus: Plu[];
   onStatus: (msg: string) => void;
 }
 
-export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewProps) {
+export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeEditorViewProps) {
   const queryClient = useQueryClient();
   const xsScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xs"), [scales]);
-  const [selectedScaleId, setSelectedScaleId] = useState<string>(xsScales[0]?.id ?? "");
+
+  // Reference scale for reading existing BIDs
+  const [readScaleId, setReadScaleId] = useState<string>(xsScales[0]?.id ?? "");
   const [scaleFormats, setScaleFormats] = useState<BarcodeFormat[] | null>(null);
   const [isLoadingScale, setIsLoadingScale] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeploying, setIsDeploying] = useState(false);
 
-  // Editor state
+  // Editor state (defaults to 2OOOOAAAAWWWWWC in EAN-128)
   const [bid, setBid] = useState<number>(1);
-  const [name, setName] = useState<string>("EAN-13 Peso");
-  const [def, setDef] = useState<XsBarcodeFormatDef>({
-    bmc: 0,
-    bt: 3,
-    bpd: 1,
-    subtype: 3,
-    template: "2NNAAAAWWWWWC",
-  });
+  const [name, setName] = useState<string>("Nómina + PLU + Peso (EAN-128)");
+  const [def, setDef] = useState<XsBarcodeFormatDef>(DEFAULT_OPERATOR_DEF);
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Branch + multi-scale deployment state
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "all");
+  const [selectedScaleIds, setSelectedScaleIds] = useState<string[]>([]);
+  const [setAsDefaultBid, setSetAsDefaultBid] = useState<boolean>(true);
+  const [deployReport, setDeployReport] = useState<BarcodeDeployReport | null>(null);
 
   // Live preview controls
   const [previewPluId, setPreviewPluId] = useState<string>(plus[0]?.id ?? "");
-  const [sampleWeightKg, setSampleWeightKg] = useState<number>(0.5);
+  const [sampleWeightKg, setSampleWeightKg] = useState<number>(1.25);
+  const [previewOperatorId, setPreviewOperatorId] = useState<string>("");
+  const [samplePayroll, setSamplePayroll] = useState<string>("0847");
+
+  useEffect(() => {
+    if (!readScaleId && xsScales[0]) {
+      setReadScaleId(xsScales[0].id);
+    } else if (readScaleId && !xsScales.some((s) => s.id === readScaleId)) {
+      setReadScaleId(xsScales[0]?.id ?? "");
+    }
+  }, [xsScales, readScaleId]);
+
+  const branchScales = useMemo(() => {
+    if (selectedBranchId === "all") {
+      return xsScales;
+    }
+    return xsScales.filter((s) => s.branch_id === selectedBranchId);
+  }, [xsScales, selectedBranchId]);
+
+  useEffect(() => {
+    setSelectedScaleIds(branchScales.map((s) => s.id));
+    setDeployReport(null);
+  }, [branchScales]);
+
+  const activeOperatorBranchId = useMemo(() => {
+    if (selectedBranchId !== "all" && branches.some((b) => b.id === selectedBranchId)) {
+      return selectedBranchId;
+    }
+    return branches[0]?.id ?? "";
+  }, [selectedBranchId, branches]);
 
   const localQuery = useQuery({
     queryKey: ["barcode_formats"],
     queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats"),
   });
+
+  const operatorsQuery = useQuery({
+    queryKey: ["branch_operators", activeOperatorBranchId],
+    queryFn: () =>
+      invoke<BranchOperator[]>("list_branch_operators", { branchId: activeOperatorBranchId }),
+    enabled: Boolean(activeOperatorBranchId),
+  });
+
+  const configuredOperators = useMemo(
+    () =>
+      (operatorsQuery.data ?? [])
+        .filter((op) => op.payroll_number.trim().length > 0)
+        .sort((a, b) => a.operator_id - b.operator_id),
+    [operatorsQuery.data],
+  );
+
+  const selectedOperator = useMemo(
+    () => configuredOperators.find((op) => String(op.operator_id) === previewOperatorId) ?? null,
+    [configuredOperators, previewOperatorId],
+  );
 
   const displayedFormats = useMemo(() => {
     const list = scaleFormats !== null ? scaleFormats : (localQuery.data ?? []);
@@ -72,15 +170,104 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
     [plus, previewPluId],
   );
 
+  const blocks = useMemo(() => parseTemplateToBlocks(def.template), [def.template]);
+
   const resolved = useMemo(
-    () => resolveBarcodeTemplate(def, previewPlu, sampleWeightKg),
-    [def, previewPlu, sampleWeightKg],
+    () =>
+      resolveBarcodeTemplate(def, previewPlu, sampleWeightKg, {
+        operatorPayroll: selectedOperator ? selectedOperator.payroll_number : samplePayroll,
+        operatorId: selectedOperator?.operator_id ?? 1,
+      }),
+    [def, previewPlu, sampleWeightKg, selectedOperator, samplePayroll],
   );
 
   const svgLayout = useMemo(
     () => encodeBarcodeToBars(resolved.code, def.bt),
     [resolved.code, def.bt],
   );
+
+  const updateBlocks = (nextBlocks: BarcodeTemplateBlock[]) => {
+    setDef((prev) => ({ ...prev, template: blocksToTemplate(nextBlocks) }));
+  };
+
+  const handleBlockKindChange = (index: number, nextKind: BarcodeBlockKind) => {
+    const next = blocks.map((blk, i) => {
+      if (i !== index) {
+        return blk;
+      }
+      if (nextKind === "fixed") {
+        return { ...blk, kind: nextKind, token: "2", length: 1 };
+      }
+      if (nextKind === "custom") {
+        return { ...blk, kind: nextKind, token: "S", length: Math.max(1, blk.length) };
+      }
+      const defaultLen =
+        nextKind === "C" || nextKind === "V"
+          ? 1
+          : nextKind === "W" || nextKind === "P"
+            ? 5
+            : nextKind === "O" || nextKind === "A"
+              ? 4
+              : 2;
+      return { ...blk, kind: nextKind, token: nextKind, length: defaultLen };
+    });
+    updateBlocks(next);
+  };
+
+  const handleBlockTokenChange = (index: number, value: string) => {
+    const next = blocks.map((blk, i) => {
+      if (i !== index) {
+        return blk;
+      }
+      if (blk.kind === "fixed") {
+        const clean = value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+        return { ...blk, token: clean, length: clean.length };
+      }
+      const letter =
+        value
+          .toUpperCase()
+          .replace(/[^A-Z]/g, "")
+          .slice(0, 1) || "X";
+      return { ...blk, token: letter };
+    });
+    updateBlocks(next);
+  };
+
+  const handleBlockLengthChange = (index: number, nextLen: number) => {
+    const clamped = Math.max(1, Math.min(24, Number.isFinite(nextLen) ? Math.round(nextLen) : 1));
+    const next = blocks.map((blk, i) => (i === index ? { ...blk, length: clamped } : blk));
+    updateBlocks(next);
+  };
+
+  const handleMoveBlock = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= blocks.length) {
+      return;
+    }
+    const next = [...blocks];
+    const current = next[index];
+    const swap = next[target];
+    if (!current || !swap) {
+      return;
+    }
+    next[index] = swap;
+    next[target] = current;
+    updateBlocks(next);
+  };
+
+  const handleRemoveBlock = (index: number) => {
+    updateBlocks(blocks.filter((_, i) => i !== index));
+  };
+
+  const handleAddBlock = () => {
+    updateBlocks([...blocks, { id: `blk-${Date.now()}`, kind: "A", token: "A", length: 4 }]);
+  };
+
+  const applyPreset = (preset: BarcodePreset) => {
+    setDef({ ...preset.def });
+    setName(preset.name);
+    onStatus(`Plantilla "${preset.name}" cargada en el constructor.`);
+  };
 
   const selectFormat = (fmt: BarcodeFormat) => {
     setEditingId(fmt.id);
@@ -100,18 +287,18 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
     }
     setEditingId(null);
     setBid(nextBid);
-    setName(`Código #${nextBid}`);
-    setDef({ bmc: 0, bt: 3, bpd: 1, subtype: 3, template: "2NNAAAAWWWWWC" });
+    setName(`Código #${nextBid} (Nómina + PLU + Peso)`);
+    setDef(DEFAULT_OPERATOR_DEF);
   };
 
   const handleReadFromScale = async () => {
-    if (!selectedScaleId) {
+    if (!readScaleId) {
       return;
     }
     setIsLoadingScale(true);
     try {
       const items = await invoke<BarcodeFormat[]>("scale_list_barcode_formats", {
-        scaleId: selectedScaleId,
+        scaleId: readScaleId,
       });
       setScaleFormats(items);
       if (items[0]) {
@@ -153,33 +340,49 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
     }
   };
 
-  const handleWriteToScale = async () => {
-    if (!selectedScaleId) {
-      onStatus("Selecciona una báscula XS primero.");
+  const toggleScaleSelection = (scaleId: string) => {
+    setSelectedScaleIds((prev) =>
+      prev.includes(scaleId) ? prev.filter((id) => id !== scaleId) : [...prev, scaleId],
+    );
+  };
+
+  const handleDeployToScales = async () => {
+    if (selectedScaleIds.length === 0) {
+      onStatus("Selecciona al menos una báscula XS para configurar.");
       return;
     }
-    setIsSaving(true);
+    setIsDeploying(true);
+    setDeployReport(null);
     try {
       const payload = buildPayload();
-      const saved = await invoke<BarcodeFormat>("scale_write_barcode_format", {
-        scaleId: selectedScaleId,
+      const report = await invoke<BarcodeDeployReport>("scale_deploy_barcode_format", {
         fmt: payload,
+        scaleIds: selectedScaleIds,
+        setAsDefault: setAsDefaultBid,
       });
+      setDeployReport(report);
+      setEditingId(payload.id);
       await queryClient.invalidateQueries({ queryKey: ["barcode_formats"] });
-      setScaleFormats((prev) => {
-        if (!prev) {
-          return null;
-        }
-        const exists = prev.some((f) => f.bid === saved.bid);
-        return exists
-          ? prev.map((f) => (f.bid === saved.bid ? saved : f))
-          : [...prev, saved].sort((a, b) => a.bid - b.bid);
-      });
-      onStatus(`Formato BID ${saved.bid} enviado y guardado en la báscula.`);
+      if (scaleFormats !== null && selectedScaleIds.includes(readScaleId)) {
+        setScaleFormats((prev) => {
+          if (!prev) {
+            return null;
+          }
+          const exists = prev.some((f) => f.bid === payload.bid);
+          return exists
+            ? prev.map((f) => (f.bid === payload.bid ? payload : f))
+            : [...prev, payload].sort((a, b) => a.bid - b.bid);
+        });
+      }
+      onStatus(
+        `BID ${report.bid} configurado en ${report.succeeded}/${report.total_scales} báscula(s)${
+          report.failed > 0 ? ` (${report.failed} con error)` : ""
+        }.`,
+      );
     } catch (err) {
-      onStatus(`Error al enviar BID a la báscula: ${String(err)}`);
+      onStatus(`Error al configurar código de barras: ${String(err)}`);
     } finally {
-      setIsSaving(false);
+      setIsDeploying(false);
     }
   };
 
@@ -190,9 +393,10 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
         <div className="flex flex-wrap items-center gap-2">
           <Barcode className="h-4 w-4 text-primary" />
           <select
-            value={selectedScaleId}
-            onChange={(ev) => setSelectedScaleId(ev.target.value)}
+            value={readScaleId}
+            onChange={(ev) => setReadScaleId(ev.target.value)}
             className="rounded border border-border bg-background px-2 py-1 text-sm"
+            aria-label="Báscula de referencia para lectura"
           >
             <option value="">Solo catálogo local</option>
             {xsScales.map((s) => (
@@ -204,7 +408,7 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
           <Button
             size="sm"
             variant="secondary"
-            disabled={!selectedScaleId || isLoadingScale}
+            disabled={!readScaleId || isLoadingScale}
             onClick={() => void handleReadFromScale()}
           >
             {isLoadingScale ? (
@@ -223,24 +427,30 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
           <Button
             size="sm"
             variant="outline"
-            disabled={isSaving}
+            disabled={isSaving || isDeploying}
             onClick={() => void handleSaveLocal()}
           >
             <Save className="h-3.5 w-3.5" /> Guardar local
           </Button>
-          <Button
-            size="sm"
-            disabled={isSaving || !selectedScaleId}
-            onClick={() => void handleWriteToScale()}
-          >
-            {isSaving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
-            Enviar a báscula
-          </Button>
         </div>
+      </div>
+
+      {/* Quick Presets */}
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/70 px-3 py-2 text-xs">
+        <span className="flex items-center gap-1 font-semibold text-muted-foreground">
+          <Sparkles className="h-3.5 w-3.5 text-primary" /> Plantillas rápidas:
+        </span>
+        {BARCODE_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => applyPreset(preset)}
+            title={preset.description}
+            className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium transition-colors hover:border-primary hover:bg-primary/5"
+          >
+            {preset.name}
+          </button>
+        ))}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -254,7 +464,7 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
               {scaleFormats !== null ? "Báscula" : "Local"}
             </Badge>
           </div>
-          <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
+          <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-1">
             {displayedFormats.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 Sin formatos cargados. Lee de una báscula o crea uno nuevo.
@@ -294,7 +504,7 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
           </div>
         </div>
 
-        {/* Center/Right: Editor + Live SVG Viewer */}
+        {/* Center/Right: Editor + Visual Builder + Live SVG Viewer + Multi-Scale Deploy */}
         <div className="space-y-4 lg:col-span-9">
           {/* Structured Parameters */}
           <div className="grid grid-cols-1 gap-3 rounded-md border border-border bg-card p-4 text-sm sm:grid-cols-4">
@@ -366,49 +576,183 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
               </select>
             </label>
 
-            {/* Template Builder */}
-            <div className="space-y-2 sm:col-span-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Plantilla BFD ({def.template.length} caracteres)
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {BARCODE_TEMPLATE_TOKENS.map((t) => (
-                    <button
-                      key={t.token}
-                      type="button"
-                      onClick={() => setDef({ ...def, template: `${def.template}${t.token}` })}
-                      className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium hover:bg-muted"
-                      title={`Insertar ${t.label}`}
-                    >
-                      <span className="font-mono font-bold" style={{ color: t.color }}>
-                        {t.token}
-                      </span>{" "}
-                      {t.label}
-                    </button>
-                  ))}
+            {/* Visual Segment Builder */}
+            <div className="space-y-2.5 border-t border-border pt-3 sm:col-span-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Constructor Visual de Bloques ({def.template.length} caracteres)
+                  </span>
                 </div>
+                <Button size="sm" variant="outline" onClick={handleAddBlock}>
+                  <Plus className="h-3.5 w-3.5" /> Agregar bloque
+                </Button>
               </div>
-              <input
-                type="text"
-                value={def.template}
-                onChange={(ev) =>
-                  setDef({ ...def, template: ev.target.value.toUpperCase().replace(/\s+/g, "") })
-                }
-                placeholder="2NNAAAAWWWWWC"
-                className="w-full rounded border border-border bg-background px-3 py-2 font-mono text-base tracking-widest"
-              />
-              {resolved.warnings.length > 0 ? (
-                <div className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{resolved.warnings.join(" · ")}</span>
+
+              <div className="flex flex-wrap gap-2">
+                {blocks.map((blk, idx) => {
+                  const color = blockColor(blk.kind);
+                  return (
+                    <div
+                      key={`${blk.id}-${idx}`}
+                      className="flex flex-col gap-1.5 rounded-md border border-border bg-background p-2 shadow-xs"
+                      style={{ borderTopWidth: 3, borderTopColor: color }}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <select
+                          value={blk.kind}
+                          onChange={(ev) =>
+                            handleBlockKindChange(idx, ev.target.value as BarcodeBlockKind)
+                          }
+                          className="rounded border border-border bg-card px-1.5 py-0.5 text-xs font-medium"
+                        >
+                          {BLOCK_KIND_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveBlock(idx, -1)}
+                            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                            title="Mover a la izquierda"
+                          >
+                            <ArrowLeft className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === blocks.length - 1}
+                            onClick={() => handleMoveBlock(idx, 1)}
+                            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                            title="Mover a la derecha"
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBlock(idx)}
+                            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            title="Eliminar bloque"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 text-xs">
+                        {blk.kind === "fixed" ? (
+                          <label className="flex items-center gap-1">
+                            <span className="text-[11px] text-muted-foreground">Valor:</span>
+                            <input
+                              type="text"
+                              value={blk.token}
+                              onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
+                              className="w-20 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
+                              placeholder="2"
+                            />
+                          </label>
+                        ) : (
+                          <>
+                            {blk.kind === "custom" && (
+                              <label className="flex items-center gap-1">
+                                <span className="text-[11px] text-muted-foreground">Letra:</span>
+                                <input
+                                  type="text"
+                                  maxLength={1}
+                                  value={blk.token}
+                                  onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
+                                  className="w-9 rounded border border-border bg-card px-1.5 py-0.5 text-center font-mono text-xs font-bold uppercase"
+                                />
+                              </label>
+                            )}
+                            <label className="flex items-center gap-1">
+                              <span className="text-[11px] text-muted-foreground">Dígitos:</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={blk.length}
+                                onChange={(ev) =>
+                                  handleBlockLengthChange(idx, Number.parseInt(ev.target.value, 10))
+                                }
+                                className="w-14 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
+                              />
+                            </label>
+                            <span
+                              className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold"
+                              style={{ color }}
+                            >
+                              {blk.token.repeat(blk.length)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Raw BFD Template Input + Quick Token Buttons */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Plantilla BFD directa (editable)
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {BARCODE_TEMPLATE_TOKENS.map((t) => (
+                      <button
+                        key={t.token}
+                        type="button"
+                        onClick={() => setDef({ ...def, template: `${def.template}${t.token}` })}
+                        className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium hover:bg-muted"
+                        title={`Insertar ${t.label}`}
+                      >
+                        <span className="font-mono font-bold" style={{ color: t.color }}>
+                          {t.token}
+                        </span>{" "}
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              ) : (
-                <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>Plantilla válida para {resolved.symbology}.</span>
+                <input
+                  type="text"
+                  value={def.template}
+                  onChange={(ev) =>
+                    setDef({ ...def, template: ev.target.value.toUpperCase().replace(/\s+/g, "") })
+                  }
+                  placeholder="2OOOOAAAAWWWWWC"
+                  className="w-full rounded border border-border bg-background px-3 py-2 font-mono text-base tracking-widest"
+                />
+                <div className="flex items-start gap-1.5 rounded bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    En Avery Berkel XS: <strong className="font-mono">A</strong> = PLU (
+                    <strong className="font-mono">P</strong> = Precio Total),{" "}
+                    <strong className="font-mono">O</strong> = Operador (nómina),{" "}
+                    <strong className="font-mono">W</strong> = Peso,{" "}
+                    <strong className="font-mono">C</strong> = Checksum. Si tu firmware usa otra
+                    letra para operador, usa <em>Token personalizado</em> o edita la plantilla
+                    directamente.
+                  </span>
                 </div>
-              )}
+                {resolved.warnings.length > 0 ? (
+                  <div className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{resolved.warnings.join(" · ")}</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Plantilla válida para {resolved.symbology} ({resolved.code.length} dígitos).
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -419,6 +763,43 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
                 Visor en Vivo ({resolved.symbology})
               </span>
               <div className="flex flex-wrap items-center gap-2">
+                {/* Operator Preview Selector */}
+                <div className="flex items-center gap-1">
+                  <User className="h-3.5 w-3.5 text-purple-600" />
+                  <select
+                    value={previewOperatorId}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setPreviewOperatorId(val);
+                      const found = configuredOperators.find((o) => String(o.operator_id) === val);
+                      if (found) {
+                        setSamplePayroll(found.payroll_number);
+                      }
+                    }}
+                    className="max-w-[200px] rounded border border-border bg-background px-2 py-1 text-xs"
+                    aria-label="Operador de prueba"
+                  >
+                    <option value="">Nómina manual…</option>
+                    {configuredOperators.map((op) => (
+                      <option key={op.id} value={String(op.operator_id)}>
+                        Op #{op.operator_id} · {op.payroll_number}
+                        {op.name ? ` (${op.name})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {!selectedOperator && (
+                    <input
+                      type="text"
+                      value={samplePayroll}
+                      onChange={(ev) => setSamplePayroll(ev.target.value)}
+                      placeholder="0847"
+                      className="w-20 rounded border border-border bg-background px-2 py-1 font-mono text-xs"
+                      aria-label="Número de nómina de prueba"
+                    />
+                  )}
+                </div>
+
+                {/* PLU Selector */}
                 <select
                   value={previewPlu?.id ?? ""}
                   onChange={(ev) => setPreviewPluId(ev.target.value)}
@@ -431,6 +812,8 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
                     </option>
                   ))}
                 </select>
+
+                {/* Weight Input */}
                 <label className="flex items-center gap-1">
                   <span className="text-muted-foreground">Peso (kg):</span>
                   <input
@@ -450,7 +833,7 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
             <div className="flex flex-col items-center justify-center rounded-md border border-slate-300 bg-white p-6 text-slate-900">
               <svg
                 viewBox={`-6 0 ${svgLayout.totalModules + 12} 44`}
-                className="h-28 w-full max-w-md"
+                className="h-28 w-full max-w-lg"
                 preserveAspectRatio="none"
                 role="img"
                 aria-label={`Código de barras ${resolved.code}`}
@@ -464,26 +847,169 @@ export function BarcodeEditorView({ scales, plus, onStatus }: BarcodeEditorViewP
                   <span
                     key={`${seg.token}-${i}`}
                     style={{ color: seg.color }}
-                    title={`Token ${seg.token}`}
+                    title={`${tokenLabel(seg.token)} (${seg.token})`}
                     className="rounded px-0.5"
                   >
                     {seg.value}
                   </span>
                 ))}
               </div>
-              <div className="mt-2 flex flex-wrap justify-center gap-2 text-[11px] text-slate-600">
+              <div className="mt-2 flex flex-wrap justify-center gap-2.5 text-[11px] text-slate-600">
                 {resolved.segments.map((seg, i) => (
                   <span key={`legend-${seg.token}-${i}`} className="flex items-center gap-1">
                     <span
                       className="inline-block h-2 w-2 rounded-full"
                       style={{ backgroundColor: seg.color }}
                     />
-                    <span className="font-mono font-semibold">{seg.token}</span>=
-                    <span className="font-mono">{seg.value}</span>
+                    <span className="font-medium">{tokenLabel(seg.token)}</span>
+                    <span className="font-mono font-semibold">({seg.token})</span>=
+                    <span className="font-mono font-bold text-slate-900">{seg.value}</span>
                   </span>
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Multi-Scale / Branch Deployment Panel */}
+          <div className="space-y-3 rounded-md border border-border bg-card p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-primary" />
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Configurar en Básculas XS
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedBranchId}
+                  onChange={(ev) => setSelectedBranchId(ev.target.value)}
+                  className="rounded border border-border bg-background px-2.5 py-1 text-xs"
+                  aria-label="Filtrar básculas por sucursal"
+                >
+                  <option value="all">Todas las básculas XS ({xsScales.length})</option>
+                  {branches.map((b) => {
+                    const count = xsScales.filter((s) => s.branch_id === b.id).length;
+                    return (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({count} XS)
+                      </option>
+                    );
+                  })}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setSelectedScaleIds(branchScales.map((s) => s.id))}
+                  className="cursor-pointer text-xs text-primary hover:underline"
+                >
+                  Todas
+                </button>
+                <span className="text-xs text-muted-foreground">·</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedScaleIds([])}
+                  className="cursor-pointer text-xs text-muted-foreground hover:underline"
+                >
+                  Ninguna
+                </button>
+              </div>
+            </div>
+
+            {branchScales.length === 0 ? (
+              <p className="rounded border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
+                No hay básculas serie XS registradas en esta selección.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {branchScales.map((scale) => {
+                  const checked = selectedScaleIds.includes(scale.id);
+                  return (
+                    <label
+                      key={scale.id}
+                      className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                        checked
+                          ? "border-primary bg-primary/5"
+                          : "border-border bg-background hover:bg-muted/40"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleScaleSelection(scale.id)}
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{scale.name}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {scale.ip_address}:{scale.data_port}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={setAsDefaultBid}
+                  onChange={(ev) => setSetAsDefaultBid(ev.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>
+                  Establecer <strong className="font-mono">BID {bid}</strong> como código de barras
+                  por defecto en etiquetas (<strong className="font-mono">BIDLD</strong> en Machine
+                  Parameters)
+                </span>
+              </label>
+
+              <Button
+                size="sm"
+                disabled={isDeploying || selectedScaleIds.length === 0 || !def.template.trim()}
+                onClick={() => void handleDeployToScales()}
+              >
+                {isDeploying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Configurar en {selectedScaleIds.length} báscula(s)
+              </Button>
+            </div>
+
+            {deployReport && (
+              <div className="space-y-1.5 rounded-md border border-border bg-background p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">
+                    Resultado de despliegue (BID {deployReport.bid})
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="success">{deployReport.succeeded} exitosas</Badge>
+                    {deployReport.failed > 0 && (
+                      <Badge variant="danger">{deployReport.failed} con error</Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="divide-y divide-border">
+                  {deployReport.results.map((r) => (
+                    <div
+                      key={r.scale_id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                    >
+                      <span className="font-medium">{r.scale_name}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {r.format_written && <Badge variant="success">BID escrito</Badge>}
+                        {r.default_bid_updated && (
+                          <Badge variant="default">BIDLD={deployReport.bid}</Badge>
+                        )}
+                        {r.error && <span className="text-[11px] text-destructive">{r.error}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

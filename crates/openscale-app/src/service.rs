@@ -81,6 +81,24 @@ pub struct OperatorSyncReport {
     pub scale_results: Vec<OperatorScaleSyncResult>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarcodeScaleDeployResult {
+    pub scale_id: Uuid,
+    pub scale_name: String,
+    pub format_written: bool,
+    pub default_bid_updated: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarcodeDeployReport {
+    pub bid: u16,
+    pub total_scales: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub results: Vec<BarcodeScaleDeployResult>,
+}
+
 /// High-level application facade shared by Phase 1 Tauri IPC and Phase 2 Axum API.
 #[derive(Clone)]
 pub struct OpenScaleApp {
@@ -572,6 +590,124 @@ impl OpenScaleApp {
             .upsert_barcode_format(&fmt)
             .await?;
         Ok(fmt)
+    }
+
+    /// Saves a barcode format locally and deploys it to one or more XS scales,
+    /// optionally updating `BIDLD` (default label barcode format in `MACHINE_PARAMETERS`).
+    pub async fn deploy_barcode_format(
+        &self,
+        fmt: BarcodeFormat,
+        scale_ids: Vec<Uuid>,
+        set_as_default: bool,
+    ) -> Result<BarcodeDeployReport, AppError> {
+        self.master_tables_repo()
+            .upsert_barcode_format(&fmt)
+            .await?;
+
+        let all_scales = self.list_scales().await?;
+        let target_scales: Vec<Scale> = all_scales
+            .into_iter()
+            .filter(|s| scale_ids.contains(&s.id))
+            .collect();
+
+        let mut results = Vec::with_capacity(target_scales.len());
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+
+        for scale in target_scales {
+            if scale.family != ScaleFamily::AveryBerkelXs {
+                failed += 1;
+                results.push(BarcodeScaleDeployResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    format_written: false,
+                    default_bid_updated: false,
+                    error: Some(
+                        "Solo básculas serie XS soportan configuración remota de códigos de barras (BID)"
+                            .to_string(),
+                    ),
+                });
+                continue;
+            }
+
+            let handle = match self.scales.get(scale.id).await {
+                Ok(h) => h,
+                Err(err) => {
+                    failed += 1;
+                    results.push(BarcodeScaleDeployResult {
+                        scale_id: scale.id,
+                        scale_name: scale.name,
+                        format_written: false,
+                        default_bid_updated: false,
+                        error: Some(err.to_string()),
+                    });
+                    continue;
+                }
+            };
+
+            if handle.ping().await.is_err()
+                && let Err(err) = handle.connect().await
+            {
+                failed += 1;
+                results.push(BarcodeScaleDeployResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    format_written: false,
+                    default_bid_updated: false,
+                    error: Some(err.to_string()),
+                });
+                continue;
+            }
+
+            if let Err(err) = handle.upsert_barcode_format(fmt.clone()).await {
+                failed += 1;
+                results.push(BarcodeScaleDeployResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    format_written: false,
+                    default_bid_updated: false,
+                    error: Some(err.to_string()),
+                });
+                continue;
+            }
+
+            let mut default_bid_updated = false;
+            let mut default_err = None;
+            if set_as_default {
+                match handle.set_default_barcode_format(fmt.bid).await {
+                    Ok(()) => default_bid_updated = true,
+                    Err(err) => default_err = Some(err.to_string()),
+                }
+            }
+
+            if let Some(err) = default_err {
+                failed += 1;
+                results.push(BarcodeScaleDeployResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    format_written: true,
+                    default_bid_updated: false,
+                    error: Some(format!("BID escrito, pero falló actualizar BIDLD: {err}")),
+                });
+            } else {
+                succeeded += 1;
+                results.push(BarcodeScaleDeployResult {
+                    scale_id: scale.id,
+                    scale_name: scale.name,
+                    format_written: true,
+                    default_bid_updated,
+                    error: None,
+                });
+            }
+        }
+
+        Ok(BarcodeDeployReport {
+            bid: fmt.bid,
+            total_scales: results.len(),
+            succeeded,
+            failed,
+            results,
+        })
     }
 
     pub async fn list_label_formats(&self) -> Result<Vec<LabelFormat>, AppError> {

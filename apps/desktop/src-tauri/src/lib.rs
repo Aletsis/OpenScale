@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use logging::{DEFAULT_LOG_TAIL_LINES, LogInfo, LogManager, LogReadResult, format_error_chain};
 use openscale_app::{
-    DEFAULT_HEALTH_CHECK_INTERVAL, DeltaSyncPreview, DiscoveredScaleMatch, ImportSelection,
-    OpenScaleApp, OperatorImportResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
-    ScaleHealthCheckResult, ScaleImportApplyRequest, ScaleImportPreview, ScaleImportResult,
-    SyncMode, SyncReport,
+    BarcodeDeployReport, DEFAULT_HEALTH_CHECK_INTERVAL, DeltaSyncPreview, DiscoveredScaleMatch,
+    ImportSelection, OpenScaleApp, OperatorImportResult, OperatorSyncReport, PriceChangeItem,
+    PriceChangeReport, ScaleHealthCheckResult, ScaleImportApplyRequest, ScaleImportPreview,
+    ScaleImportResult, SyncMode, SyncReport,
 };
 use openscale_domain::{
     BarcodeFormat, Branch, BranchOperator, Department, LabelFormat, Plu, PluKey, SalesSnapshot,
@@ -647,6 +647,25 @@ async fn scale_write_barcode_format(
 }
 
 #[tauri::command]
+async fn scale_deploy_barcode_format(
+    state: State<'_, DesktopState>,
+    fmt: BarcodeFormat,
+    scale_ids: Vec<Uuid>,
+    set_as_default: bool,
+) -> Result<BarcodeDeployReport, String> {
+    let ctx = format!(
+        "barcode_id={} scales={} set_as_default={set_as_default}",
+        fmt.bid,
+        scale_ids.len()
+    );
+    state
+        .app
+        .deploy_barcode_format(fmt, scale_ids, set_as_default)
+        .await
+        .map_err(|e| log_cmd_err("scale_deploy_barcode_format", &ctx, e))
+}
+
+#[tauri::command]
 async fn sync_master_tables(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
@@ -1213,6 +1232,7 @@ pub fn run() {
             upsert_barcode_format,
             scale_list_barcode_formats,
             scale_write_barcode_format,
+            scale_deploy_barcode_format,
             list_label_formats,
             upsert_label_format,
             scale_list_label_formats,

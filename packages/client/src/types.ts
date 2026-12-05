@@ -289,6 +289,22 @@ export interface BarcodeFormat {
   meta: SyncMetadata;
 }
 
+export interface BarcodeScaleDeployResult {
+  scale_id: string;
+  scale_name: string;
+  format_written: boolean;
+  default_bid_updated: boolean;
+  error: string | null;
+}
+
+export interface BarcodeDeployReport {
+  bid: number;
+  total_scales: number;
+  succeeded: number;
+  failed: number;
+  results: BarcodeScaleDeployResult[];
+}
+
 export interface LabelFormat {
   id: string;
   pfid: number;

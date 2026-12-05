@@ -17,7 +17,8 @@ pub use import_engine::{
 };
 pub use scale_manager::{ScaleHandle, ScaleManager};
 pub use service::{
-    OpenScaleApp, OperatorImportResult, OperatorScaleSyncResult, OperatorSyncReport,
-    PriceChangeItem, PriceChangeReport, PriceChangeScaleResult,
+    BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp, OperatorImportResult,
+    OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
+    PriceChangeScaleResult,
 };
 pub use sync_engine::{DeltaSyncPreview, SyncEngine, SyncMode, SyncReport};

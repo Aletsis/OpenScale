@@ -1626,6 +1626,7 @@ export function App() {
                 Editor y Visor de Códigos de Barras (BID 1..32)
               </h2>
               <BarcodeEditorView
+                branches={branches}
                 scales={scales}
                 plus={allPlus}
                 onStatus={(message) => toast({ variant: "info", message })}

@@ -47,6 +47,7 @@ enum ScaleCommand {
     UpsertTaxRate(TaxRate, oneshot::Sender<Result<(), DriverError>>),
     UpsertStoredText(StoredText, u8, oneshot::Sender<Result<(), DriverError>>),
     UpsertBarcodeFormat(BarcodeFormat, oneshot::Sender<Result<(), DriverError>>),
+    SetDefaultBarcodeFormat(u16, oneshot::Sender<Result<(), DriverError>>),
     UpsertLabelFormat(LabelFormat, oneshot::Sender<Result<(), DriverError>>),
     ListDepartments(oneshot::Sender<Result<Vec<Department>, DriverError>>),
     ListTares(oneshot::Sender<Result<Vec<Tare>, DriverError>>),
@@ -251,6 +252,15 @@ impl ScaleHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(ScaleCommand::UpsertBarcodeFormat(fmt, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn set_default_barcode_format(&self, bid: u16) -> Result<(), AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::SetDefaultBarcodeFormat(bid, tx))
             .await
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
@@ -568,6 +578,9 @@ async fn run_scale_actor(
             }
             ScaleCommand::UpsertBarcodeFormat(fmt, reply) => {
                 let _ = reply.send(driver.upsert_barcode_format(&fmt).await);
+            }
+            ScaleCommand::SetDefaultBarcodeFormat(bid, reply) => {
+                let _ = reply.send(driver.set_default_barcode_format(bid).await);
             }
             ScaleCommand::UpsertLabelFormat(fmt, reply) => {
                 let _ = reply.send(driver.upsert_label_format(&fmt).await);

@@ -29,6 +29,7 @@ export const BARCODE_SYMBOLOGIES = [
 ] as const;
 
 export const BARCODE_TEMPLATE_TOKENS = [
+  { token: "O", label: "Operador (Nómina)", color: "#9333ea" },
   { token: "N", label: "Depto (DID)", color: "#0284c7" },
   { token: "A", label: "Artículo / PLU", color: "#2563eb" },
   { token: "W", label: "Peso (g)", color: "#059669" },
@@ -38,6 +39,122 @@ export const BARCODE_TEMPLATE_TOKENS = [
   { token: "V", label: "Verif. interno", color: "#db2777" },
   { token: "C", label: "Checksum EAN", color: "#dc2626" },
 ] as const;
+
+export type BarcodeKnownToken = (typeof BARCODE_TEMPLATE_TOKENS)[number]["token"];
+
+export type BarcodeBlockKind = "fixed" | BarcodeKnownToken | "custom";
+
+export interface BarcodeTemplateBlock {
+  id: string;
+  kind: BarcodeBlockKind;
+  /** Single character token for variable/custom blocks, or fixed literal text/digits for `"fixed"`. */
+  token: string;
+  /** Number of characters for variable/custom blocks (for `"fixed"`, mirrors `token.length`). */
+  length: number;
+}
+
+export interface BarcodePreset {
+  id: string;
+  name: string;
+  description: string;
+  def: XsBarcodeFormatDef;
+}
+
+export const BARCODE_PRESETS: readonly BarcodePreset[] = [
+  {
+    id: "operator_plu_weight_ean128",
+    name: "Nómina + PLU + Peso (EAN-128 · 15 dig)",
+    description: "2 + OOOO (nómina) + AAAA (PLU) + WWWWW (peso) + C (verificador)",
+    def: { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+  },
+  {
+    id: "operator_plu_weight_code128",
+    name: "Nómina + PLU + Peso (Code 128 · 15 dig)",
+    description: "2 + OOOO (nómina) + AAAA (PLU) + WWWWW (peso) + C en Code 128",
+    def: { bmc: 0, bt: 7, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+  },
+  {
+    id: "ean13_weight",
+    name: "EAN-13 Estándar Peso (13 dig)",
+    description: "2 + NN (depto) + AAAA (PLU) + WWWWW (peso) + C",
+    def: { bmc: 0, bt: 3, bpd: 1, subtype: 3, template: "2NNAAAAWWWWWC" },
+  },
+  {
+    id: "ean13_price",
+    name: "EAN-13 Estándar Precio (13 dig)",
+    description: "02 + AAAA (PLU) + V (verif.) + PPPPP (precio) + C",
+    def: { bmc: 0, bt: 3, bpd: 1, subtype: 3, template: "02AAAAVPPPPPC" },
+  },
+] as const;
+
+export interface BarcodePreviewContext {
+  /** Operator payroll number (stored as operator name on XS scales). */
+  operatorPayroll?: string;
+  /** Fallback numeric operator slot ID (1..99). */
+  operatorId?: number;
+}
+
+const KNOWN_TOKEN_SET = new Set<string>(BARCODE_TEMPLATE_TOKENS.map((t) => t.token));
+
+/** Parses a raw Avery Berkel BFD template string into editable visual blocks. */
+export function parseTemplateToBlocks(template: string): BarcodeTemplateBlock[] {
+  const clean = (template || "").trim().toUpperCase().replace(/\s+/g, "");
+  const blocks: BarcodeTemplateBlock[] = [];
+  let idx = 0;
+
+  while (idx < clean.length) {
+    const ch = clean[idx] ?? "";
+    if (ch >= "0" && ch <= "9") {
+      let end = idx + 1;
+      while (end < clean.length) {
+        const next = clean[end] ?? "";
+        if (next >= "0" && next <= "9") {
+          end += 1;
+        } else {
+          break;
+        }
+      }
+      const literal = clean.slice(idx, end);
+      blocks.push({
+        id: `blk-${blocks.length}`,
+        kind: "fixed",
+        token: literal,
+        length: literal.length,
+      });
+      idx = end;
+    } else {
+      let end = idx + 1;
+      while (end < clean.length && clean[end] === ch) {
+        end += 1;
+      }
+      const len = end - idx;
+      const kind: BarcodeBlockKind = KNOWN_TOKEN_SET.has(ch) ? (ch as BarcodeKnownToken) : "custom";
+      blocks.push({
+        id: `blk-${blocks.length}`,
+        kind,
+        token: ch,
+        length: len,
+      });
+      idx = end;
+    }
+  }
+
+  return blocks;
+}
+
+/** Serializes visual builder blocks back into an Avery Berkel BFD template string. */
+export function blocksToTemplate(blocks: readonly BarcodeTemplateBlock[]): string {
+  return blocks
+    .map((block) => {
+      if (block.kind === "fixed") {
+        return block.token.replace(/\s+/g, "").toUpperCase();
+      }
+      const ch = (block.token.trim().toUpperCase()[0] ?? "X").replace(/\s+/g, "");
+      const len = Math.max(1, Math.min(24, Math.round(block.length) || 1));
+      return ch.repeat(len);
+    })
+    .join("");
+}
 
 export interface ResolvedBarcodeSegment {
   token: string;
@@ -103,6 +220,14 @@ function padRightSlice(num: number, len: number): string {
   return s.length >= len ? s.slice(s.length - len) : s.padStart(len, "0");
 }
 
+function padOperatorValue(rawPayroll: string | undefined, fallbackId: number, len: number): string {
+  const trimmed = (rawPayroll ?? "").trim();
+  if (!trimmed) {
+    return padRightSlice(fallbackId, len);
+  }
+  return trimmed.length >= len ? trimmed.slice(trimmed.length - len) : trimmed.padStart(len, "0");
+}
+
 function tokenColor(ch: string): string {
   if (ch >= "0" && ch <= "9") {
     return "#475569";
@@ -111,12 +236,14 @@ function tokenColor(ch: string): string {
 }
 
 /**
- * Resolves an Avery Berkel `BFD` barcode template using a real `Plu` and sample weight/qty.
+ * Resolves an Avery Berkel `BFD` barcode template using a real `Plu`, sample weight/qty,
+ * and optional operator payroll context.
  */
 export function resolveBarcodeTemplate(
   def: XsBarcodeFormatDef,
   plu: Plu | null,
   sampleWeightKg = 0.5,
+  context?: BarcodePreviewContext,
 ): ResolvedBarcode {
   const template = (def.template || "").trim().toUpperCase();
   const warnings: string[] = [];
@@ -136,6 +263,8 @@ export function resolveBarcodeTemplate(
   const divisor = def.bpd > 0 ? def.bpd : 1;
   const totalPriceScaled = Math.round((unitPriceCents * sampleWeightKg) / divisor);
   const unitPriceScaled = Math.round(unitPriceCents / divisor);
+  const operatorId = context?.operatorId ?? 1;
+  const operatorPayroll = context?.operatorPayroll;
 
   // Group consecutive identical tokens
   const runs: Array<{ token: string; len: number }> = [];
@@ -152,6 +281,9 @@ export function resolveBarcodeTemplate(
   const segments: ResolvedBarcodeSegment[] = runs.map((run) => {
     let value: string;
     switch (run.token) {
+      case "O":
+        value = padOperatorValue(operatorPayroll, operatorId, run.len);
+        break;
       case "N":
         value = padRightSlice(did, run.len);
         break;

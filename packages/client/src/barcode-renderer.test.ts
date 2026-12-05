@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  BARCODE_PRESETS,
+  blocksToTemplate,
   computeEanCheckDigit,
   computeInternalCheckDigit,
   encodeBarcodeToBars,
   parseBarcodeDefinition,
+  parseTemplateToBlocks,
   resolveBarcodeTemplate,
 } from "./barcode-renderer.js";
 import type { BarcodeFormat, Plu } from "./types.js";
@@ -184,5 +187,59 @@ describe("barcode-renderer", () => {
 
     const emptyFallback = encodeBarcodeToBars("", 7);
     expect(emptyFallback.totalModules).toBe(11 + 13 * 11 + 13);
+  });
+
+  it("resolves 15-digit EAN-128 operator + PLU + weight template with payroll padding and check digit", () => {
+    const plu = samplePlu(); // did=3, plu=42
+    const resolved = resolveBarcodeTemplate(
+      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+      plu,
+      1.25,
+      { operatorPayroll: "847", operatorId: 5 },
+    );
+    expect(resolved.valid).toBe(true);
+    expect(resolved.warnings).toHaveLength(0);
+    expect(resolved.code).toHaveLength(15);
+    expect(resolved.code.startsWith("20847004201250")).toBe(true);
+    expect(resolved.code.endsWith(computeEanCheckDigit("20847004201250"))).toBe(true);
+
+    const truncated = resolveBarcodeTemplate(
+      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+      plu,
+      0.5,
+      { operatorPayroll: "912345", operatorId: 5 },
+    );
+    expect(truncated.code.slice(1, 5)).toBe("2345");
+
+    const fallbackOp = resolveBarcodeTemplate(
+      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+      plu,
+      0.5,
+      { operatorPayroll: "   ", operatorId: 12 },
+    );
+    expect(fallbackOp.code.slice(1, 5)).toBe("0012");
+  });
+
+  it("round-trips visual builder blocks including fixed prefixes, known tokens, and custom tokens", () => {
+    const blocks = parseTemplateToBlocks("2OOOOAAAAWWWWWC");
+    expect(blocks.map((b) => ({ kind: b.kind, token: b.token, length: b.length }))).toEqual([
+      { kind: "fixed", token: "2", length: 1 },
+      { kind: "O", token: "O", length: 4 },
+      { kind: "A", token: "A", length: 4 },
+      { kind: "W", token: "W", length: 5 },
+      { kind: "C", token: "C", length: 1 },
+    ]);
+    expect(blocksToTemplate(blocks)).toBe("2OOOOAAAAWWWWWC");
+
+    const customBlocks = parseTemplateToBlocks("02SSSSAAAAWWWWW");
+    expect(customBlocks[1]).toMatchObject({ kind: "custom", token: "S", length: 4 });
+    expect(blocksToTemplate(customBlocks)).toBe("02SSSSAAAAWWWWW");
+
+    expect(BARCODE_PRESETS.length).toBeGreaterThanOrEqual(4);
+    for (const preset of BARCODE_PRESETS) {
+      expect(blocksToTemplate(parseTemplateToBlocks(preset.def.template))).toBe(
+        preset.def.template,
+      );
+    }
   });
 });

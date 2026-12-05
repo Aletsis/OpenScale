@@ -855,6 +855,19 @@ impl ScaleDriver for XsDriver {
         }
     }
 
+    async fn set_default_barcode_format(&mut self, bid: u16) -> Result<(), DriverError> {
+        let bid_u8 = u8::try_from(bid)
+            .ok()
+            .filter(|&b| (1..=32).contains(&b))
+            .ok_or_else(|| DriverError::Protocol {
+                code: None,
+                message: format!("XS barcode BID {bid} out of range (1..=32)"),
+            })?;
+        let mut params = self.read_machine_parameters().await?;
+        params.default_barcode_id = bid_u8;
+        self.write_machine_parameters(&params).await
+    }
+
     async fn read_media_asset(&mut self, media_id: u32) -> Result<Option<MediaAsset>, DriverError> {
         let meid = u8::try_from(media_id).map_err(|_| DriverError::Protocol {
             code: None,
@@ -1311,6 +1324,9 @@ mod tests {
                 raw[29] = 0x09;
                 operators.insert(opid, raw);
             }
+            let mut machine_params_raw = vec![0u8; 80];
+            machine_params_raw[0x0C] = 1; // default_barcode_id = 1
+            machine_params_raw[0x30] = 80; // label_print_speed = 80
 
             let mut hdr_buf = [0u8; HEADER_LEN];
             while socket.read_exact(&mut hdr_buf).await.is_ok() {
@@ -1448,6 +1464,17 @@ mod tests {
                         (STATUS_SUCCESS, out)
                     }
                     (CMD_BARCODE_FORMATS, ACTION_UPDATE) => (STATUS_SUCCESS, vec![]),
+                    (CMD_MACHINE_PARAMETERS, ACTION_REQUEST) => {
+                        (STATUS_SUCCESS, machine_params_raw.clone())
+                    }
+                    (CMD_MACHINE_PARAMETERS, ACTION_UPDATE) => {
+                        if payload.len() >= 80 {
+                            machine_params_raw = payload[..80].to_vec();
+                            (STATUS_SUCCESS, vec![])
+                        } else {
+                            (-1108, vec![])
+                        }
+                    }
                     (CMD_MEDIA, ACTION_REQUEST) => {
                         let mut out = vec![0u8; 40];
                         out[2..6].copy_from_slice(b"logo");
@@ -1642,6 +1669,11 @@ mod tests {
         let bf = driver.read_barcode_format(1).await.unwrap().unwrap();
         assert_eq!(bf.bid, 1);
         driver.upsert_barcode_format(&bf).await.unwrap();
+
+        driver.set_default_barcode_format(7).await.unwrap();
+        let mp = driver.read_machine_parameters().await.unwrap();
+        assert_eq!(mp.default_barcode_id, 7);
+        assert_eq!(mp.label_print_speed, 80);
 
         let media = driver.read_media_asset(0).await.unwrap().unwrap();
         assert_eq!(media.name, "logo");

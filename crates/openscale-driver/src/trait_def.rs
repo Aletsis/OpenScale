@@ -114,6 +114,10 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("upsert_barcode_format"))
     }
 
+    async fn set_default_barcode_format(&mut self, _bid: u16) -> Result<(), DriverError> {
+        Err(DriverError::Unsupported("set_default_barcode_format"))
+    }
+
     async fn read_media_asset(
         &mut self,
         _media_id: u32,
