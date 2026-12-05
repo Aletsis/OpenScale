@@ -683,8 +683,8 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
                   Archivo de Logs y Diagnóstico
                 </h3>
                 <p className="text-muted-foreground">
-                  Los logs se segmentan automáticamente por módulo (Backend, Básculas, Base de
-                  datos y Frontend) con rotación diaria.
+                  Los logs se segmentan automáticamente por módulo (Backend, Básculas, Base de datos
+                  y Frontend) con rotación diaria.
                 </p>
                 {logInfo && (
                   <p className="font-mono text-[11px] text-muted-foreground select-all">
