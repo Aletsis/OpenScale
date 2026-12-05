@@ -55,8 +55,14 @@ enum ScaleCommand {
     ListStoredTexts(oneshot::Sender<Result<Vec<StoredText>, DriverError>>),
     ListBarcodeFormats(oneshot::Sender<Result<Vec<BarcodeFormat>, DriverError>>),
     ListLabelFormats(oneshot::Sender<Result<Vec<LabelFormat>, DriverError>>),
-    ReadOperator(u8, oneshot::Sender<Result<Option<ScaleOperatorRecord>, DriverError>>),
-    UpsertOperator(ScaleOperatorRecord, oneshot::Sender<Result<(), DriverError>>),
+    ReadOperator(
+        u8,
+        oneshot::Sender<Result<Option<ScaleOperatorRecord>, DriverError>>,
+    ),
+    UpsertOperator(
+        ScaleOperatorRecord,
+        oneshot::Sender<Result<(), DriverError>>,
+    ),
     ListOperators(oneshot::Sender<Result<Vec<ScaleOperatorRecord>, DriverError>>),
     CaptureSalesReport(u8, oneshot::Sender<Result<ScaleSalesReport, DriverError>>),
 }
@@ -420,6 +426,14 @@ impl ScaleManager {
             ip_address,
             expected_serial,
             actual_serial,
+        });
+    }
+
+    pub fn emit_sync_retried(&self, scale_id: Uuid, sent: usize, failed: usize) {
+        let _ = self.events.send(ScaleEvent::SyncRetried {
+            scale_id,
+            sent,
+            failed,
         });
     }
 

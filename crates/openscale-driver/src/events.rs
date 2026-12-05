@@ -87,4 +87,9 @@ pub enum ScaleEvent {
         expected_serial: String,
         actual_serial: String,
     },
+    SyncRetried {
+        scale_id: Uuid,
+        sent: usize,
+        failed: usize,
+    },
 }

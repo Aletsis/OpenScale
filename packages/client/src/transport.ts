@@ -15,6 +15,8 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  SyncJobItemRecord,
+  SyncJobRecord,
   SyncMode,
   SyncReport,
 } from "./types.js";
@@ -62,6 +64,15 @@ export interface OpenScaleTransport {
     mode: SyncMode,
     includeDeletes: boolean,
   ): Promise<SyncReport>;
+  syncScalesBatch?(
+    scaleIds: string[],
+    mode: SyncMode,
+    includeDeletes: boolean,
+  ): Promise<SyncReport[]>;
+  listSyncJobs?(limit?: number): Promise<SyncJobRecord[]>;
+  listPendingSyncItems?(scaleId?: string | null): Promise<SyncJobItemRecord[]>;
+  retryScalePendingSync?(scaleId: string, includeRejected?: boolean): Promise<SyncReport>;
+  dismissSyncItem?(itemId: string): Promise<boolean>;
   applyPriceChanges?(
     items: PriceChangeItem[],
     targetScaleIds: string[],

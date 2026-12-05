@@ -128,10 +128,19 @@ export function PriceChangeView({
       const okScales = report.scale_results.filter((r) => r.failed === 0).length;
       const totalSent = report.scale_results.reduce((acc, r) => acc + r.updated, 0);
       const totalFailed = report.scale_results.reduce((acc, r) => acc + r.failed, 0);
+      const offlineScales = report.scale_results.filter((r) => r.aborted_offline).length;
+      const rejectedCount = report.scale_results.reduce(
+        (acc, r) => acc + (r.failures?.filter((f) => !f.retryable).length ?? 0),
+        0,
+      );
       setQueue({});
+      const failDetails =
+        totalFailed > 0
+          ? ` (${totalFailed} fallidos${offlineScales > 0 ? `, ${offlineScales} báscula(s) desconectada(s) en cola de reintento` : ""}${rejectedCount > 0 ? `, ${rejectedCount} rechazado(s) por protocolo` : ""})`
+          : "";
       onUpdated(
         sendImmediately
-          ? `Cambio de precio aplicado: ${report.updated_catalog} PLU(s) actualizados en catálogo global, ${totalSent} envíos rápidos a ${okScales}/${report.scale_results.length} báscula(s)${totalFailed > 0 ? ` (${totalFailed} fallidos)` : ""}.`
+          ? `Cambio de precio aplicado: ${report.updated_catalog} PLU(s) actualizados en catálogo global, ${totalSent} envíos rápidos a ${okScales}/${report.scale_results.length} báscula(s)${failDetails}.`
           : `Cambio de precio guardado en catálogo global (${report.updated_catalog} PLU(s)).`,
       );
     } catch (err) {

@@ -23,7 +23,7 @@ use openscale_driver_xs::{
     LabelFormatRecord, MachineParameters, ScaleSettings748, ServiceWeightReading, XS_SERVICE_PORT,
     XsDriver, XsDriverConfig, XsServiceClient,
 };
-use openscale_storage::repos::ScaleConfigProfile;
+use openscale_storage::repos::{ScaleConfigProfile, SyncJobItemRecord, SyncJobRecord};
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
 use tauri::{Emitter, Manager, State};
 use tokio::sync::Mutex;
@@ -641,6 +641,77 @@ async fn sync_scale_with_options(
         .sync_scale_with_options(scale_id, mode, include_deletes)
         .await
         .map_err(|e| log_cmd_err("sync_scale_with_options", &ctx, e))
+}
+
+#[tauri::command]
+async fn sync_scales_batch(
+    state: State<'_, DesktopState>,
+    scale_ids: Vec<Uuid>,
+    mode: SyncMode,
+    include_deletes: bool,
+) -> Result<Vec<SyncReport>, String> {
+    let ctx = format!(
+        "scales={} mode={mode:?} include_deletes={include_deletes}",
+        scale_ids.len()
+    );
+    state
+        .app
+        .sync_scales_batch(scale_ids, mode, include_deletes)
+        .await
+        .map_err(|e| log_cmd_err("sync_scales_batch", &ctx, e))
+}
+
+#[tauri::command]
+async fn list_sync_jobs(
+    state: State<'_, DesktopState>,
+    limit: Option<i64>,
+) -> Result<Vec<SyncJobRecord>, String> {
+    state
+        .app
+        .list_sync_jobs(limit.unwrap_or(50))
+        .await
+        .map_err(|e| log_cmd_err("list_sync_jobs", "", e))
+}
+
+#[tauri::command]
+async fn list_pending_sync_items(
+    state: State<'_, DesktopState>,
+    scale_id: Option<Uuid>,
+) -> Result<Vec<SyncJobItemRecord>, String> {
+    let ctx = format!("scale_id={scale_id:?}");
+    state
+        .app
+        .list_pending_sync_items(scale_id)
+        .await
+        .map_err(|e| log_cmd_err("list_pending_sync_items", &ctx, e))
+}
+
+#[tauri::command]
+async fn retry_scale_pending_sync(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    include_rejected: Option<bool>,
+) -> Result<SyncReport, String> {
+    let include = include_rejected.unwrap_or(true);
+    let ctx = format!("scale_id={scale_id} include_rejected={include}");
+    state
+        .app
+        .retry_scale_pending_sync(scale_id, include)
+        .await
+        .map_err(|e| log_cmd_err("retry_scale_pending_sync", &ctx, e))
+}
+
+#[tauri::command]
+async fn dismiss_sync_item(
+    state: State<'_, DesktopState>,
+    item_id: Uuid,
+) -> Result<bool, String> {
+    let ctx = format!("item_id={item_id}");
+    state
+        .app
+        .dismiss_sync_item(item_id)
+        .await
+        .map_err(|e| log_cmd_err("dismiss_sync_item", &ctx, e))
 }
 
 #[tauri::command]
@@ -1443,6 +1514,11 @@ pub fn run() {
             sync_scale,
             preview_delta_sync,
             sync_scale_with_options,
+            sync_scales_batch,
+            list_sync_jobs,
+            list_pending_sync_items,
+            retry_scale_pending_sync,
+            dismiss_sync_item,
             apply_price_changes,
             list_departments,
             upsert_department,

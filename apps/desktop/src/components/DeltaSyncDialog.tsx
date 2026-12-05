@@ -113,12 +113,72 @@ export function DeltaSyncDialog({
     }
     setIsSending(true);
     try {
-      const reports: Array<{ scale: Scale; report: SyncReport }> = [];
-      for (const scale of selectedList) {
-        const report = transport.syncScaleWithOptions
-          ? await transport.syncScaleWithOptions(scale.id, "delta", includeDeletes)
-          : await transport.syncScale(scale.id, "delta");
-        reports.push({ scale, report });
+      let reports: Array<{ scale: Scale; report: SyncReport }>;
+      if (transport.syncScalesBatch) {
+        const batch = await transport.syncScalesBatch(
+          selectedList.map((s) => s.id),
+          "delta",
+          includeDeletes,
+        );
+        const byId = new Map(batch.map((r) => [r.scale_id, r]));
+        reports = selectedList.map((scale) => ({
+          scale,
+          report: byId.get(scale.id) ?? {
+            scale_id: scale.id,
+            mode: "delta",
+            total_catalog_plus: 0,
+            sent_plus: 0,
+            skipped_unchanged: 0,
+            failed_plus: 1,
+            deleted_plus: 0,
+            aborted_offline: true,
+            failures: [
+              {
+                entity_type: "scale",
+                entity_key: scale.id,
+                action: "sync",
+                error: "No se recibió reporte de sincronización",
+                error_kind: "other",
+                retryable: false,
+              },
+            ],
+          },
+        }));
+      } else {
+        reports = await Promise.all(
+          selectedList.map(async (scale): Promise<{ scale: Scale; report: SyncReport }> => {
+            try {
+              const report = transport.syncScaleWithOptions
+                ? await transport.syncScaleWithOptions(scale.id, "delta", includeDeletes)
+                : await transport.syncScale(scale.id, "delta");
+              return { scale, report };
+            } catch (err) {
+              return {
+                scale,
+                report: {
+                  scale_id: scale.id,
+                  mode: "delta",
+                  total_catalog_plus: 0,
+                  sent_plus: 0,
+                  skipped_unchanged: 0,
+                  failed_plus: 1,
+                  deleted_plus: 0,
+                  aborted_offline: true,
+                  failures: [
+                    {
+                      entity_type: "scale",
+                      entity_key: scale.id,
+                      action: "sync",
+                      error: String(err),
+                      error_kind: "network",
+                      retryable: true,
+                    },
+                  ],
+                },
+              };
+            }
+          }),
+        );
       }
       onCompleted(reports);
       onClose();

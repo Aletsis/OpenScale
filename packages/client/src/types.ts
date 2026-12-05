@@ -62,6 +62,7 @@ export interface OperatorScaleSyncResult {
   updated: number;
   failed: number;
   error: string | null;
+  aborted_offline?: boolean;
 }
 
 export interface OperatorSyncReport {
@@ -193,6 +194,12 @@ export type ScaleEvent =
       ip_address: string;
       expected_serial: string;
       actual_serial: string;
+    }
+  | {
+      type: "sync_retried";
+      scale_id: string;
+      sent: number;
+      failed: number;
     };
 
 export interface ScaleHealthCheckResult {
@@ -208,6 +215,17 @@ export interface ScaleHealthCheckResult {
 
 export type SyncMode = "delta" | "full";
 
+export type SyncErrorKind = "network" | "protocol" | "other";
+
+export interface SyncItemFailure {
+  entity_type: string;
+  entity_key: string;
+  action: string;
+  error: string;
+  error_kind: SyncErrorKind;
+  retryable: boolean;
+}
+
 export interface SyncReport {
   scale_id: string;
   mode: SyncMode;
@@ -216,6 +234,37 @@ export interface SyncReport {
   skipped_unchanged: number;
   failed_plus: number;
   deleted_plus?: number;
+  job_id?: string | null;
+  aborted_offline?: boolean;
+  failures?: SyncItemFailure[];
+}
+
+export interface SyncJobRecord {
+  id: string;
+  store_id: string;
+  mode: string;
+  status: string;
+  total_items: number;
+  processed_items: number;
+  failed_items: number;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface SyncJobItemRecord {
+  id: string;
+  job_id: string;
+  scale_id: string;
+  entity_type: string;
+  entity_key: string;
+  action: string;
+  status: string;
+  error_message: string | null;
+  error_kind: string | null;
+  retryable: boolean;
+  retry_count: number;
+  updated_at: string;
 }
 
 export interface DeltaSyncPreview {
@@ -238,6 +287,8 @@ export interface PriceChangeScaleResult {
   updated: number;
   failed: number;
   error: string | null;
+  aborted_offline?: boolean;
+  failures?: SyncItemFailure[];
 }
 
 export interface PriceChangeReport {

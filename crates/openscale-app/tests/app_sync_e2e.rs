@@ -1181,22 +1181,22 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
     let state = Arc::new(Mutex::new(FaultySyncState {
         connect_outcomes: std::collections::VecDeque::from([
             Ok(()),                    // p1 reconnect succeeds
-            Err("connection refused"), // p2 reconnect fails
-            Ok(()),                    // p3 reconnect succeeds
+            Ok(()),                    // p2 reconnect succeeds
+            Err("connection refused"), // p4 reconnect fails -> trips circuit breaker
         ]),
         upsert_outcomes: std::collections::VecDeque::from([
             Err(DriverError::Timeout),      // p1 first attempt transient
             Ok(()),                         // p1 retry succeeds
-            Err(DriverError::NotConnected), // p2 transient, reconnect fails
-            Err(DriverError::Timeout),      // p3 first attempt transient
+            Err(DriverError::Timeout),      // p2 first attempt transient
             Err(DriverError::Protocol {
                 code: Some(99),
                 message: "retry rejected".to_string(),
-            }), // p3 retry fails
+            }), // p2 retry rejected by protocol (does NOT trip circuit breaker)
             Err(DriverError::Protocol {
                 code: Some(42),
                 message: "invalid plu".to_string(),
-            }), // p4 non-transient failure
+            }), // p3 non-transient protocol failure (does NOT trip circuit breaker)
+            Err(DriverError::NotConnected), // p4 transient, reconnect fails -> trips circuit breaker
         ]),
         delete_outcomes: std::collections::VecDeque::new(),
         serial_number: Some("SN-OK".to_string()),
@@ -1219,8 +1219,10 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
     assert_eq!(report.sent_plus, 1);
     assert_eq!(report.failed_plus, 3);
     assert_eq!(report.deleted_plus, 0);
+    assert!(report.aborted_offline);
+    assert_eq!(report.failures.len(), 3);
 
-    // Sync p2 and p3 cleanly so we have 3 synced PLUs (p1, p2, p3) to test delete error paths
+    // Sync p2, p3, p4 cleanly so we have 4 synced PLUs to test delete error paths
     let ok_report = app
         .sync_scale_with_options(scale_id, SyncMode::Delta, false)
         .await
@@ -1228,7 +1230,7 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
     assert_eq!(ok_report.sent_plus, 3);
     assert_eq!(ok_report.failed_plus, 0);
 
-    // Remove p1, p2, p3, p4 locally and exercise delete retry success, reconnect fail, and protocol fail
+    // Remove p1, p2, p3, p4 locally and exercise delete retry success, protocol fail, and reconnect fail
     for p in [&p1, &p2, &p3, &p4] {
         app.delete_plu(p.key).await.unwrap();
     }
@@ -1236,17 +1238,17 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
         let mut st = state.lock().unwrap();
         st.connect_outcomes = std::collections::VecDeque::from([
             Ok(()),           // delete 1 reconnect succeeds
-            Err("host down"), // delete 2 reconnect fails
+            Err("host down"), // delete 4 reconnect fails
         ]);
         st.delete_outcomes = std::collections::VecDeque::from([
-            Err(DriverError::Timeout),      // delete 1 transient
-            Ok(()),                         // delete 1 retry succeeds
-            Err(DriverError::NotConnected), // delete 2 transient, reconnect fails
+            Err(DriverError::Timeout), // delete 1 transient
+            Ok(()),                    // delete 1 retry succeeds
             Err(DriverError::Protocol {
                 code: Some(50),
                 message: "delete rejected".to_string(),
-            }), // delete 3 non-transient failure
-            Ok(()),                         // delete 4 succeeds directly
+            }), // delete 2 non-transient failure (does NOT trip circuit breaker)
+            Ok(()),                    // delete 3 succeeds directly
+            Err(DriverError::NotConnected), // delete 4 transient, reconnect fails
         ]);
     }
 
@@ -1256,6 +1258,7 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
         .unwrap();
     assert_eq!(del_report.deleted_plus, 2);
     assert_eq!(del_report.failed_plus, 2);
+    assert!(del_report.aborted_offline);
 
     app.scales.unregister(scale_id).await;
 }
@@ -1310,4 +1313,407 @@ async fn health_monitor_detects_identity_conflict() {
     ));
 
     app.scales.unregister(scale_id).await;
+}
+
+#[derive(Default)]
+struct OutboxTestState {
+    reachable: bool,
+    connect_attempts: usize,
+    upsert_attempts: usize,
+    reject_plu: Option<u64>,
+    stored: BTreeMap<PluKey, Plu>,
+}
+
+struct OutboxTestDriver {
+    state: Arc<Mutex<OutboxTestState>>,
+}
+
+#[async_trait]
+impl ScaleDriver for OutboxTestDriver {
+    fn capabilities(&self) -> DriverCapabilities {
+        DriverCapabilities::xs_default()
+    }
+
+    async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        st.connect_attempts += 1;
+        if st.reachable {
+            Ok(ScaleInfo {
+                family: ScaleFamily::AveryBerkelXs,
+                model: "XS200".to_string(),
+                serial_number: Some("SN-OUTBOX".to_string()),
+                firmware_version: "4.1.7.0".to_string(),
+                protocol_version: None,
+                mac_address: None,
+                requires_auth: false,
+            })
+        } else {
+            Err(DriverError::ConnectionFailed("scale offline".to_string()))
+        }
+    }
+
+    async fn disconnect(&mut self) -> Result<(), DriverError> {
+        Ok(())
+    }
+
+    async fn ping(&mut self) -> Result<(), DriverError> {
+        if self.state.lock().unwrap().reachable {
+            Ok(())
+        } else {
+            Err(DriverError::Timeout)
+        }
+    }
+
+    async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+        self.connect().await
+    }
+
+    async fn get_datetime(&mut self) -> Result<ScaleDateTime, DriverError> {
+        Ok(ScaleDateTime {
+            year: 2026,
+            month: 12,
+            day: 5,
+            hour: 12,
+            minute: 0,
+            second: 0,
+        })
+    }
+
+    async fn set_datetime(&mut self, _dt: ScaleDateTime) -> Result<(), DriverError> {
+        Ok(())
+    }
+
+    async fn read_plu(&mut self, key: PluKey) -> Result<Option<Plu>, DriverError> {
+        Ok(self.state.lock().unwrap().stored.get(&key).cloned())
+    }
+
+    async fn list_plus(
+        &mut self,
+        _from: Option<PluKey>,
+        _to: Option<PluKey>,
+    ) -> Result<Vec<Plu>, DriverError> {
+        Ok(self.state.lock().unwrap().stored.values().cloned().collect())
+    }
+
+    async fn count_plus(&mut self) -> Result<u64, DriverError> {
+        Ok(self.state.lock().unwrap().stored.len() as u64)
+    }
+
+    async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        st.upsert_attempts += 1;
+        if !st.reachable {
+            return Err(DriverError::NotConnected);
+        }
+        if st.reject_plu == Some(plu.key.plu) {
+            return Err(DriverError::Protocol {
+                code: Some(15),
+                message: "invalid description".to_string(),
+            });
+        }
+        st.stored.insert(plu.key, plu.clone());
+        Ok(())
+    }
+
+    async fn change_price(
+        &mut self,
+        key: PluKey,
+        price_1: MoneyCents,
+        _p2: Option<MoneyCents>,
+        _p3: Option<MoneyCents>,
+    ) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        if !st.reachable {
+            return Err(DriverError::NotConnected);
+        }
+        if let Some(plu) = st.stored.get_mut(&key) {
+            plu.price_1 = price_1;
+        }
+        Ok(())
+    }
+
+    async fn delete_plu(&mut self, key: PluKey) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        if !st.reachable {
+            return Err(DriverError::NotConnected);
+        }
+        st.stored.remove(&key);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn circuit_breaker_stops_hammering_offline_scale_and_queues_outbox() {
+    let db = Database::connect_in_memory().await.unwrap();
+    let app = OpenScaleApp::new(db);
+    let scale_id = new_id();
+
+    let scale = Scale {
+        id: scale_id,
+        name: "Báscula Offline".to_string(),
+        family: ScaleFamily::AveryBerkelXs,
+        ip_address: "192.168.1.201".to_string(),
+        data_port: 3001,
+        service_port: Some(28822),
+        branch_id: None,
+        group_id: None,
+        model: None,
+        serial_number: Some("SN-OUTBOX".to_string()),
+        mac_address: None,
+        firmware_version: None,
+        status: ScaleStatus::Offline,
+        last_seen_at: None,
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    app.scale_repo().upsert(&scale).await.unwrap();
+
+    for i in 1..=5 {
+        app.upsert_plu(sample_plu(i, &format!("ITEM {i}"), 1000 * i as i64))
+            .await
+            .unwrap();
+    }
+
+    let state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: false,
+        ..Default::default()
+    }));
+    app.scales
+        .register_driver(
+            scale_id,
+            Box::new(OutboxTestDriver {
+                state: Arc::clone(&state),
+            }),
+        )
+        .await;
+
+    let report = app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+    assert_eq!(report.sent_plus, 0);
+    assert_eq!(report.failed_plus, 5);
+    assert!(report.aborted_offline);
+    assert_eq!(report.failures.len(), 5);
+    assert!(report.failures.iter().all(|f| f.retryable));
+
+    // Circuit breaker must have tried ONLY 1 upsert + 1 reconnect, NOT 5!
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.upsert_attempts, 1);
+        assert_eq!(st.connect_attempts, 1);
+    }
+
+    let pending = app.list_pending_sync_items(Some(scale_id)).await.unwrap();
+    assert_eq!(pending.len(), 5);
+    assert!(
+        pending
+            .iter()
+            .all(|i| i.status == "failed_retryable" && i.retryable)
+    );
+
+    let jobs = app.list_sync_jobs(10).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].status, "failed");
+    assert_eq!(jobs[0].failed_items, 5);
+
+    app.scales.unregister(scale_id).await;
+}
+
+#[tokio::test]
+async fn health_monitor_auto_retries_network_failures_but_skips_protocol_rejections() {
+    let db = Database::connect_in_memory().await.unwrap();
+    let app = OpenScaleApp::new(db);
+    let scale_id = new_id();
+
+    let scale = Scale {
+        id: scale_id,
+        name: "Báscula Reconexión".to_string(),
+        family: ScaleFamily::AveryBerkelXs,
+        ip_address: "192.168.1.202".to_string(),
+        data_port: 3001,
+        service_port: Some(28822),
+        branch_id: None,
+        group_id: None,
+        model: None,
+        serial_number: Some("SN-OUTBOX".to_string()),
+        mac_address: None,
+        firmware_version: None,
+        status: ScaleStatus::Online,
+        last_seen_at: None,
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    app.scale_repo().upsert(&scale).await.unwrap();
+
+    // 1. Online sync where PLU 1 is rejected by protocol and PLU 2 succeeds
+    app.upsert_plu(sample_plu(1, "BAD PLU", 1000)).await.unwrap();
+    app.upsert_plu(sample_plu(2, "GOOD PLU", 2000))
+        .await
+        .unwrap();
+
+    let state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: true,
+        reject_plu: Some(1),
+        ..Default::default()
+    }));
+    app.scales
+        .register_driver(
+            scale_id,
+            Box::new(OutboxTestDriver {
+                state: Arc::clone(&state),
+            }),
+        )
+        .await;
+
+    let first_report = app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+    assert_eq!(first_report.sent_plus, 1);
+    assert_eq!(first_report.failed_plus, 1);
+    assert!(!first_report.aborted_offline);
+
+    // 2. Scale goes offline; add PLU 3 and try to sync -> queued as failed_retryable
+    state.lock().unwrap().reachable = false;
+    let health_offline = app.check_scale_health(scale_id).await.unwrap();
+    assert_eq!(health_offline.status, ScaleStatus::Offline);
+
+    app.upsert_plu(sample_plu(3, "OFFLINE PLU", 3000))
+        .await
+        .unwrap();
+    let offline_report = app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+    assert!(offline_report.aborted_offline);
+
+    // 3. Bring scale back online (still rejecting PLU 1 on protocol!)
+    state.lock().unwrap().reachable = true;
+    let mut events = app.scales.subscribe();
+    let health_online = app.check_scale_health(scale_id).await.unwrap();
+    assert_eq!(health_online.status, ScaleStatus::Online);
+
+    // Wait for background auto-retry SyncRetried event
+    let mut saw_retried = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(200), events.recv()).await {
+            Ok(Ok(ScaleEvent::SyncRetried {
+                scale_id: sid,
+                sent,
+                ..
+            })) if sid == scale_id => {
+                assert!(sent >= 1);
+                saw_retried = true;
+                break;
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+    assert!(saw_retried, "expected ScaleEvent::SyncRetried on reconnect");
+
+    // PLU 3 must now be on the scale, while PLU 1 remains rejected (retryable = false)!
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .stored
+            .contains_key(&PluKey::new(1, 3).unwrap())
+    );
+    let pending_after = app.list_pending_sync_items(Some(scale_id)).await.unwrap();
+    assert_eq!(pending_after.len(), 1);
+    assert_eq!(pending_after[0].entity_key, "1:1");
+    assert_eq!(pending_after[0].status, "rejected");
+    assert!(!pending_after[0].retryable);
+
+    app.scales.unregister(scale_id).await;
+}
+
+#[tokio::test]
+async fn sync_scales_batch_runs_in_parallel_and_isolates_offline_scales() {
+    let db = Database::connect_in_memory().await.unwrap();
+    let app = OpenScaleApp::new(db);
+
+    let online_id = new_id();
+    let offline_id = new_id();
+
+    for (id, name, ip) in [
+        (online_id, "Báscula Online", "192.168.1.210"),
+        (offline_id, "Báscula Offline", "192.168.1.211"),
+    ] {
+        app.scale_repo()
+            .upsert(&Scale {
+                id,
+                name: name.to_string(),
+                family: ScaleFamily::AveryBerkelXs,
+                ip_address: ip.to_string(),
+                data_port: 3001,
+                service_port: Some(28822),
+                branch_id: None,
+                group_id: None,
+                model: None,
+                serial_number: None,
+                mac_address: None,
+                firmware_version: None,
+                status: ScaleStatus::Online,
+                last_seen_at: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+    }
+
+    app.upsert_plu(sample_plu(10, "JAMON", 12000)).await.unwrap();
+    app.upsert_plu(sample_plu(11, "QUESO", 9500)).await.unwrap();
+
+    let online_state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: true,
+        ..Default::default()
+    }));
+    let offline_state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: false,
+        ..Default::default()
+    }));
+
+    app.scales
+        .register_driver(
+            online_id,
+            Box::new(OutboxTestDriver {
+                state: Arc::clone(&online_state),
+            }),
+        )
+        .await;
+    app.scales
+        .register_driver(
+            offline_id,
+            Box::new(OutboxTestDriver {
+                state: Arc::clone(&offline_state),
+            }),
+        )
+        .await;
+
+    let reports = app
+        .sync_scales_batch(vec![offline_id, online_id], SyncMode::Delta, false)
+        .await
+        .unwrap();
+    assert_eq!(reports.len(), 2);
+    // Input order is preserved
+    assert_eq!(reports[0].scale_id, offline_id);
+    assert_eq!(reports[0].sent_plus, 0);
+    assert_eq!(reports[0].failed_plus, 2);
+    assert!(reports[0].aborted_offline);
+
+    assert_eq!(reports[1].scale_id, online_id);
+    assert_eq!(reports[1].sent_plus, 2);
+    assert_eq!(reports[1].failed_plus, 0);
+    assert!(!reports[1].aborted_offline);
+
+    // Offline scale items are in the pending outbox; online scale has none
+    assert_eq!(
+        app.list_pending_sync_items(Some(offline_id))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        app.list_pending_sync_items(Some(online_id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    app.scales.unregister(online_id).await;
+    app.scales.unregister(offline_id).await;
 }

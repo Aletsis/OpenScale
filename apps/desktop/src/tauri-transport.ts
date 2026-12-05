@@ -16,6 +16,8 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  SyncJobItemRecord,
+  SyncJobRecord,
   SyncMode,
   SyncReport,
   Unsubscribe,
@@ -125,6 +127,30 @@ export class TauriIpcTransport implements OpenScaleTransport {
     includeDeletes: boolean,
   ): Promise<SyncReport> {
     return invoke<SyncReport>("sync_scale_with_options", { scaleId, mode, includeDeletes });
+  }
+
+  syncScalesBatch(
+    scaleIds: string[],
+    mode: SyncMode,
+    includeDeletes: boolean,
+  ): Promise<SyncReport[]> {
+    return invoke<SyncReport[]>("sync_scales_batch", { scaleIds, mode, includeDeletes });
+  }
+
+  listSyncJobs(limit?: number): Promise<SyncJobRecord[]> {
+    return invoke<SyncJobRecord[]>("list_sync_jobs", { limit: limit ?? 50 });
+  }
+
+  listPendingSyncItems(scaleId?: string | null): Promise<SyncJobItemRecord[]> {
+    return invoke<SyncJobItemRecord[]>("list_pending_sync_items", { scaleId: scaleId ?? null });
+  }
+
+  retryScalePendingSync(scaleId: string, includeRejected = true): Promise<SyncReport> {
+    return invoke<SyncReport>("retry_scale_pending_sync", { scaleId, includeRejected });
+  }
+
+  dismissSyncItem(itemId: string): Promise<boolean> {
+    return invoke<boolean>("dismiss_sync_item", { itemId });
   }
 
   applyPriceChanges(

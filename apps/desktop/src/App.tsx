@@ -215,9 +215,17 @@ export function App() {
     queryFn: () => transport.listPlus(),
   });
 
+  const pendingSyncQuery = useQuery({
+    queryKey: ["pending_sync_items"],
+    enabled: Boolean(transport.listPendingSyncItems),
+    queryFn: () =>
+      transport.listPendingSyncItems ? transport.listPendingSyncItems(null) : Promise.resolve([]),
+  });
+
   const branches = branchesQuery.data ?? [];
   const scales = scalesQuery.data ?? [];
   const allPlus = plusQuery.data ?? [];
+  const pendingSyncItems = pendingSyncQuery.data ?? [];
 
   const branchById = useMemo(
     () => new Map(branches.map((branch) => [branch.id, branch])),
@@ -321,6 +329,23 @@ export function App() {
           details: msg,
         });
         void queryClient.invalidateQueries({ queryKey: ["scales"] });
+        return;
+      }
+      if (event.type === "sync_retried") {
+        const currentScales = queryClient.getQueryData<Scale[]>(["scales"]) ?? [];
+        const targetScale = currentScales.find((item) => item.id === event.scale_id);
+        const label = targetScale
+          ? `${targetScale.name} (${targetScale.ip_address})`
+          : event.scale_id;
+        const msg = `Reenvío automático al reconectar (${label}): ${event.sent} enviado(s)${event.failed > 0 ? `, ${event.failed} fallido(s)` : ""}.`;
+        toast({ variant: event.failed > 0 ? "warning" : "success", message: msg });
+        appendHistory({
+          operation: "delta",
+          target: label,
+          status: event.failed > 0 ? "warning" : "success",
+          details: msg,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
         return;
       }
       if (event.type !== "connection_changed") {
@@ -508,12 +533,16 @@ export function App() {
     mutationFn: ({ scaleId, mode }: { scaleId: string; mode: SyncMode }) =>
       transport.syncScale(scaleId, mode),
     onSuccess: (report, variables) => {
-      const message = t("notifications.syncComplete", {
+      const firstFailure = report.failures?.[0];
+      const failureHint = firstFailure
+        ? ` · ${firstFailure.entity_key}: ${firstFailure.error}${report.aborted_offline ? " (báscula desconectada, se reintentará al reconectar)" : ""}`
+        : "";
+      const message = `${t("notifications.syncComplete", {
         mode: report.mode,
         sent: report.sent_plus,
         skipped: report.skipped_unchanged,
         failed: report.failed_plus,
-      });
+      })}${failureHint}`;
       const status = report.failed_plus > 0 ? "warning" : "success";
       toast({ variant: status, message });
       appendHistory({
@@ -522,6 +551,7 @@ export function App() {
         status,
         details: message,
       });
+      void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
     },
     onError: (err, variables) => {
       const message = t("notifications.error", { message: String(err) });
@@ -532,6 +562,48 @@ export function App() {
         status: "error",
         details: String(err),
       });
+    },
+  });
+
+  const retryScalePendingMutation = useMutation({
+    mutationFn: ({
+      scaleId,
+      includeRejected,
+    }: {
+      scaleId: string;
+      includeRejected: boolean;
+    }) => {
+      if (!transport.retryScalePendingSync) {
+        return Promise.reject(new Error("Reintento no disponible en este transporte"));
+      }
+      return transport.retryScalePendingSync(scaleId, includeRejected);
+    },
+    onSuccess: (report, variables) => {
+      const delivered = report.sent_plus + (report.deleted_plus ?? 0);
+      const msg = `Reintento en ${getScaleLabel(variables.scaleId)}: ${delivered} enviado(s), ${report.failed_plus} fallido(s).`;
+      toast({ variant: report.failed_plus > 0 ? "warning" : "success", message: msg });
+      appendHistory({
+        operation: "delta",
+        target: getScaleLabel(variables.scaleId),
+        status: report.failed_plus > 0 ? "warning" : "success",
+        details: msg,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
+    },
+    onError: (err) => {
+      toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
+    },
+  });
+
+  const dismissPendingMutation = useMutation({
+    mutationFn: (itemId: string) => {
+      if (!transport.dismissSyncItem) {
+        return Promise.resolve(false);
+      }
+      return transport.dismissSyncItem(itemId);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
     },
   });
 
@@ -1461,12 +1533,19 @@ export function App() {
             </span>
             <span
               className={
-                activeTab === "sync"
-                  ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                  : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
+                pendingSyncItems.length > 0
+                  ? "rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-600 tabular-nums dark:text-amber-400"
+                  : activeTab === "sync"
+                    ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                    : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
+              }
+              title={
+                pendingSyncItems.length > 0
+                  ? `${pendingSyncItems.length} envío(s) pendiente(s) o rechazado(s)`
+                  : undefined
               }
             >
-              {syncHistory.length}
+              {pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length}
             </span>
           </Button>
           <Button
@@ -1561,6 +1640,7 @@ export function App() {
                 branches={branches}
                 onUpdated={(summary) => {
                   void queryClient.invalidateQueries({ queryKey: ["plus"] });
+                  void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
                   toast({ variant: "success", message: summary });
                   appendHistory({
                     operation: "delta",
@@ -2093,6 +2173,102 @@ export function App() {
                 </Button>
               </div>
 
+              {pendingSyncItems.length > 0 && (
+                <div className="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">
+                        Cola de envíos pendientes y rechazos ({pendingSyncItems.length})
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Los fallos de red se reintentan automáticamente cuando la báscula vuelve a
+                        estar en línea. Los rechazos de protocolo requieren revisión manual.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={retryScalePendingMutation.isPending}
+                      onClick={() => {
+                        const uniqueScales = Array.from(
+                          new Set(pendingSyncItems.map((i) => i.scale_id)),
+                        );
+                        for (const sid of uniqueScales) {
+                          retryScalePendingMutation.mutate({
+                            scaleId: sid,
+                            includeRejected: true,
+                          });
+                        }
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Reintentar todo
+                    </Button>
+                  </div>
+
+                  <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
+                    {pendingSyncItems.map((item) => {
+                      const isRejected = item.status === "rejected" || !item.retryable;
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium">{getScaleLabel(item.scale_id)}</span>
+                              <Badge variant="default" className="font-mono text-[10px]">
+                                {item.entity_type.toUpperCase()} {item.entity_key} ({item.action})
+                              </Badge>
+                              <Badge variant={isRejected ? "danger" : "warning"}>
+                                {isRejected
+                                  ? "Rechazado por báscula"
+                                  : "Pendiente (auto-reintento al reconectar)"}
+                              </Badge>
+                              {item.retry_count > 0 && (
+                                <span className="text-[11px] text-muted-foreground">
+                                  {item.retry_count} reintento(s)
+                                </span>
+                              )}
+                            </div>
+                            {item.error_message && (
+                              <p className="truncate text-[11px] text-destructive">
+                                {item.error_message}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={retryScalePendingMutation.isPending}
+                              onClick={() =>
+                                retryScalePendingMutation.mutate({
+                                  scaleId: item.scale_id,
+                                  includeRejected: true,
+                                })
+                              }
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              Reintentar
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={dismissPendingMutation.isPending}
+                              onClick={() => dismissPendingMutation.mutate(item.id)}
+                              title="Descartar de la cola"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <DataTable
                 columns={syncHistoryColumns}
                 data={syncHistory}
@@ -2116,16 +2292,22 @@ export function App() {
           const totalSent = reports.reduce((acc, r) => acc + r.report.sent_plus, 0);
           const totalDel = reports.reduce((acc, r) => acc + (r.report.deleted_plus ?? 0), 0);
           const totalFail = reports.reduce((acc, r) => acc + r.report.failed_plus, 0);
-          const msg = `Envío de cambios completado en ${reports.length} báscula(s): ${totalSent} enviados${totalDel > 0 ? `, ${totalDel} eliminados` : ""}${totalFail > 0 ? `, ${totalFail} fallidos` : ""}.`;
+          const offlineCount = reports.filter((r) => r.report.aborted_offline).length;
+          const msg = `Envío de cambios completado en ${reports.length} báscula(s): ${totalSent} enviados${totalDel > 0 ? `, ${totalDel} eliminados` : ""}${totalFail > 0 ? `, ${totalFail} fallidos` : ""}${offlineCount > 0 ? ` (${offlineCount} desconectada(s), en cola de reintento)` : ""}.`;
           toast({ variant: totalFail > 0 ? "warning" : "success", message: msg });
           for (const { scale, report } of reports) {
+            const firstErr = report.failures?.[0];
+            const errSummary = firstErr
+              ? ` · ${firstErr.entity_key}: ${firstErr.error}${report.aborted_offline ? " [offline -> cola]" : ""}`
+              : "";
             appendHistory({
               operation: "delta",
               target: `${scale.name} (${scale.ip_address})`,
               status: report.failed_plus > 0 ? "warning" : "success",
-              details: `${report.sent_plus} enviados, ${report.skipped_unchanged} sin cambios, ${report.deleted_plus ?? 0} bajas, ${report.failed_plus} fallidos`,
+              details: `${report.sent_plus} enviados, ${report.skipped_unchanged} sin cambios, ${report.deleted_plus ?? 0} bajas, ${report.failed_plus} fallidos${errSummary}`,
             });
           }
+          void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
         }}
       />
 

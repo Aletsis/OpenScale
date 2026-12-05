@@ -6,6 +6,7 @@ pub mod plus;
 pub mod sales;
 pub mod scales;
 pub mod settings;
+pub mod sync_jobs;
 
 pub use audit::AuditRepository;
 pub use branches::BranchRepository;
@@ -15,3 +16,4 @@ pub use plus::PluRepository;
 pub use sales::SalesSnapshotRepository;
 pub use scales::ScaleRepository;
 pub use settings::{ScaleConfigProfile, SettingsRepository};
+pub use sync_jobs::{SyncJobItemRecord, SyncJobRecord, SyncJobRepository};

@@ -1,9 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
+use openscale_domain::types::new_id;
 use openscale_domain::{BranchCatalogMode, Plu, PluKey};
 use openscale_storage::Database;
-use openscale_storage::repos::{BranchRepository, PluRepository, ScaleRepository};
+use openscale_storage::repos::{
+    BranchRepository, PluRepository, ScaleRepository, SyncJobItemRecord, SyncJobRecord,
+    SyncJobRepository,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
@@ -18,6 +22,34 @@ pub enum SyncMode {
     Full,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncErrorKind {
+    Network,
+    Protocol,
+    Other,
+}
+
+impl SyncErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Protocol => "protocol",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncItemFailure {
+    pub entity_type: String,
+    pub entity_key: String,
+    pub action: String,
+    pub error: String,
+    pub error_kind: SyncErrorKind,
+    pub retryable: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub scale_id: Uuid,
@@ -28,6 +60,12 @@ pub struct SyncReport {
     pub failed_plus: usize,
     #[serde(default)]
     pub deleted_plus: usize,
+    #[serde(default)]
+    pub job_id: Option<Uuid>,
+    #[serde(default)]
+    pub aborted_offline: bool,
+    #[serde(default)]
+    pub failures: Vec<SyncItemFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +75,34 @@ pub struct DeltaSyncPreview {
     pub modified_plus: Vec<Plu>,
     pub deleted_keys: Vec<PluKey>,
     pub unchanged_count: usize,
+}
+
+/// Classifies an `AppError` into `(error_kind, retryable_on_reconnect)`.
+///
+/// Only connectivity/transient transport errors are auto-retryable when a scale reconnects;
+/// protocol rejections (e.g., NACK, invalid field, out-of-range) require manual review.
+pub fn classify_sync_error(err: &AppError) -> (SyncErrorKind, bool) {
+    match err {
+        AppError::Driver(
+            openscale_driver::DriverError::NotConnected
+            | openscale_driver::DriverError::Io(_)
+            | openscale_driver::DriverError::Timeout
+            | openscale_driver::DriverError::ConnectionFailed(_),
+        )
+        | AppError::ActorUnavailable => (SyncErrorKind::Network, true),
+        AppError::Driver(
+            openscale_driver::DriverError::Protocol { .. }
+            | openscale_driver::DriverError::Domain(_)
+            | openscale_driver::DriverError::Unsupported(_)
+            | openscale_driver::DriverError::AuthenticationRequired
+            | openscale_driver::DriverError::NotFound,
+        ) => (SyncErrorKind::Protocol, false),
+        _ => (SyncErrorKind::Other, false),
+    }
+}
+
+pub fn is_transient_network_error(err: &AppError) -> bool {
+    classify_sync_error(err).1
 }
 
 /// Orchestrates catalog imports from physical scales and delta/full synchronization to scales.
@@ -51,16 +117,16 @@ impl SyncEngine {
         Self { db, scales }
     }
 
+    pub fn job_repo(&self) -> SyncJobRepository {
+        SyncJobRepository::new(self.db.pool().clone())
+    }
+
     /// Reads all PLUs from a physical scale and imports them into the local SQLite Master Catalog.
     pub async fn import_from_scale(&self, scale_id: Uuid) -> Result<usize, AppError> {
         let handle = self.scales.get(scale_id).await?;
         let remote_plus = match handle.list_plus(None, None).await {
             Ok(list) => list,
-            Err(AppError::Driver(
-                openscale_driver::DriverError::NotConnected
-                | openscale_driver::DriverError::Io(_)
-                | openscale_driver::DriverError::Timeout,
-            )) => {
+            Err(err) if is_transient_network_error(&err) => {
                 handle.connect().await?;
                 handle.list_plus(None, None).await?
             }
@@ -171,6 +237,13 @@ impl SyncEngine {
 
     /// Synchronizes only new/modified PLUs (Delta) or all PLUs (Full), optionally propagating
     /// removals (`include_deletes`) for PLUs deleted from the catalog or removed from the branch.
+    ///
+    /// Includes:
+    /// - Persistent outbox recording in `sync_jobs` / `sync_job_items`
+    /// - Circuit breaker: on first unrecoverable network disconnection, stops hammering the
+    ///   offline scale and immediately queues remaining pending PLUs as `failed_retryable`
+    /// - Error classification: network errors are auto-retryable on reconnect; protocol
+    ///   rejections are recorded as `rejected` for manual review without aborting other PLUs.
     pub async fn sync_to_scale_with_options(
         &self,
         store_id: Uuid,
@@ -181,12 +254,36 @@ impl SyncEngine {
         let handle = self.scales.get(scale_id).await?;
         let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
+        let job_repo = self.job_repo();
+
+        let job_id = new_id();
+        let now = Utc::now().to_rfc3339();
+        let mode_str = match mode {
+            SyncMode::Delta => "delta",
+            SyncMode::Full => "full",
+        };
+        let _ = job_repo
+            .create_job(&SyncJobRecord {
+                id: job_id,
+                store_id,
+                mode: mode_str.to_string(),
+                status: "running".to_string(),
+                total_items: 0,
+                processed_items: 0,
+                failed_items: 0,
+                started_at: Some(now.clone()),
+                finished_at: None,
+                created_at: now.clone(),
+            })
+            .await;
 
         let mut sent_plus = 0usize;
         let mut skipped_unchanged = 0usize;
         let mut failed_plus = 0usize;
         let mut deleted_plus = 0usize;
-        let now = Utc::now().to_rfc3339();
+        let mut failures: Vec<SyncItemFailure> = Vec::new();
+        let mut scale_unreachable_reason: Option<String> = None;
+
         let active_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
 
         for plu in &catalog {
@@ -202,21 +299,47 @@ impl SyncEngine {
                 continue;
             }
 
+            let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
+
+            if let Some(ref offline_reason) = scale_unreachable_reason {
+                failed_plus += 1;
+                let failure = SyncItemFailure {
+                    entity_type: "plu".to_string(),
+                    entity_key: entity_key.clone(),
+                    action: "upsert".to_string(),
+                    error: offline_reason.clone(),
+                    error_kind: SyncErrorKind::Network,
+                    retryable: true,
+                };
+                let _ = job_repo
+                    .record_item(&SyncJobItemRecord {
+                        id: new_id(),
+                        job_id,
+                        scale_id,
+                        entity_type: "plu".to_string(),
+                        entity_key,
+                        action: "upsert".to_string(),
+                        status: "failed_retryable".to_string(),
+                        error_message: Some(offline_reason.clone()),
+                        error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
+                        retryable: true,
+                        retry_count: 0,
+                        updated_at: Utc::now().to_rfc3339(),
+                    })
+                    .await;
+                failures.push(failure);
+                continue;
+            }
+
             let upsert_res = match handle.upsert_plu(plu.clone()).await {
                 Ok(()) => Ok(()),
-                Err(
-                    first_err @ AppError::Driver(
-                        openscale_driver::DriverError::NotConnected
-                        | openscale_driver::DriverError::Io(_)
-                        | openscale_driver::DriverError::Timeout,
-                    ),
-                ) => {
+                Err(first_err) if is_transient_network_error(&first_err) => {
                     tracing::warn!(
                         scale_id = %scale_id,
                         did = plu.key.did,
                         plu = plu.key.plu,
                         error = %first_err,
-                        "Transient driver error during PLU sync; reconnecting and retrying"
+                        "Transient driver error during PLU sync; reconnecting and retrying once"
                     );
                     match handle.connect().await {
                         Ok(_) => handle.upsert_plu(plu.clone()).await,
@@ -230,43 +353,109 @@ impl SyncEngine {
                 Ok(()) => {
                     self.record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
                         .await?;
+                    let _ = job_repo
+                        .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
+                        .await;
                     sent_plus += 1;
                 }
                 Err(err) => {
+                    let (error_kind, retryable) = classify_sync_error(&err);
+                    let err_msg = err.to_string();
                     tracing::error!(
                         scale_id = %scale_id,
                         did = plu.key.did,
                         plu = plu.key.plu,
-                        error = %err,
-                        error_debug = ?err,
+                        error = %err_msg,
+                        error_kind = ?error_kind,
+                        retryable = retryable,
                         "PLU sync failed"
                     );
+                    if retryable {
+                        scale_unreachable_reason = Some(err_msg.clone());
+                    }
+                    let status = if retryable {
+                        "failed_retryable"
+                    } else {
+                        "rejected"
+                    };
+                    let _ = job_repo
+                        .record_item(&SyncJobItemRecord {
+                            id: new_id(),
+                            job_id,
+                            scale_id,
+                            entity_type: "plu".to_string(),
+                            entity_key: entity_key.clone(),
+                            action: "upsert".to_string(),
+                            status: status.to_string(),
+                            error_message: Some(err_msg.clone()),
+                            error_kind: Some(error_kind.as_str().to_string()),
+                            retryable,
+                            retry_count: 0,
+                            updated_at: Utc::now().to_rfc3339(),
+                        })
+                        .await;
+                    failures.push(SyncItemFailure {
+                        entity_type: "plu".to_string(),
+                        entity_key,
+                        action: "upsert".to_string(),
+                        error: err_msg,
+                        error_kind,
+                        retryable,
+                    });
                     failed_plus += 1;
                 }
             }
         }
 
         if include_deletes {
-            for key in existing_checksums
+            let mut keys_to_delete: Vec<PluKey> = existing_checksums
                 .keys()
                 .copied()
                 .filter(|k| !active_keys.contains(k))
-            {
+                .collect();
+            keys_to_delete.sort();
+
+            for key in keys_to_delete {
+                let entity_key = format!("{}:{}", key.did, key.plu);
+
+                if let Some(ref offline_reason) = scale_unreachable_reason {
+                    failed_plus += 1;
+                    let _ = job_repo
+                        .record_item(&SyncJobItemRecord {
+                            id: new_id(),
+                            job_id,
+                            scale_id,
+                            entity_type: "plu".to_string(),
+                            entity_key: entity_key.clone(),
+                            action: "delete".to_string(),
+                            status: "failed_retryable".to_string(),
+                            error_message: Some(offline_reason.clone()),
+                            error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
+                            retryable: true,
+                            retry_count: 0,
+                            updated_at: Utc::now().to_rfc3339(),
+                        })
+                        .await;
+                    failures.push(SyncItemFailure {
+                        entity_type: "plu".to_string(),
+                        entity_key,
+                        action: "delete".to_string(),
+                        error: offline_reason.clone(),
+                        error_kind: SyncErrorKind::Network,
+                        retryable: true,
+                    });
+                    continue;
+                }
+
                 let delete_res = match handle.delete_plu(key).await {
                     Ok(()) => Ok(()),
-                    Err(
-                        first_err @ AppError::Driver(
-                            openscale_driver::DriverError::NotConnected
-                            | openscale_driver::DriverError::Io(_)
-                            | openscale_driver::DriverError::Timeout,
-                        ),
-                    ) => {
+                    Err(first_err) if is_transient_network_error(&first_err) => {
                         tracing::warn!(
                             scale_id = %scale_id,
                             did = key.did,
                             plu = key.plu,
                             error = %first_err,
-                            "Transient driver error during PLU delete; reconnecting and retrying"
+                            "Transient driver error during PLU delete; reconnecting and retrying once"
                         );
                         match handle.connect().await {
                             Ok(_) => handle.delete_plu(key).await,
@@ -279,22 +468,78 @@ impl SyncEngine {
                 match delete_res {
                     Ok(()) => {
                         let _ = self.delete_checksum(scale_id, key).await;
+                        let _ = job_repo
+                            .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
+                            .await;
                         deleted_plus += 1;
                     }
                     Err(err) => {
+                        let (error_kind, retryable) = classify_sync_error(&err);
+                        let err_msg = err.to_string();
                         tracing::error!(
                             scale_id = %scale_id,
                             did = key.did,
                             plu = key.plu,
-                            error = %err,
-                            error_debug = ?err,
+                            error = %err_msg,
+                            error_kind = ?error_kind,
+                            retryable = retryable,
                             "PLU delete failed"
                         );
+                        if retryable {
+                            scale_unreachable_reason = Some(err_msg.clone());
+                        }
+                        let status = if retryable {
+                            "failed_retryable"
+                        } else {
+                            "rejected"
+                        };
+                        let _ = job_repo
+                            .record_item(&SyncJobItemRecord {
+                                id: new_id(),
+                                job_id,
+                                scale_id,
+                                entity_type: "plu".to_string(),
+                                entity_key: entity_key.clone(),
+                                action: "delete".to_string(),
+                                status: status.to_string(),
+                                error_message: Some(err_msg.clone()),
+                                error_kind: Some(error_kind.as_str().to_string()),
+                                retryable,
+                                retry_count: 0,
+                                updated_at: Utc::now().to_rfc3339(),
+                            })
+                            .await;
+                        failures.push(SyncItemFailure {
+                            entity_type: "plu".to_string(),
+                            entity_key,
+                            action: "delete".to_string(),
+                            error: err_msg,
+                            error_kind,
+                            retryable,
+                        });
                         failed_plus += 1;
                     }
                 }
             }
         }
+
+        let attempted = sent_plus + deleted_plus + failed_plus;
+        let final_status = if failed_plus == 0 {
+            "completed"
+        } else if sent_plus + deleted_plus > 0 {
+            "partial"
+        } else {
+            "failed"
+        };
+        let _ = job_repo
+            .finish_job(
+                job_id,
+                final_status,
+                attempted as i64,
+                (sent_plus + deleted_plus) as i64,
+                failed_plus as i64,
+            )
+            .await;
 
         Ok(SyncReport {
             scale_id,
@@ -304,6 +549,322 @@ impl SyncEngine {
             skipped_unchanged,
             failed_plus,
             deleted_plus,
+            job_id: Some(job_id),
+            aborted_offline: scale_unreachable_reason.is_some(),
+            failures,
+        })
+    }
+
+    /// Retries pending outbox items for a single scale.
+    ///
+    /// - When `include_rejected == false` (used by automatic reconnect retry), only items with
+    ///   `status IN ('pending', 'failed_retryable') AND retryable = 1` are retried.
+    /// - When `include_rejected == true` (manual user retry), protocol-rejected items are also retried.
+    pub async fn retry_pending_for_scale(
+        &self,
+        store_id: Uuid,
+        scale_id: Uuid,
+        include_rejected: bool,
+    ) -> Result<SyncReport, AppError> {
+        let job_repo = self.job_repo();
+        let pending_items = job_repo
+            .list_retryable_items_for_scale(scale_id, include_rejected)
+            .await?;
+
+        if pending_items.is_empty() {
+            return Ok(SyncReport {
+                scale_id,
+                mode: SyncMode::Delta,
+                total_catalog_plus: 0,
+                sent_plus: 0,
+                skipped_unchanged: 0,
+                failed_plus: 0,
+                deleted_plus: 0,
+                job_id: None,
+                aborted_offline: false,
+                failures: Vec::new(),
+            });
+        }
+
+        let handle = self.scales.get(scale_id).await?;
+        let plu_repo = PluRepository::new(self.db.pool().clone());
+        let now = Utc::now().to_rfc3339();
+        let job_id = new_id();
+
+        let _ = job_repo
+            .create_job(&SyncJobRecord {
+                id: job_id,
+                store_id,
+                mode: "retry".to_string(),
+                status: "running".to_string(),
+                total_items: pending_items.len() as i64,
+                processed_items: 0,
+                failed_items: 0,
+                started_at: Some(now.clone()),
+                finished_at: None,
+                created_at: now.clone(),
+            })
+            .await;
+
+        let mut sent_plus = 0usize;
+        let mut deleted_plus = 0usize;
+        let mut failed_plus = 0usize;
+        let mut failures: Vec<SyncItemFailure> = Vec::new();
+        let mut scale_unreachable_reason: Option<String> = None;
+
+        for item in &pending_items {
+            if item.entity_type != "plu" {
+                continue;
+            }
+
+            let Some(key) = parse_plu_key(&item.entity_key) else {
+                let _ = job_repo.dismiss_item(item.id).await;
+                continue;
+            };
+
+            if let Some(ref offline_reason) = scale_unreachable_reason {
+                let _ = job_repo
+                    .update_item_retry_result(
+                        item.id,
+                        "failed_retryable",
+                        Some(offline_reason),
+                        Some(SyncErrorKind::Network.as_str()),
+                        true,
+                    )
+                    .await;
+                failures.push(SyncItemFailure {
+                    entity_type: item.entity_type.clone(),
+                    entity_key: item.entity_key.clone(),
+                    action: item.action.clone(),
+                    error: offline_reason.clone(),
+                    error_kind: SyncErrorKind::Network,
+                    retryable: true,
+                });
+                failed_plus += 1;
+                continue;
+            }
+
+            match item.action.as_str() {
+                "delete" => {
+                    let res = match handle.delete_plu(key).await {
+                        Ok(()) => Ok(()),
+                        Err(err) if is_transient_network_error(&err) => {
+                            match handle.connect().await {
+                                Ok(_) => handle.delete_plu(key).await,
+                                Err(connect_err) => Err(connect_err),
+                            }
+                        }
+                        Err(err) => Err(err),
+                    };
+
+                    match res {
+                        Ok(()) => {
+                            let _ = self.delete_checksum(scale_id, key).await;
+                            let _ = job_repo
+                                .update_item_retry_result(item.id, "sent", None, None, false)
+                                .await;
+                            deleted_plus += 1;
+                        }
+                        Err(err) => {
+                            let (error_kind, retryable) = classify_sync_error(&err);
+                            let err_msg = err.to_string();
+                            if retryable {
+                                scale_unreachable_reason = Some(err_msg.clone());
+                            }
+                            let status = if retryable {
+                                "failed_retryable"
+                            } else {
+                                "rejected"
+                            };
+                            let _ = job_repo
+                                .update_item_retry_result(
+                                    item.id,
+                                    status,
+                                    Some(&err_msg),
+                                    Some(error_kind.as_str()),
+                                    retryable,
+                                )
+                                .await;
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err_msg,
+                                error_kind,
+                                retryable,
+                            });
+                            failed_plus += 1;
+                        }
+                    }
+                }
+                "price_change" => {
+                    let Some(plu) = plu_repo.get_by_key(store_id, key).await? else {
+                        let _ = job_repo
+                            .update_item_retry_result(item.id, "sent", None, None, false)
+                            .await;
+                        continue;
+                    };
+
+                    let res = match handle
+                        .change_price(plu.key, plu.price_1, Some(plu.price_2), Some(plu.price_3))
+                        .await
+                    {
+                        Ok(()) => Ok(()),
+                        Err(err) if is_transient_network_error(&err) => {
+                            match handle.connect().await {
+                                Ok(_) => {
+                                    handle
+                                        .change_price(
+                                            plu.key,
+                                            plu.price_1,
+                                            Some(plu.price_2),
+                                            Some(plu.price_3),
+                                        )
+                                        .await
+                                }
+                                Err(connect_err) => Err(connect_err),
+                            }
+                        }
+                        Err(AppError::Driver(
+                            openscale_driver::DriverError::NotFound
+                            | openscale_driver::DriverError::Unsupported(_),
+                        )) => handle.upsert_plu(plu.clone()).await,
+                        Err(err) => Err(err),
+                    };
+
+                    match res {
+                        Ok(()) => {
+                            let _ = self
+                                .record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
+                                .await;
+                            let _ = job_repo
+                                .update_item_retry_result(item.id, "sent", None, None, false)
+                                .await;
+                            sent_plus += 1;
+                        }
+                        Err(err) => {
+                            let (error_kind, retryable) = classify_sync_error(&err);
+                            let err_msg = err.to_string();
+                            if retryable {
+                                scale_unreachable_reason = Some(err_msg.clone());
+                            }
+                            let status = if retryable {
+                                "failed_retryable"
+                            } else {
+                                "rejected"
+                            };
+                            let _ = job_repo
+                                .update_item_retry_result(
+                                    item.id,
+                                    status,
+                                    Some(&err_msg),
+                                    Some(error_kind.as_str()),
+                                    retryable,
+                                )
+                                .await;
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err_msg,
+                                error_kind,
+                                retryable,
+                            });
+                            failed_plus += 1;
+                        }
+                    }
+                }
+                _ => {
+                    let Some(plu) = plu_repo.get_by_key(store_id, key).await? else {
+                        let _ = job_repo
+                            .update_item_retry_result(item.id, "sent", None, None, false)
+                            .await;
+                        continue;
+                    };
+
+                    let res = match handle.upsert_plu(plu.clone()).await {
+                        Ok(()) => Ok(()),
+                        Err(err) if is_transient_network_error(&err) => {
+                            match handle.connect().await {
+                                Ok(_) => handle.upsert_plu(plu.clone()).await,
+                                Err(connect_err) => Err(connect_err),
+                            }
+                        }
+                        Err(err) => Err(err),
+                    };
+
+                    match res {
+                        Ok(()) => {
+                            self.record_checksum(scale_id, plu.key, &plu.delta_hash, &now)
+                                .await?;
+                            let _ = job_repo
+                                .update_item_retry_result(item.id, "sent", None, None, false)
+                                .await;
+                            sent_plus += 1;
+                        }
+                        Err(err) => {
+                            let (error_kind, retryable) = classify_sync_error(&err);
+                            let err_msg = err.to_string();
+                            if retryable {
+                                scale_unreachable_reason = Some(err_msg.clone());
+                            }
+                            let status = if retryable {
+                                "failed_retryable"
+                            } else {
+                                "rejected"
+                            };
+                            let _ = job_repo
+                                .update_item_retry_result(
+                                    item.id,
+                                    status,
+                                    Some(&err_msg),
+                                    Some(error_kind.as_str()),
+                                    retryable,
+                                )
+                                .await;
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err_msg,
+                                error_kind,
+                                retryable,
+                            });
+                            failed_plus += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let final_status = if failed_plus == 0 {
+            "completed"
+        } else if sent_plus + deleted_plus > 0 {
+            "partial"
+        } else {
+            "failed"
+        };
+        let _ = job_repo
+            .finish_job(
+                job_id,
+                final_status,
+                pending_items.len() as i64,
+                (sent_plus + deleted_plus) as i64,
+                failed_plus as i64,
+            )
+            .await;
+
+        Ok(SyncReport {
+            scale_id,
+            mode: SyncMode::Delta,
+            total_catalog_plus: pending_items.len(),
+            sent_plus,
+            skipped_unchanged: 0,
+            failed_plus,
+            deleted_plus,
+            job_id: Some(job_id),
+            aborted_offline: scale_unreachable_reason.is_some(),
+            failures,
         })
     }
 
@@ -379,4 +940,11 @@ impl SyncEngine {
         .await?;
         Ok(())
     }
+}
+
+fn parse_plu_key(entity_key: &str) -> Option<PluKey> {
+    let (did_s, plu_s) = entity_key.split_once(':')?;
+    let did = did_s.parse::<u32>().ok()?;
+    let plu = plu_s.parse::<u64>().ok()?;
+    PluKey::new(did, plu).ok()
 }

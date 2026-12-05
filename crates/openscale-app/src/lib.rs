@@ -29,4 +29,6 @@ pub use service::{
     OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
     PriceChangeScaleResult,
 };
-pub use sync_engine::{DeltaSyncPreview, SyncEngine, SyncMode, SyncReport};
+pub use sync_engine::{
+    DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
+};

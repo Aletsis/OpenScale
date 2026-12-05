@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -10,6 +12,11 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::service::OpenScaleApp;
+
+fn in_flight_retries() -> &'static Mutex<HashSet<Uuid>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<Uuid>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 /// Default periodic interval between background scale connectivity checks.
 pub const DEFAULT_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(15);
@@ -127,6 +134,50 @@ pub async fn check_scale_health(
                 };
                 app.scales
                     .emit_connection_changed(scale_id, conn_state, identity_conflict.clone());
+
+                // Automatically retry network-failed outbox items when a scale reconnects
+                // (never auto-retries protocol rejections, which stay queued for manual review).
+                if next_status == ScaleStatus::Online {
+                    let should_spawn = in_flight_retries()
+                        .lock()
+                        .map(|mut guard| guard.insert(scale_id))
+                        .unwrap_or(false);
+                    if should_spawn {
+                        let app_clone = app.clone();
+                        tokio::spawn(async move {
+                            match app_clone.retry_scale_pending_sync(scale_id, false).await {
+                                Ok(report)
+                                    if report.sent_plus + report.deleted_plus > 0
+                                        || report.failed_plus > 0 =>
+                                {
+                                    let delivered = report.sent_plus + report.deleted_plus;
+                                    tracing::info!(
+                                        scale_id = %scale_id,
+                                        delivered = delivered,
+                                        failed = report.failed_plus,
+                                        "Auto-retried pending sync items after scale reconnect"
+                                    );
+                                    app_clone.scales.emit_sync_retried(
+                                        scale_id,
+                                        delivered,
+                                        report.failed_plus,
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    tracing::warn!(
+                                        scale_id = %scale_id,
+                                        error = %err,
+                                        "Auto-retry on reconnect failed"
+                                    );
+                                }
+                            }
+                            if let Ok(mut guard) = in_flight_retries().lock() {
+                                guard.remove(&scale_id);
+                            }
+                        });
+                    }
+                }
             }
 
             Ok(ScaleHealthCheckResult {

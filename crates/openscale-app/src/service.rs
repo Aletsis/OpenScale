@@ -12,9 +12,11 @@ use openscale_driver::DiscoveredScale;
 use openscale_storage::repos::{
     AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
     SalesSnapshotRepository, ScaleConfigProfile, ScaleRepository, SettingsRepository,
+    SyncJobItemRecord, SyncJobRecord, SyncJobRepository,
 };
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
 use serde::{Deserialize, Serialize};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::discovery::discover_all_scales;
@@ -31,7 +33,10 @@ use crate::import_engine::{
     preview_import_from_scale as preview_import_from_scale_impl,
 };
 use crate::scale_manager::ScaleManager;
-use crate::sync_engine::{DeltaSyncPreview, SyncEngine, SyncMode, SyncReport};
+use crate::sync_engine::{
+    DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
+    classify_sync_error, is_transient_network_error,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeItem {
@@ -49,6 +54,10 @@ pub struct PriceChangeScaleResult {
     pub updated: usize,
     pub failed: usize,
     pub error: Option<String>,
+    #[serde(default)]
+    pub aborted_offline: bool,
+    #[serde(default)]
+    pub failures: Vec<SyncItemFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +82,8 @@ pub struct OperatorScaleSyncResult {
     pub updated: usize,
     pub failed: usize,
     pub error: Option<String>,
+    #[serde(default)]
+    pub aborted_offline: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +161,10 @@ impl OpenScaleApp {
 
     pub fn settings_repo(&self) -> SettingsRepository {
         SettingsRepository::new(self.db.pool().clone())
+    }
+
+    pub fn sync_job_repo(&self) -> SyncJobRepository {
+        SyncJobRepository::new(self.db.pool().clone())
     }
 
     pub async fn get_app_setting(&self, key: &str) -> Result<Option<String>, AppError> {
@@ -349,6 +364,92 @@ impl OpenScaleApp {
             .await
     }
 
+    /// Synchronizes multiple scales concurrently, isolating failures per scale so an offline or
+    /// misconfigured scale never blocks or aborts the remaining scales.
+    pub async fn sync_scales_batch(
+        &self,
+        scale_ids: Vec<Uuid>,
+        mode: SyncMode,
+        include_deletes: bool,
+    ) -> Result<Vec<SyncReport>, AppError> {
+        let mut join_set = JoinSet::new();
+        for (idx, scale_id) in scale_ids.into_iter().enumerate() {
+            let sync = self.sync.clone();
+            let store_id = self.store_id;
+            join_set.spawn(async move {
+                let report = match sync
+                    .sync_to_scale_with_options(store_id, scale_id, mode, include_deletes)
+                    .await
+                {
+                    Ok(report) => report,
+                    Err(err) => {
+                        let (error_kind, retryable) = classify_sync_error(&err);
+                        SyncReport {
+                            scale_id,
+                            mode,
+                            total_catalog_plus: 0,
+                            sent_plus: 0,
+                            skipped_unchanged: 0,
+                            failed_plus: 1,
+                            deleted_plus: 0,
+                            job_id: None,
+                            aborted_offline: retryable,
+                            failures: vec![SyncItemFailure {
+                                entity_type: "scale".to_string(),
+                                entity_key: scale_id.to_string(),
+                                action: "sync".to_string(),
+                                error: err.to_string(),
+                                error_kind,
+                                retryable,
+                            }],
+                        }
+                    }
+                };
+                (idx, report)
+            });
+        }
+
+        let mut indexed = Vec::new();
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok(pair) = joined {
+                indexed.push(pair);
+            }
+        }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        Ok(indexed.into_iter().map(|(_, r)| r).collect())
+    }
+
+    pub async fn list_sync_jobs(&self, limit: i64) -> Result<Vec<SyncJobRecord>, AppError> {
+        Ok(self
+            .sync_job_repo()
+            .list_recent_jobs(self.store_id, limit)
+            .await?)
+    }
+
+    pub async fn list_pending_sync_items(
+        &self,
+        scale_id: Option<Uuid>,
+    ) -> Result<Vec<SyncJobItemRecord>, AppError> {
+        Ok(self
+            .sync_job_repo()
+            .list_pending_items(self.store_id, scale_id)
+            .await?)
+    }
+
+    pub async fn retry_scale_pending_sync(
+        &self,
+        scale_id: Uuid,
+        include_rejected: bool,
+    ) -> Result<SyncReport, AppError> {
+        self.sync
+            .retry_pending_for_scale(self.store_id, scale_id, include_rejected)
+            .await
+    }
+
+    pub async fn dismiss_sync_item(&self, item_id: Uuid) -> Result<bool, AppError> {
+        Ok(self.sync_job_repo().dismiss_item(item_id).await?)
+    }
+
     /// Updates global Master Catalog prices (P1/P2/P3) for the given PLUs, records an audit entry,
     /// and optionally pushes fast `CHANGE_PRICE` (`CMD 5` on XS / `READONE+WRITE` on XTi) directly
     /// to each selected scale whose branch includes that PLU.
@@ -408,91 +509,265 @@ impl OpenScaleApp {
         }
 
         let mut scale_results = Vec::new();
-        if send_immediately && !updated_records.is_empty() {
-            for scale_id in target_scale_ids {
-                let handle = match self.scales.get(scale_id).await {
-                    Ok(h) => h,
-                    Err(err) => {
-                        scale_results.push(PriceChangeScaleResult {
-                            scale_id,
-                            updated: 0,
-                            failed: updated_records.len(),
-                            error: Some(err.to_string()),
-                        });
-                        continue;
-                    }
-                };
+        if send_immediately && !updated_records.is_empty() && !target_scale_ids.is_empty() {
+            let job_id = new_id();
+            let job_repo = self.sync_job_repo();
+            let started_str = now.to_rfc3339();
+            let _ = job_repo
+                .create_job(&SyncJobRecord {
+                    id: job_id,
+                    store_id: self.store_id,
+                    mode: "price_change".to_string(),
+                    status: "running".to_string(),
+                    total_items: 0,
+                    processed_items: 0,
+                    failed_items: 0,
+                    started_at: Some(started_str.clone()),
+                    finished_at: None,
+                    created_at: started_str,
+                })
+                .await;
 
-                let allowed_keys: std::collections::HashSet<PluKey> = self
-                    .sync
-                    .effective_catalog_for_scale(self.store_id, scale_id)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| p.key)
-                    .collect();
+            let shared_records = std::sync::Arc::new(updated_records.clone());
+            let mut join_set = JoinSet::new();
 
-                let mut updated = 0usize;
-                let mut failed = 0usize;
-                let mut last_err = None;
-
-                for (plu, prev_hash) in &updated_records {
-                    if !allowed_keys.contains(&plu.key) {
-                        continue;
-                    }
-                    let res = match handle
-                        .change_price(plu.key, plu.price_1, Some(plu.price_2), Some(plu.price_3))
+            for (idx, scale_id) in target_scale_ids.into_iter().enumerate() {
+                let app = self.clone();
+                let records = std::sync::Arc::clone(&shared_records);
+                join_set.spawn(async move {
+                    let job_repo = app.sync_job_repo();
+                    let allowed_keys: std::collections::HashSet<PluKey> = app
+                        .sync
+                        .effective_catalog_for_scale(app.store_id, scale_id)
                         .await
-                    {
-                        Ok(()) => Ok(()),
-                        Err(AppError::Driver(
-                            openscale_driver::DriverError::NotConnected
-                            | openscale_driver::DriverError::Io(_)
-                            | openscale_driver::DriverError::Timeout,
-                        )) => {
-                            if let Err(e) = handle.connect().await {
-                                Err(e)
-                            } else {
-                                handle
-                                    .change_price(
-                                        plu.key,
-                                        plu.price_1,
-                                        Some(plu.price_2),
-                                        Some(plu.price_3),
-                                    )
-                                    .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|p| p.key)
+                        .collect();
+
+                    let handle = match app.scales.get(scale_id).await {
+                        Ok(h) => h,
+                        Err(err) => {
+                            let err_msg = err.to_string();
+                            let (error_kind, retryable) = classify_sync_error(&err);
+                            let mut failures = Vec::new();
+                            for (plu, _) in records.iter() {
+                                if !allowed_keys.contains(&plu.key) {
+                                    continue;
+                                }
+                                let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
+                                let status = if retryable {
+                                    "failed_retryable"
+                                } else {
+                                    "rejected"
+                                };
+                                let _ = job_repo
+                                    .record_item(&SyncJobItemRecord {
+                                        id: new_id(),
+                                        job_id,
+                                        scale_id,
+                                        entity_type: "plu".to_string(),
+                                        entity_key: entity_key.clone(),
+                                        action: "price_change".to_string(),
+                                        status: status.to_string(),
+                                        error_message: Some(err_msg.clone()),
+                                        error_kind: Some(error_kind.as_str().to_string()),
+                                        retryable,
+                                        retry_count: 0,
+                                        updated_at: Utc::now().to_rfc3339(),
+                                    })
+                                    .await;
+                                failures.push(SyncItemFailure {
+                                    entity_type: "plu".to_string(),
+                                    entity_key,
+                                    action: "price_change".to_string(),
+                                    error: err_msg.clone(),
+                                    error_kind,
+                                    retryable,
+                                });
                             }
+                            let failed = failures.len();
+                            return (
+                                idx,
+                                PriceChangeScaleResult {
+                                    scale_id,
+                                    updated: 0,
+                                    failed,
+                                    error: Some(err_msg),
+                                    aborted_offline: retryable,
+                                    failures,
+                                },
+                            );
                         }
-                        Err(e) => Err(e),
                     };
 
-                    match res {
-                        Ok(()) => {
-                            let _ = self
-                                .sync
-                                .record_plu_checksum_if_synced(
-                                    scale_id,
-                                    plu.key,
-                                    prev_hash,
-                                    &plu.delta_hash,
-                                )
-                                .await;
-                            updated += 1;
+                    let mut updated = 0usize;
+                    let mut failed = 0usize;
+                    let mut last_err = None;
+                    let mut failures = Vec::new();
+                    let mut scale_unreachable_reason: Option<String> = None;
+
+                    for (plu, prev_hash) in records.iter() {
+                        if !allowed_keys.contains(&plu.key) {
+                            continue;
                         }
-                        Err(e) => {
-                            last_err = Some(e.to_string());
+                        let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
+
+                        if let Some(ref offline_reason) = scale_unreachable_reason {
+                            let _ = job_repo
+                                .record_item(&SyncJobItemRecord {
+                                    id: new_id(),
+                                    job_id,
+                                    scale_id,
+                                    entity_type: "plu".to_string(),
+                                    entity_key: entity_key.clone(),
+                                    action: "price_change".to_string(),
+                                    status: "failed_retryable".to_string(),
+                                    error_message: Some(offline_reason.clone()),
+                                    error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
+                                    retryable: true,
+                                    retry_count: 0,
+                                    updated_at: Utc::now().to_rfc3339(),
+                                })
+                                .await;
+                            failures.push(SyncItemFailure {
+                                entity_type: "plu".to_string(),
+                                entity_key,
+                                action: "price_change".to_string(),
+                                error: offline_reason.clone(),
+                                error_kind: SyncErrorKind::Network,
+                                retryable: true,
+                            });
+                            last_err = Some(offline_reason.clone());
                             failed += 1;
+                            continue;
+                        }
+
+                        let res = match handle
+                            .change_price(
+                                plu.key,
+                                plu.price_1,
+                                Some(plu.price_2),
+                                Some(plu.price_3),
+                            )
+                            .await
+                        {
+                            Ok(()) => Ok(()),
+                            Err(e) if is_transient_network_error(&e) => {
+                                if let Err(connect_err) = handle.connect().await {
+                                    Err(connect_err)
+                                } else {
+                                    handle
+                                        .change_price(
+                                            plu.key,
+                                            plu.price_1,
+                                            Some(plu.price_2),
+                                            Some(plu.price_3),
+                                        )
+                                        .await
+                                }
+                            }
+                            Err(e) => Err(e),
+                        };
+
+                        match res {
+                            Ok(()) => {
+                                let _ = app
+                                    .sync
+                                    .record_plu_checksum_if_synced(
+                                        scale_id,
+                                        plu.key,
+                                        prev_hash,
+                                        &plu.delta_hash,
+                                    )
+                                    .await;
+                                let _ = job_repo
+                                    .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
+                                    .await;
+                                updated += 1;
+                            }
+                            Err(e) => {
+                                let (error_kind, retryable) = classify_sync_error(&e);
+                                let err_msg = e.to_string();
+                                if retryable {
+                                    scale_unreachable_reason = Some(err_msg.clone());
+                                }
+                                let status = if retryable {
+                                    "failed_retryable"
+                                } else {
+                                    "rejected"
+                                };
+                                let _ = job_repo
+                                    .record_item(&SyncJobItemRecord {
+                                        id: new_id(),
+                                        job_id,
+                                        scale_id,
+                                        entity_type: "plu".to_string(),
+                                        entity_key: entity_key.clone(),
+                                        action: "price_change".to_string(),
+                                        status: status.to_string(),
+                                        error_message: Some(err_msg.clone()),
+                                        error_kind: Some(error_kind.as_str().to_string()),
+                                        retryable,
+                                        retry_count: 0,
+                                        updated_at: Utc::now().to_rfc3339(),
+                                    })
+                                    .await;
+                                failures.push(SyncItemFailure {
+                                    entity_type: "plu".to_string(),
+                                    entity_key,
+                                    action: "price_change".to_string(),
+                                    error: err_msg.clone(),
+                                    error_kind,
+                                    retryable,
+                                });
+                                last_err = Some(err_msg);
+                                failed += 1;
+                            }
                         }
                     }
-                }
 
-                scale_results.push(PriceChangeScaleResult {
-                    scale_id,
-                    updated,
-                    failed,
-                    error: last_err,
+                    (
+                        idx,
+                        PriceChangeScaleResult {
+                            scale_id,
+                            updated,
+                            failed,
+                            error: last_err,
+                            aborted_offline: scale_unreachable_reason.is_some(),
+                            failures,
+                        },
+                    )
                 });
             }
+
+            let mut indexed = Vec::new();
+            while let Some(joined) = join_set.join_next().await {
+                if let Ok(pair) = joined {
+                    indexed.push(pair);
+                }
+            }
+            indexed.sort_by_key(|(idx, _)| *idx);
+            scale_results = indexed.into_iter().map(|(_, r)| r).collect();
+
+            let total_ok: usize = scale_results.iter().map(|r| r.updated).sum();
+            let total_fail: usize = scale_results.iter().map(|r| r.failed).sum();
+            let final_status = if total_fail == 0 {
+                "completed"
+            } else if total_ok > 0 {
+                "partial"
+            } else {
+                "failed"
+            };
+            let _ = job_repo
+                .finish_job(
+                    job_id,
+                    final_status,
+                    (total_ok + total_fail) as i64,
+                    total_ok as i64,
+                    total_fail as i64,
+                )
+                .await;
         }
 
         Ok(PriceChangeReport {
@@ -610,96 +885,116 @@ impl OpenScaleApp {
             .filter(|s| scale_ids.contains(&s.id))
             .collect();
 
-        let mut results = Vec::with_capacity(target_scales.len());
-        let mut succeeded = 0usize;
-        let mut failed = 0usize;
-
-        for scale in target_scales {
-            if scale.family != ScaleFamily::AveryBerkelXs {
-                failed += 1;
-                results.push(BarcodeScaleDeployResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    format_written: false,
-                    default_bid_updated: false,
-                    error: Some(
-                        "Solo básculas serie XS soportan configuración remota de códigos de barras (BID)"
-                            .to_string(),
-                    ),
-                });
-                continue;
-            }
-
-            let handle = match self.scales.get(scale.id).await {
-                Ok(h) => h,
-                Err(err) => {
-                    failed += 1;
-                    results.push(BarcodeScaleDeployResult {
-                        scale_id: scale.id,
-                        scale_name: scale.name,
-                        format_written: false,
-                        default_bid_updated: false,
-                        error: Some(err.to_string()),
-                    });
-                    continue;
+        let mut join_set = JoinSet::new();
+        for (idx, scale) in target_scales.into_iter().enumerate() {
+            let scales = self.scales.clone();
+            let fmt = fmt.clone();
+            join_set.spawn(async move {
+                if scale.family != ScaleFamily::AveryBerkelXs {
+                    return (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: false,
+                            default_bid_updated: false,
+                            error: Some(
+                                "Solo básculas serie XS soportan configuración remota de códigos de barras (BID)"
+                                    .to_string(),
+                            ),
+                        },
+                    );
                 }
-            };
 
-            if handle.ping().await.is_err()
-                && let Err(err) = handle.connect().await
-            {
-                failed += 1;
-                results.push(BarcodeScaleDeployResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    format_written: false,
-                    default_bid_updated: false,
-                    error: Some(err.to_string()),
-                });
-                continue;
-            }
+                let handle = match scales.get(scale.id).await {
+                    Ok(h) => h,
+                    Err(err) => {
+                        return (
+                            idx,
+                            BarcodeScaleDeployResult {
+                                scale_id: scale.id,
+                                scale_name: scale.name,
+                                format_written: false,
+                                default_bid_updated: false,
+                                error: Some(err.to_string()),
+                            },
+                        );
+                    }
+                };
 
-            if let Err(err) = handle.upsert_barcode_format(fmt.clone()).await {
-                failed += 1;
-                results.push(BarcodeScaleDeployResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    format_written: false,
-                    default_bid_updated: false,
-                    error: Some(err.to_string()),
-                });
-                continue;
-            }
-
-            let mut default_bid_updated = false;
-            let mut default_err = None;
-            if set_as_default {
-                match handle.set_default_barcode_format(fmt.bid).await {
-                    Ok(()) => default_bid_updated = true,
-                    Err(err) => default_err = Some(err.to_string()),
+                if handle.ping().await.is_err()
+                    && let Err(err) = handle.connect().await
+                {
+                    return (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: false,
+                            default_bid_updated: false,
+                            error: Some(err.to_string()),
+                        },
+                    );
                 }
-            }
 
-            if let Some(err) = default_err {
-                failed += 1;
-                results.push(BarcodeScaleDeployResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    format_written: true,
-                    default_bid_updated: false,
-                    error: Some(format!("BID escrito, pero falló actualizar BIDLD: {err}")),
-                });
-            } else {
-                succeeded += 1;
-                results.push(BarcodeScaleDeployResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    format_written: true,
-                    default_bid_updated,
-                    error: None,
-                });
+                if let Err(err) = handle.upsert_barcode_format(fmt.clone()).await {
+                    return (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: false,
+                            default_bid_updated: false,
+                            error: Some(err.to_string()),
+                        },
+                    );
+                }
+
+                let mut default_bid_updated = false;
+                let mut default_err = None;
+                if set_as_default {
+                    match handle.set_default_barcode_format(fmt.bid).await {
+                        Ok(()) => default_bid_updated = true,
+                        Err(err) => default_err = Some(err.to_string()),
+                    }
+                }
+
+                if let Some(err) = default_err {
+                    (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: true,
+                            default_bid_updated: false,
+                            error: Some(format!("BID escrito, pero falló actualizar BIDLD: {err}")),
+                        },
+                    )
+                } else {
+                    (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: true,
+                            default_bid_updated,
+                            error: None,
+                        },
+                    )
+                }
+            });
+        }
+
+        let mut indexed = Vec::new();
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok(pair) = joined {
+                indexed.push(pair);
             }
         }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        let results: Vec<BarcodeScaleDeployResult> = indexed.into_iter().map(|(_, r)| r).collect();
+        let succeeded = results.iter().filter(|r| r.error.is_none()).count();
+        let failed = results.len() - succeeded;
 
         Ok(BarcodeDeployReport {
             bid: fmt.bid,
@@ -1023,10 +1318,8 @@ impl OpenScaleApp {
 
         let slots: Vec<u8> = match operator_ids {
             Some(ids) => {
-                let mut valid: Vec<u8> = ids
-                    .into_iter()
-                    .filter(|id| (1..=99).contains(id))
-                    .collect();
+                let mut valid: Vec<u8> =
+                    ids.into_iter().filter(|id| (1..=99).contains(id)).collect();
                 valid.sort_unstable();
                 valid.dedup();
                 valid
@@ -1059,68 +1352,117 @@ impl OpenScaleApp {
             })
             .collect();
 
-        let mut scale_results = Vec::with_capacity(target_scales.len());
-        for scale in target_scales {
-            if scale.family != ScaleFamily::AveryBerkelXs {
-                scale_results.push(OperatorScaleSyncResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    updated: 0,
-                    failed: records.len(),
-                    error: Some("Solo básculas serie XS soportan operadores por ahora".to_string()),
-                });
-                continue;
-            }
-
-            let handle = match self.scales.get(scale.id).await {
-                Ok(h) => h,
-                Err(err) => {
-                    scale_results.push(OperatorScaleSyncResult {
-                        scale_id: scale.id,
-                        scale_name: scale.name,
-                        updated: 0,
-                        failed: records.len(),
-                        error: Some(err.to_string()),
-                    });
-                    continue;
+        let shared_records = std::sync::Arc::new(records);
+        let mut join_set = JoinSet::new();
+        for (idx, scale) in target_scales.into_iter().enumerate() {
+            let scales = self.scales.clone();
+            let records = std::sync::Arc::clone(&shared_records);
+            join_set.spawn(async move {
+                if scale.family != ScaleFamily::AveryBerkelXs {
+                    return (
+                        idx,
+                        OperatorScaleSyncResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            updated: 0,
+                            failed: records.len(),
+                            error: Some(
+                                "Solo básculas serie XS soportan operadores por ahora".to_string(),
+                            ),
+                            aborted_offline: false,
+                        },
+                    );
                 }
-            };
 
-            if handle.ping().await.is_err()
-                && let Err(err) = handle.connect().await
-            {
-                scale_results.push(OperatorScaleSyncResult {
-                    scale_id: scale.id,
-                    scale_name: scale.name,
-                    updated: 0,
-                    failed: records.len(),
-                    error: Some(err.to_string()),
-                });
-                continue;
-            }
-
-            let mut updated = 0usize;
-            let mut failed = 0usize;
-            let mut last_error = None;
-
-            for rec in &records {
-                match handle.upsert_operator(rec.clone()).await {
-                    Ok(()) => updated += 1,
+                let handle = match scales.get(scale.id).await {
+                    Ok(h) => h,
                     Err(err) => {
+                        return (
+                            idx,
+                            OperatorScaleSyncResult {
+                                scale_id: scale.id,
+                                scale_name: scale.name,
+                                updated: 0,
+                                failed: records.len(),
+                                error: Some(err.to_string()),
+                                aborted_offline: is_transient_network_error(&err),
+                            },
+                        );
+                    }
+                };
+
+                if handle.ping().await.is_err()
+                    && let Err(err) = handle.connect().await
+                {
+                    return (
+                        idx,
+                        OperatorScaleSyncResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            updated: 0,
+                            failed: records.len(),
+                            error: Some(err.to_string()),
+                            aborted_offline: true,
+                        },
+                    );
+                }
+
+                let mut updated = 0usize;
+                let mut failed = 0usize;
+                let mut last_error = None;
+                let mut aborted_offline = false;
+
+                for rec in records.iter() {
+                    if aborted_offline {
                         failed += 1;
-                        last_error = Some(err.to_string());
+                        continue;
+                    }
+
+                    let res = match handle.upsert_operator(rec.clone()).await {
+                        Ok(()) => Ok(()),
+                        Err(err) if is_transient_network_error(&err) => {
+                            match handle.connect().await {
+                                Ok(_) => handle.upsert_operator(rec.clone()).await,
+                                Err(connect_err) => Err(connect_err),
+                            }
+                        }
+                        Err(err) => Err(err),
+                    };
+
+                    match res {
+                        Ok(()) => updated += 1,
+                        Err(err) => {
+                            if is_transient_network_error(&err) {
+                                aborted_offline = true;
+                            }
+                            failed += 1;
+                            last_error = Some(err.to_string());
+                        }
                     }
                 }
-            }
 
-            scale_results.push(OperatorScaleSyncResult {
-                scale_id: scale.id,
-                scale_name: scale.name,
-                updated,
-                failed,
-                error: last_error,
+                (
+                    idx,
+                    OperatorScaleSyncResult {
+                        scale_id: scale.id,
+                        scale_name: scale.name,
+                        updated,
+                        failed,
+                        error: last_error,
+                        aborted_offline,
+                    },
+                )
             });
         }
+
+        let mut indexed = Vec::new();
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok(pair) = joined {
+                indexed.push(pair);
+            }
+        }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        let scale_results = indexed.into_iter().map(|(_, r)| r).collect();
 
         Ok(OperatorSyncReport {
             branch_id,
