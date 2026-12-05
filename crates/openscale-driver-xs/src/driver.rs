@@ -36,9 +36,8 @@ use crate::protocol::{
     CVN_ASSETINFO, CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES,
     CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA, CVN_OPERATORS,
     CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES,
-    CVN_TOTALS_BASIC, CVN_VERSION_DETAILS,
-    HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND, STATUS_PLU_LAST_PLU,
-    STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
+    CVN_TOTALS_BASIC, CVN_VERSION_DETAILS, HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND,
+    STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
 };
 use crate::sales::{
     decode_dept_totals, decode_grand_totals, decode_group_totals, decode_mach_totals,
@@ -1080,10 +1079,7 @@ impl ScaleDriver for XsDriver {
         }
     }
 
-    async fn upsert_operator(
-        &mut self,
-        operator: &ScaleOperatorRecord,
-    ) -> Result<(), DriverError> {
+    async fn upsert_operator(&mut self, operator: &ScaleOperatorRecord) -> Result<(), DriverError> {
         if !(XS_MIN_OPERATOR_ID..=XS_MAX_OPERATOR_ID).contains(&operator.operator_id) {
             return Err(DriverError::Protocol {
                 code: None,

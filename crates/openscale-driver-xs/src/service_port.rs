@@ -280,11 +280,18 @@ impl XsServiceClient {
             if !matches_cmd {
                 continue;
             }
-            tracing::debug!(cmd, reply_len = data.len(), "XsServicePort command succeeded");
+            tracing::debug!(
+                cmd,
+                reply_len = data.len(),
+                "XsServicePort command succeeded"
+            );
             return Ok(data);
         }
 
-        tracing::warn!(cmd, "XsServicePort timed out waiting for matching command reply");
+        tracing::warn!(
+            cmd,
+            "XsServicePort timed out waiting for matching command reply"
+        );
         Err(DriverError::Timeout)
     }
 

@@ -1185,9 +1185,9 @@ async fn sync_handles_transient_retries_and_failures_for_upserts_and_deletes() {
             Err("connection refused"), // p4 reconnect fails -> trips circuit breaker
         ]),
         upsert_outcomes: std::collections::VecDeque::from([
-            Err(DriverError::Timeout),      // p1 first attempt transient
-            Ok(()),                         // p1 retry succeeds
-            Err(DriverError::Timeout),      // p2 first attempt transient
+            Err(DriverError::Timeout), // p1 first attempt transient
+            Ok(()),                    // p1 retry succeeds
+            Err(DriverError::Timeout), // p2 first attempt transient
             Err(DriverError::Protocol {
                 code: Some(99),
                 message: "retry rejected".to_string(),
@@ -1392,7 +1392,14 @@ impl ScaleDriver for OutboxTestDriver {
         _from: Option<PluKey>,
         _to: Option<PluKey>,
     ) -> Result<Vec<Plu>, DriverError> {
-        Ok(self.state.lock().unwrap().stored.values().cloned().collect())
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .stored
+            .values()
+            .cloned()
+            .collect())
     }
 
     async fn count_plus(&mut self) -> Result<u64, DriverError> {
@@ -1542,7 +1549,9 @@ async fn health_monitor_auto_retries_network_failures_but_skips_protocol_rejecti
     app.scale_repo().upsert(&scale).await.unwrap();
 
     // 1. Online sync where PLU 1 is rejected by protocol and PLU 2 succeeds
-    app.upsert_plu(sample_plu(1, "BAD PLU", 1000)).await.unwrap();
+    app.upsert_plu(sample_plu(1, "BAD PLU", 1000))
+        .await
+        .unwrap();
     app.upsert_plu(sample_plu(2, "GOOD PLU", 2000))
         .await
         .unwrap();
@@ -1654,7 +1663,9 @@ async fn sync_scales_batch_runs_in_parallel_and_isolates_offline_scales() {
             .unwrap();
     }
 
-    app.upsert_plu(sample_plu(10, "JAMON", 12000)).await.unwrap();
+    app.upsert_plu(sample_plu(10, "JAMON", 12000))
+        .await
+        .unwrap();
     app.upsert_plu(sample_plu(11, "QUESO", 9500)).await.unwrap();
 
     let online_state = Arc::new(Mutex::new(OutboxTestState {

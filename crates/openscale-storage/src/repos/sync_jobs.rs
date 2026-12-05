@@ -104,7 +104,9 @@ impl SyncJobRepository {
     /// `(scale_id, entity_type, entity_key)`, supersedes any older unresolved entry for
     /// the same target so the pending outbox never accumulates duplicates.
     pub async fn record_item(&self, item: &SyncJobItemRecord) -> Result<(), StorageError> {
-        if item.status == "failed_retryable" || item.status == "rejected" || item.status == "pending"
+        if item.status == "failed_retryable"
+            || item.status == "rejected"
+            || item.status == "pending"
         {
             sqlx::query(
                 r#"
