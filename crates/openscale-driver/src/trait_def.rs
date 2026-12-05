@@ -211,3 +211,281 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("list_plu_totals"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use openscale_domain::{
+        BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, ScaleFamily,
+        ScaleOperatorRecord, StoredText, SyncMetadata, Tare, TaxRate, types::new_id,
+    };
+
+    use super::*;
+
+    fn block_on<F: Future>(fut: F) -> F::Output {
+        let mut fut = pin!(fut);
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => out,
+            Poll::Pending => panic!("default trait methods must resolve immediately"),
+        }
+    }
+
+    struct MinimalDriver;
+
+    #[async_trait]
+    impl ScaleDriver for MinimalDriver {
+        fn capabilities(&self) -> DriverCapabilities {
+            DriverCapabilities::xs_default()
+        }
+
+        async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+            Ok(ScaleInfo {
+                family: ScaleFamily::AveryBerkelXs,
+                model: "MIN".to_string(),
+                serial_number: None,
+                firmware_version: "1.0".to_string(),
+                protocol_version: None,
+                mac_address: None,
+                requires_auth: false,
+            })
+        }
+
+        async fn disconnect(&mut self) -> Result<(), DriverError> {
+            Ok(())
+        }
+
+        async fn ping(&mut self) -> Result<(), DriverError> {
+            Ok(())
+        }
+
+        async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+            self.connect().await
+        }
+
+        async fn get_datetime(&mut self) -> Result<ScaleDateTime, DriverError> {
+            Ok(ScaleDateTime {
+                year: 2026,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            })
+        }
+
+        async fn set_datetime(&mut self, _dt: ScaleDateTime) -> Result<(), DriverError> {
+            Ok(())
+        }
+
+        async fn read_plu(&mut self, _key: PluKey) -> Result<Option<Plu>, DriverError> {
+            Ok(None)
+        }
+
+        async fn list_plus(
+            &mut self,
+            _from: Option<PluKey>,
+            _to: Option<PluKey>,
+        ) -> Result<Vec<Plu>, DriverError> {
+            Ok(Vec::new())
+        }
+
+        async fn count_plus(&mut self) -> Result<u64, DriverError> {
+            Ok(0)
+        }
+
+        async fn upsert_plu(&mut self, _plu: &Plu) -> Result<(), DriverError> {
+            Ok(())
+        }
+
+        async fn change_price(
+            &mut self,
+            _key: PluKey,
+            _price_1: MoneyCents,
+            _price_2: Option<MoneyCents>,
+            _price_3: Option<MoneyCents>,
+        ) -> Result<(), DriverError> {
+            Ok(())
+        }
+
+        async fn delete_plu(&mut self, _key: PluKey) -> Result<(), DriverError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn default_trait_methods_return_unsupported() {
+        let mut drv = MinimalDriver;
+        let store_id = new_id();
+        let meta = SyncMetadata::new(store_id);
+        let dept = Department {
+            id: new_id(),
+            did: 1,
+            name: "Dept".to_string(),
+            meta: meta.clone(),
+        };
+        let tare = Tare {
+            id: new_id(),
+            cid: 1,
+            name: "Tare".to_string(),
+            weight_grams: 10,
+            meta: meta.clone(),
+        };
+        let tax = TaxRate {
+            id: new_id(),
+            tax_id: 1,
+            name: "IVA".to_string(),
+            rate_basis_points: 1600,
+            meta: meta.clone(),
+        };
+        let text = StoredText {
+            id: new_id(),
+            text_id: 1,
+            title: "T".to_string(),
+            content: "B".to_string(),
+            meta: meta.clone(),
+        };
+        let barcode = BarcodeFormat {
+            id: new_id(),
+            bid: 1,
+            name: "EAN13".to_string(),
+            definition_json: "{}".to_string(),
+            meta: meta.clone(),
+        };
+        let label = LabelFormat {
+            id: new_id(),
+            pfid: 1,
+            name: "L1".to_string(),
+            width_tenths_mm: 580,
+            height_tenths_mm: 400,
+            definition_json: "{}".to_string(),
+            raw_binary: None,
+            meta,
+        };
+        let op = ScaleOperatorRecord {
+            operator_id: 1,
+            scale_name: "Op".to_string(),
+        };
+
+        assert!(matches!(
+            block_on(drv.read_department(1)),
+            Err(DriverError::Unsupported("read_department"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_department(&dept)),
+            Err(DriverError::Unsupported("upsert_department"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_tare(1)),
+            Err(DriverError::Unsupported("read_tare"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_tare(&tare)),
+            Err(DriverError::Unsupported("upsert_tare"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_tax_rate(1)),
+            Err(DriverError::Unsupported("read_tax_rate"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_tax_rate(&tax)),
+            Err(DriverError::Unsupported("upsert_tax_rate"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_stored_text(1, 0)),
+            Err(DriverError::Unsupported("read_stored_text"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_stored_text(&text, 0)),
+            Err(DriverError::Unsupported("upsert_stored_text"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_barcode_format(1)),
+            Err(DriverError::Unsupported("read_barcode_format"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_barcode_format(&barcode)),
+            Err(DriverError::Unsupported("upsert_barcode_format"))
+        ));
+        assert!(matches!(
+            block_on(drv.set_default_barcode_format(1)),
+            Err(DriverError::Unsupported("set_default_barcode_format"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_media_asset(1)),
+            Err(DriverError::Unsupported("read_media_asset"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_label_format(1)),
+            Err(DriverError::Unsupported("read_label_format"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_label_format(&label)),
+            Err(DriverError::Unsupported("upsert_label_format"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_departments()),
+            Err(DriverError::Unsupported("list_departments"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_tares()),
+            Err(DriverError::Unsupported("list_tares"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_tax_rates()),
+            Err(DriverError::Unsupported("list_tax_rates"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_stored_texts()),
+            Err(DriverError::Unsupported("list_stored_texts"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_barcode_formats()),
+            Err(DriverError::Unsupported("list_barcode_formats"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_label_formats()),
+            Err(DriverError::Unsupported("list_label_formats"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_operator(1)),
+            Err(DriverError::Unsupported("read_operator"))
+        ));
+        assert!(matches!(
+            block_on(drv.upsert_operator(&op)),
+            Err(DriverError::Unsupported("upsert_operator"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_operators()),
+            Err(DriverError::Unsupported("list_operators"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_grand_totals(0)),
+            Err(DriverError::Unsupported("read_grand_totals"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_dept_totals(0)),
+            Err(DriverError::Unsupported("list_dept_totals"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_group_totals(0, 1)),
+            Err(DriverError::Unsupported("read_group_totals"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_operator_totals(0, 1)),
+            Err(DriverError::Unsupported("read_operator_totals"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_mach_totals(0)),
+            Err(DriverError::Unsupported("read_mach_totals"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_plu_totals(0)),
+            Err(DriverError::Unsupported("list_plu_totals"))
+        ));
+    }
+}
