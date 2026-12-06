@@ -282,9 +282,7 @@ pub fn encode_operator_write(
     {
         return Err(DriverError::Protocol {
             code: None,
-            message: format!(
-                "XS operator PIN must be 0..={XS_OPERATOR_PIN_MAX_LEN} ASCII digits"
-            ),
+            message: format!("XS operator PIN must be 0..={XS_OPERATOR_PIN_MAX_LEN} ASCII digits"),
         });
     }
 
