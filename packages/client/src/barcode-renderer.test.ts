@@ -5,9 +5,11 @@ import {
   computeEanCheckDigit,
   computeInternalCheckDigit,
   encodeBarcodeToBars,
+  mxDefinitionToXsTemplate,
   parseBarcodeDefinition,
   parseTemplateToBlocks,
   resolveBarcodeTemplate,
+  xsTemplateToMxDefinition,
 } from "./barcode-renderer.js";
 import type { BarcodeFormat, Plu } from "./types.js";
 
@@ -189,47 +191,49 @@ describe("barcode-renderer", () => {
     expect(emptyFallback.totalModules).toBe(11 + 13 * 11 + 13);
   });
 
-  it("resolves 15-digit EAN-128 operator + PLU + weight template with payroll padding and check digit", () => {
+  it("resolves 13-digit operator ID (NN) + PLU + weight template and warns on O or EAN-128", () => {
     const plu = samplePlu(); // did=3, plu=42
     const resolved = resolveBarcodeTemplate(
-      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+      { bmc: 0, bt: 3, bpd: 1, subtype: 3, template: "2NNAAAAWWWWWC" },
       plu,
       1.25,
       { operatorPayroll: "847", operatorId: 5 },
     );
     expect(resolved.valid).toBe(true);
     expect(resolved.warnings).toHaveLength(0);
-    expect(resolved.code).toHaveLength(15);
-    expect(resolved.code.startsWith("20847004201250")).toBe(true);
-    expect(resolved.code.endsWith(computeEanCheckDigit("20847004201250"))).toBe(true);
+    expect(resolved.code).toHaveLength(13);
+    expect(resolved.code.startsWith("205004201250")).toBe(true);
+    expect(resolved.code.endsWith(computeEanCheckDigit("205004201250"))).toBe(true);
 
-    const truncated = resolveBarcodeTemplate(
-      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
+    const ean128Warning = resolveBarcodeTemplate(
+      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2NNAAAAWWWWWC" },
+      plu,
+      1.25,
+      { operatorId: 5 },
+    );
+    expect(ean128Warning.valid).toBe(false);
+    expect(ean128Warning.warnings[0]).toContain("Code 128");
+
+    const literalOWarning = resolveBarcodeTemplate(
+      { bmc: 0, bt: 7, bpd: 1, subtype: 3, template: "2OOAAAAWWWWWC" },
       plu,
       0.5,
-      { operatorPayroll: "912345", operatorId: 5 },
+      { operatorId: 12 },
     );
-    expect(truncated.code.slice(1, 5)).toBe("2345");
-
-    const fallbackOp = resolveBarcodeTemplate(
-      { bmc: 0, bt: 5, bpd: 1, subtype: 3, template: "2OOOOAAAAWWWWWC" },
-      plu,
-      0.5,
-      { operatorPayroll: "   ", operatorId: 12 },
-    );
-    expect(fallbackOp.code.slice(1, 5)).toBe("0012");
+    expect(literalOWarning.valid).toBe(false);
+    expect(literalOWarning.warnings.some((w) => w.includes("'O'"))).toBe(true);
   });
 
   it("round-trips visual builder blocks including fixed prefixes, known tokens, and custom tokens", () => {
-    const blocks = parseTemplateToBlocks("2OOOOAAAAWWWWWC");
+    const blocks = parseTemplateToBlocks("2NNAAAAWWWWWC");
     expect(blocks.map((b) => ({ kind: b.kind, token: b.token, length: b.length }))).toEqual([
       { kind: "fixed", token: "2", length: 1 },
-      { kind: "O", token: "O", length: 4 },
+      { kind: "N", token: "N", length: 2 },
       { kind: "A", token: "A", length: 4 },
       { kind: "W", token: "W", length: 5 },
       { kind: "C", token: "C", length: 1 },
     ]);
-    expect(blocksToTemplate(blocks)).toBe("2OOOOAAAAWWWWWC");
+    expect(blocksToTemplate(blocks)).toBe("2NNAAAAWWWWWC");
 
     const customBlocks = parseTemplateToBlocks("02SSSSAAAAWWWWW");
     expect(customBlocks[1]).toMatchObject({ kind: "custom", token: "S", length: 4 });
@@ -241,5 +245,91 @@ describe("barcode-renderer", () => {
         preset.def.template,
       );
     }
+
+    const opNameBlocks = parseTemplateToBlocks("2AAAAAAWWWWW%%+3.2%%");
+    expect(opNameBlocks.map((b) => ({ kind: b.kind, token: b.token, length: b.length }))).toEqual([
+      { kind: "fixed", token: "2", length: 1 },
+      { kind: "A", token: "A", length: 6 },
+      { kind: "W", token: "W", length: 5 },
+      { kind: "op_name", token: "%%+3.2%%", length: 4 },
+    ]);
+    expect(blocksToTemplate(opNameBlocks)).toBe("2AAAAAAWWWWW%%+3.2%%");
+  });
+
+  it("resolves MXBusiness %%...%% expanded macro templates including operator name (%%+3.2%%) and checksum", () => {
+    const plu = { ...samplePlu(), ean: "101002" };
+
+    // 1. Standard MXBusiness EAN-13 macro with !CHK1
+    const ean13Macro = resolveBarcodeTemplate(
+      {
+        bmc: 0,
+        bt: 3,
+        bpd: 1,
+        subtype: 3,
+        template:
+          "2%%+.'PLU_EAN'!X'1','6'!AR,'6','0'!T'6'%%%%+.'TRNLN_TQ'!AR,'5','0'!T'5'%%%%+!CHK1%%",
+      },
+      plu,
+      0.285,
+    );
+    expect(ean13Macro.valid).toBe(true);
+    expect(ean13Macro.code).toBe("2101002002851");
+
+    // 2. Native XS200 hybrid format (converted by LegacyXForm.dll): 2AAAAAAWWWWW%%+3.2%%
+    const xsHybrid = resolveBarcodeTemplate(
+      {
+        bmc: 0,
+        bt: 7,
+        bpd: 1,
+        subtype: 3,
+        template: "2AAAAAAWWWWW%%+3.2%%",
+      },
+      plu,
+      0.285,
+      { operatorPayroll: "0847", operatorId: 5 },
+    );
+    expect(xsHybrid.valid).toBe(true);
+    expect(xsHybrid.code).toBe("2000042002850847");
+    expect(xsHybrid.segments.some((s) => s.token === "OP.NOM" && s.value === "0847")).toBe(true);
+
+    // 3. MXBusiness Code 128 macro with Operator Name / Payroll (%%+3.2%%)
+    const opNameMacro = resolveBarcodeTemplate(
+      {
+        bmc: 0,
+        bt: 7,
+        bpd: 1,
+        subtype: 3,
+        template:
+          "2%%+.'PLU_EAN'!X'1','6'!AR,'6','0'!T'6'%%%%+.'TRNLN_TQ'!AR,'5','0'!T'5'%%%%+3.2%%",
+      },
+      plu,
+      0.285,
+      { operatorPayroll: "0847", operatorId: 5 },
+    );
+    expect(opNameMacro.valid).toBe(true);
+    expect(opNameMacro.code).toBe("2101002002850847");
+    expect(opNameMacro.segments.some((s) => s.token === "OP.NOM" && s.value === "0847")).toBe(true);
+  });
+
+  it("round-trips between Simple Format (XS) and MXBusiness Barcode Definition", () => {
+    const simple = "2AAAAAAWWWWW%%+3.2%%";
+    const expectedMx =
+      "2%%+.'PLU_EAN'!X'1','6'!AR,'6','0'!T'6'%%%%+.'TRNLN_TQ'!AR,'5','0'!T'5'%%%%+3.2%%";
+
+    expect(xsTemplateToMxDefinition(simple)).toBe(expectedMx);
+    expect(mxDefinitionToXsTemplate(expectedMx)).toBe(simple);
+
+    // Parsing a full MXBusiness definition still produces the exact 4 clean visual blocks
+    const blocksFromMx = parseTemplateToBlocks(expectedMx);
+    expect(blocksFromMx.map((b) => ({ kind: b.kind, token: b.token, length: b.length }))).toEqual([
+      { kind: "fixed", token: "2", length: 1 },
+      { kind: "A", token: "A", length: 6 },
+      { kind: "W", token: "W", length: 5 },
+      { kind: "op_name", token: "%%+3.2%%", length: 4 },
+    ]);
+
+    // Checksum + price verifier round-trip
+    const ean13Price = "02AAAAVPPPPPC";
+    expect(mxDefinitionToXsTemplate(xsTemplateToMxDefinition(ean13Price))).toBe(ean13Price);
   });
 });
