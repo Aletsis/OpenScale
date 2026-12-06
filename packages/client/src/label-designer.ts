@@ -45,7 +45,8 @@ export type LabelFieldCategory =
   | "price_quantity"
   | "barcodes"
   | "logos"
-  | "drawing_primitives";
+  | "drawing_primitives"
+  | "traceability";
 
 export type DsrTableKind = "msg" | "bcode" | "media" | "nutr";
 
@@ -62,7 +63,37 @@ export const LABEL_FIELD_CATEGORIES: readonly LabelFieldCategoryMeta[] = [
   { id: "barcodes", label: "Códigos de Barras" },
   { id: "logos", label: "Logos" },
   { id: "drawing_primitives", label: "Dibujo" },
+  { id: "traceability", label: "Trazabilidad" },
 ] as const;
+
+export type ScaleCapabilityId = "avery_berkel_xs" | "avery_berkel_xti";
+
+export interface PrinterSpecs {
+  minWidthMm: number;
+  maxWidthMm: number;
+  minHeightMm: number;
+  maxHeightMm: number;
+  carriageWidthMm: number;
+  printheadWidthMm: number;
+  deadspaceLeftMm: number;
+  deadspaceRightMm: number;
+  deadspaceBottomMm: number;
+  maxPrintHeightMm: number;
+}
+
+export interface ScaleCapabilityProfile {
+  id: ScaleCapabilityId;
+  name: string;
+  shortName: string;
+  maxSlots: number;
+  allowedOrientations: readonly number[];
+  supportsReceipts: boolean;
+  supportsCustomFields: boolean;
+  supportsTraceability: boolean;
+  printer: PrinterSpecs;
+  categories: readonly LabelFieldCategoryMeta[];
+  fieldTypes: readonly FieldTypeMeta[];
+}
 
 export interface LabelFieldModel {
   slot: number;
@@ -90,19 +121,23 @@ export interface LabelFormatModel {
 }
 
 export interface FieldTypeMeta {
+  /** Unique palette identifier (needed when multiple logical fields share one wire FT, e.g. XS FT 21 Logos). */
+  key?: string;
   ft: number;
   label: string;
   category: LabelFieldCategory;
   defaultWidthMm: number;
   defaultHeightMm: number;
   defaultFont: string;
+  defaultStyle?: number;
+  defaultDsr?: number;
   dsrTable?: DsrTableKind;
   dsrMax?: number;
 }
 
 /**
- * Complete catalog of the 38 Avery Berkel XS Series field types (`XS Series_8000.xml`),
- * organized into their 7 official categories.
+ * Complete catalog of the 38 Avery Berkel XS Series fields using the exact `CMD 29`
+ * wire `field_type` bytes verified against MXBusiness `mx_convert.dll` + `XS Series_8000.xml`.
  */
 export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
   // 1. PLU Text
@@ -113,6 +148,7 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 50,
     defaultHeightMm: 7,
     defaultFont: "C",
+    defaultStyle: 49,
   },
   {
     ft: 2,
@@ -121,6 +157,7 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 50,
     defaultHeightMm: 6,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
     ft: 3,
@@ -129,32 +166,36 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 50,
     defaultHeightMm: 5,
     defaultFont: "1",
+    defaultStyle: 49,
   },
   {
-    ft: 143,
+    ft: 74,
     label: "Text Area 4",
     category: "plu_text",
     defaultWidthMm: 50,
     defaultHeightMm: 5,
     defaultFont: "1",
+    defaultStyle: 49,
   },
 
   // 2. General Texts
   {
-    ft: 4,
+    ft: 14,
     label: "1st Sales Message",
     category: "general_texts",
     defaultWidthMm: 48,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
-    ft: 24,
+    ft: 15,
     label: "2nd Sales Message",
     category: "general_texts",
     defaultWidthMm: 48,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
     ft: 11,
@@ -163,6 +204,8 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 48,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
+    defaultDsr: 1,
     dsrTable: "msg",
     dsrMax: 99,
   },
@@ -173,6 +216,8 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 48,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
+    defaultDsr: 1,
     dsrTable: "msg",
     dsrMax: 99,
   },
@@ -183,16 +228,19 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 48,
     defaultHeightMm: 5,
     defaultFont: "1",
+    defaultStyle: 49,
+    defaultDsr: 1,
     dsrTable: "msg",
     dsrMax: 99,
   },
   {
-    ft: 142,
+    ft: 73,
     label: "Nutritional Text",
     category: "general_texts",
     defaultWidthMm: 50,
     defaultHeightMm: 18,
     defaultFont: "1",
+    defaultStyle: 49,
     dsrTable: "nutr",
     dsrMax: 99,
   },
@@ -205,6 +253,7 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 22,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
     ft: 6,
@@ -213,6 +262,7 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 22,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
   },
 
   // 4. Price and Quantity
@@ -223,14 +273,16 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 18,
     defaultHeightMm: 6,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 14,
+    ft: 16,
     label: "1st Unit Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 10,
     defaultHeightMm: 4,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
     ft: 9,
@@ -239,78 +291,88 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 22,
     defaultHeightMm: 8,
     defaultFont: "E",
+    defaultStyle: 49,
   },
   {
-    ft: 16,
+    ft: 18,
     label: "1st Total Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 8,
     defaultHeightMm: 5,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 19,
+    ft: 22,
     label: "2nd Unit Price",
     category: "price_quantity",
     defaultWidthMm: 18,
     defaultHeightMm: 6,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 20,
+    ft: 23,
     label: "2nd Unit Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 10,
     defaultHeightMm: 4,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
-    ft: 21,
+    ft: 24,
     label: "2nd Total Price",
     category: "price_quantity",
     defaultWidthMm: 22,
     defaultHeightMm: 7,
     defaultFont: "D",
+    defaultStyle: 49,
   },
   {
-    ft: 22,
+    ft: 25,
     label: "2nd Total Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 8,
     defaultHeightMm: 5,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 54,
+    ft: 29,
     label: "3rd Unit Price",
     category: "price_quantity",
     defaultWidthMm: 18,
     defaultHeightMm: 6,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 55,
+    ft: 30,
     label: "3rd Total Price",
     category: "price_quantity",
     defaultWidthMm: 22,
     defaultHeightMm: 7,
     defaultFont: "D",
+    defaultStyle: 49,
   },
   {
-    ft: 59,
+    ft: 31,
     label: "3rd Unit Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 10,
     defaultHeightMm: 4,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
-    ft: 60,
+    ft: 32,
     label: "3rd Total Price Symbol",
     category: "price_quantity",
     defaultWidthMm: 8,
     defaultHeightMm: 5,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
     ft: 8,
@@ -319,38 +381,43 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 18,
     defaultHeightMm: 6,
     defaultFont: "B",
+    defaultStyle: 49,
   },
   {
-    ft: 15,
+    ft: 17,
     label: "Quantity Symbol (kg / lb)",
     category: "price_quantity",
     defaultWidthMm: 10,
     defaultHeightMm: 4,
     defaultFont: "2",
+    defaultStyle: 49,
   },
   {
-    ft: 17,
+    ft: 20,
     label: "Tare Value (Tara)",
     category: "price_quantity",
     defaultWidthMm: 16,
     defaultHeightMm: 5,
     defaultFont: "1",
+    defaultStyle: 49,
   },
   {
-    ft: 18,
+    ft: 19,
     label: "Tare Symbol",
     category: "price_quantity",
     defaultWidthMm: 8,
     defaultHeightMm: 4,
     defaultFont: "1",
+    defaultStyle: 49,
   },
   {
-    ft: 56,
+    ft: 4,
     label: "Nominal Weight",
     category: "price_quantity",
     defaultWidthMm: 18,
     defaultHeightMm: 5,
     defaultFont: "2",
+    defaultStyle: 49,
   },
 
   // 5. Barcodes
@@ -361,14 +428,354 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
     defaultWidthMm: 44,
     defaultHeightMm: 12,
     defaultFont: "2",
+    defaultStyle: 50,
+    defaultDsr: 1,
     dsrTable: "bcode",
     dsrMax: 32,
   },
 
-  // 6. Logos
+  // 6. Logos (XS wire FT 21, style=51/'3'; DSR 0..99 = Field Logo, 251..255 = special logos)
+  {
+    key: "xs-logo-field",
+    ft: 21,
+    label: "Logotipo de Campo (Field Logo)",
+    category: "logos",
+    defaultWidthMm: 16,
+    defaultHeightMm: 10,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 0,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+  {
+    key: "xs-logo-plu",
+    ft: 21,
+    label: "PLU Logo (DSR 254)",
+    category: "logos",
+    defaultWidthMm: 16,
+    defaultHeightMm: 10,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 254,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+  {
+    key: "xs-logo-safe-handling",
+    ft: 21,
+    label: "Safe Handling Logo (DSR 255)",
+    category: "logos",
+    defaultWidthMm: 22,
+    defaultHeightMm: 14,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 255,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+  {
+    key: "xs-logo-nutr",
+    ft: 21,
+    label: "Legacy Nutritional Logo (DSR 253)",
+    category: "logos",
+    defaultWidthMm: 24,
+    defaultHeightMm: 14,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 253,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+  {
+    key: "xs-logo-nutr-supp",
+    ft: 21,
+    label: "Legacy Suppl. Nutritional Logo (DSR 252)",
+    category: "logos",
+    defaultWidthMm: 24,
+    defaultHeightMm: 12,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 252,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+  {
+    key: "xs-logo-trace",
+    ft: 21,
+    label: "Traceability Logo (DSR 251)",
+    category: "logos",
+    defaultWidthMm: 18,
+    defaultHeightMm: 10,
+    defaultFont: "0",
+    defaultStyle: 51,
+    defaultDsr: 251,
+    dsrTable: "media",
+    dsrMax: 255,
+  },
+
+  // 7. Drawing Primitives (XS wire FT 26/27, style=52/'4')
+  {
+    ft: 26,
+    label: "Line Draw",
+    category: "drawing_primitives",
+    defaultWidthMm: 52,
+    defaultHeightMm: 1,
+    defaultFont: "0",
+    defaultStyle: 52,
+  },
+  {
+    ft: 27,
+    label: "Box Draw",
+    category: "drawing_primitives",
+    defaultWidthMm: 52,
+    defaultHeightMm: 12,
+    defaultFont: "0",
+    defaultStyle: 52,
+  },
+] as const;
+
+export function getFieldTypeMeta(
+  ft: number,
+  profileId?: ScaleCapabilityId,
+  dsr?: number,
+): FieldTypeMeta | undefined {
+  const matchFromList = (list: readonly FieldTypeMeta[]) => {
+    if (ft === 21 && dsr !== undefined && dsr >= 251 && dsr <= 255) {
+      return list.find((item) => item.ft === 21 && item.defaultDsr === dsr);
+    }
+    return list.find((item) => item.ft === ft);
+  };
+  if (profileId) {
+    return matchFromList(SCALE_CAPABILITY_PROFILES[profileId].fieldTypes);
+  }
+  return matchFromList(LABEL_FIELD_TYPES) ?? matchFromList(XTI_EXTRA_FIELD_TYPES);
+}
+
+/**
+ * Additional field types supported by Avery Berkel XM / XTi Series (`XM Series_5300.xml`).
+ */
+export const XTI_EXTRA_FIELD_TYPES: readonly FieldTypeMeta[] = [
+  {
+    ft: 86,
+    label: "PLU Number",
+    category: "plu_text",
+    defaultWidthMm: 16,
+    defaultHeightMm: 5,
+    defaultFont: "B",
+  },
+  {
+    ft: 271,
+    label: "PLU Text 5",
+    category: "plu_text",
+    defaultWidthMm: 50,
+    defaultHeightMm: 5,
+    defaultFont: "1",
+  },
+  {
+    ft: 272,
+    label: "PLU Text 6",
+    category: "plu_text",
+    defaultWidthMm: 50,
+    defaultHeightMm: 5,
+    defaultFont: "1",
+  },
+  {
+    ft: 40,
+    label: "Sales Message 3",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 41,
+    label: "Sales Message 4",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 42,
+    label: "Sales Message 5",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 23,
+    label: "Operator Name",
+    category: "general_texts",
+    defaultWidthMm: 26,
+    defaultHeightMm: 4,
+    defaultFont: "2",
+  },
+  {
+    ft: 43,
+    label: "Department Name",
+    category: "general_texts",
+    defaultWidthMm: 26,
+    defaultHeightMm: 4,
+    defaultFont: "2",
+  },
+  {
+    ft: 52,
+    label: "Store Name",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 6,
+    defaultFont: "C",
+  },
+  {
+    ft: 70,
+    label: "Date 3",
+    category: "dates",
+    defaultWidthMm: 22,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 47,
+    label: "Saving Price",
+    category: "price_quantity",
+    defaultWidthMm: 20,
+    defaultHeightMm: 6,
+    defaultFont: "B",
+  },
+  {
+    ft: 303,
+    label: "Referenced Barcode",
+    category: "barcodes",
+    defaultWidthMm: 44,
+    defaultHeightMm: 12,
+    defaultFont: "2",
+    dsrTable: "bcode",
+    dsrMax: 99,
+  },
+  {
+    ft: 288,
+    label: "PLU Logo 2",
+    category: "logos",
+    defaultWidthMm: 16,
+    defaultHeightMm: 10,
+    defaultFont: "0",
+  },
+  {
+    ft: 284,
+    label: "Machine Header Logo",
+    category: "logos",
+    defaultWidthMm: 50,
+    defaultHeightMm: 10,
+    defaultFont: "0",
+  },
+  {
+    ft: 286,
+    label: "Machine Footer Logo",
+    category: "logos",
+    defaultWidthMm: 50,
+    defaultHeightMm: 8,
+    defaultFont: "0",
+  },
+  {
+    ft: 302,
+    label: "Trace Panel (Trazabilidad)",
+    category: "traceability",
+    defaultWidthMm: 54,
+    defaultHeightMm: 16,
+    defaultFont: "1",
+  },
+  {
+    ft: 287,
+    label: "Traceability Attribute Value",
+    category: "traceability",
+    defaultWidthMm: 30,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 301,
+    label: "Traceability Attribute Text",
+    category: "traceability",
+    defaultWidthMm: 36,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+] as const;
+
+const XTI_SHARED_FTS = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11]);
+
+const XTI_NATIVE_EQUIVALENTS: readonly FieldTypeMeta[] = [
+  {
+    ft: 143,
+    label: "PLU Text 4",
+    category: "plu_text",
+    defaultWidthMm: 50,
+    defaultHeightMm: 5,
+    defaultFont: "1",
+  },
+  {
+    ft: 4,
+    label: "Sales Message 1",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 24,
+    label: "Sales Message 2",
+    category: "general_texts",
+    defaultWidthMm: 48,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
+  {
+    ft: 142,
+    label: "Nutritional Text",
+    category: "general_texts",
+    defaultWidthMm: 50,
+    defaultHeightMm: 18,
+    defaultFont: "1",
+    dsrTable: "nutr",
+    dsrMax: 99,
+  },
+  {
+    ft: 17,
+    label: "Tare Value",
+    category: "price_quantity",
+    defaultWidthMm: 16,
+    defaultHeightMm: 5,
+    defaultFont: "1",
+  },
+  {
+    ft: 54,
+    label: "PLU Base Unit Price",
+    category: "price_quantity",
+    defaultWidthMm: 18,
+    defaultHeightMm: 6,
+    defaultFont: "B",
+  },
+  {
+    ft: 55,
+    label: "Std Total Price",
+    category: "price_quantity",
+    defaultWidthMm: 22,
+    defaultHeightMm: 7,
+    defaultFont: "D",
+  },
+  {
+    ft: 56,
+    label: "Nominal Weight",
+    category: "price_quantity",
+    defaultWidthMm: 18,
+    defaultHeightMm: 5,
+    defaultFont: "2",
+  },
   {
     ft: 53,
-    label: "Field Logo (BMP)",
+    label: "Referenced Logo",
     category: "logos",
     defaultWidthMm: 16,
     defaultHeightMm: 10,
@@ -378,46 +785,12 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
   },
   {
     ft: 134,
-    label: "PLU Logo",
+    label: "PLU Logo 1",
     category: "logos",
     defaultWidthMm: 16,
     defaultHeightMm: 10,
     defaultFont: "0",
   },
-  {
-    ft: 25,
-    label: "Safe Handling Logo",
-    category: "logos",
-    defaultWidthMm: 22,
-    defaultHeightMm: 14,
-    defaultFont: "0",
-  },
-  {
-    ft: 137,
-    label: "Legacy Nutritional Logo",
-    category: "logos",
-    defaultWidthMm: 24,
-    defaultHeightMm: 14,
-    defaultFont: "0",
-  },
-  {
-    ft: 138,
-    label: "Legacy Supplementary Nutritional Logo",
-    category: "logos",
-    defaultWidthMm: 24,
-    defaultHeightMm: 12,
-    defaultFont: "0",
-  },
-  {
-    ft: 144,
-    label: "Traceability Logo",
-    category: "logos",
-    defaultWidthMm: 18,
-    defaultHeightMm: 10,
-    defaultFont: "0",
-  },
-
-  // 7. Drawing Primitives
   {
     ft: 57,
     label: "Line Draw",
@@ -436,8 +809,54 @@ export const LABEL_FIELD_TYPES: readonly FieldTypeMeta[] = [
   },
 ] as const;
 
-export function getFieldTypeMeta(ft: number): FieldTypeMeta | undefined {
-  return LABEL_FIELD_TYPES.find((item) => item.ft === ft);
+export const XTI_PRINTER_SPECS: PrinterSpecs = {
+  minWidthMm: 10,
+  maxWidthMm: 71,
+  minHeightMm: 20,
+  maxHeightMm: 150,
+  carriageWidthMm: 71,
+  printheadWidthMm: 70,
+  deadspaceLeftMm: 0,
+  deadspaceRightMm: 0,
+  deadspaceBottomMm: 0,
+  maxPrintHeightMm: 150,
+} as const;
+
+export const SCALE_CAPABILITY_PROFILES: Record<ScaleCapabilityId, ScaleCapabilityProfile> = {
+  avery_berkel_xs: {
+    id: "avery_berkel_xs",
+    name: "Avery Berkel XS Series",
+    shortName: "XS Series",
+    maxSlots: LABEL_MAX_SLOTS,
+    allowedOrientations: [0, 1, 2],
+    supportsReceipts: false,
+    supportsCustomFields: false,
+    supportsTraceability: false,
+    printer: XS_PRINTER_SPECS,
+    categories: LABEL_FIELD_CATEGORIES.filter((c) => c.id !== "traceability"),
+    fieldTypes: LABEL_FIELD_TYPES,
+  },
+  avery_berkel_xti: {
+    id: "avery_berkel_xti",
+    name: "Avery Berkel XM / XTi Series",
+    shortName: "XM / XTi",
+    maxSlots: LABEL_MAX_SLOTS,
+    allowedOrientations: [0, 1, 2, 3],
+    supportsReceipts: true,
+    supportsCustomFields: true,
+    supportsTraceability: true,
+    printer: XTI_PRINTER_SPECS,
+    categories: LABEL_FIELD_CATEGORIES,
+    fieldTypes: [
+      ...LABEL_FIELD_TYPES.filter((ft) => XTI_SHARED_FTS.has(ft.ft)),
+      ...XTI_NATIVE_EQUIVALENTS,
+      ...XTI_EXTRA_FIELD_TYPES,
+    ],
+  },
+};
+
+export function getScaleCapabilityProfile(id: ScaleCapabilityId): ScaleCapabilityProfile {
+  return SCALE_CAPABILITY_PROFILES[id];
 }
 
 export interface AbmlFontSpec {
@@ -710,16 +1129,20 @@ export interface PrintableAreaMm {
 }
 
 /**
- * Computes the effective printable region on an Avery Berkel XS thermal printer
- * based on `XS Series_Printer.xml` (56 mm active printhead, 2 mm bottom deadspace `PSNPA`).
+ * Computes the effective printable region for a given scale capability profile.
  */
-export function getXsPrintableAreaMm(widthMm: number, heightMm: number): PrintableAreaMm {
-  const effectivePrintWidth = Math.min(widthMm, XS_PRINTER_SPECS.printheadWidthMm);
+export function getPrintableAreaMm(
+  widthMm: number,
+  heightMm: number,
+  profileId: ScaleCapabilityId = "avery_berkel_xs",
+): PrintableAreaMm {
+  const printer = SCALE_CAPABILITY_PROFILES[profileId].printer;
+  const effectivePrintWidth = Math.min(widthMm, printer.printheadWidthMm);
   const sideMargin = Math.max(0, (widthMm - effectivePrintWidth) / 2);
   const leftMm = Number(sideMargin.toFixed(1));
   const rightMm = Number((widthMm - sideMargin).toFixed(1));
-  const bottomMm = Math.min(XS_PRINTER_SPECS.deadspaceBottomMm, heightMm / 4);
-  const topMm = Math.min(heightMm, XS_PRINTER_SPECS.maxPrintHeightMm);
+  const bottomMm = Math.min(printer.deadspaceBottomMm, heightMm / 4);
+  const topMm = Math.min(heightMm, printer.maxPrintHeightMm);
   return {
     leftMm,
     rightMm,
@@ -728,6 +1151,14 @@ export function getXsPrintableAreaMm(widthMm: number, heightMm: number): Printab
     printableWidthMm: Math.max(0, rightMm - leftMm),
     printableHeightMm: Math.max(0, topMm - bottomMm),
   };
+}
+
+/**
+ * Computes the effective printable region on an Avery Berkel XS thermal printer
+ * based on `XS Series_Printer.xml` (56 mm active printhead, 2 mm bottom deadspace `PSNPA`).
+ */
+export function getXsPrintableAreaMm(widthMm: number, heightMm: number): PrintableAreaMm {
+  return getPrintableAreaMm(widthMm, heightMm, "avery_berkel_xs");
 }
 
 /**
@@ -746,17 +1177,18 @@ export function isFieldOffLabel(
 }
 
 /**
- * Returns `true` when `field` stays on the label but enters the XS printer's non-printable deadspace.
+ * Returns `true` when `field` stays on the label but enters the printer's non-printable deadspace.
  */
 export function isFieldInDeadspace(
   field: Pick<LabelFieldModel, "x1" | "y1" | "x2" | "y2">,
   widthMm: number,
   heightMm: number,
+  profileId: ScaleCapabilityId = "avery_berkel_xs",
 ): boolean {
   if (isFieldOffLabel(field, widthMm, heightMm)) {
     return false;
   }
-  const area = getXsPrintableAreaMm(widthMm, heightMm);
+  const area = getPrintableAreaMm(widthMm, heightMm, profileId);
   const xMin = tenthsToMm(Math.min(field.x1, field.x2));
   const xMax = tenthsToMm(Math.max(field.x1, field.x2));
   const yMin = tenthsToMm(Math.min(field.y1, field.y2));
@@ -775,7 +1207,9 @@ export function isFieldInDeadspace(
  */
 export function findOverlappingSlots(fields: readonly LabelFieldModel[]): Set<number> {
   const overlapping = new Set<number>();
-  const contentFields = fields.filter((f) => f.field_type !== 57 && f.field_type !== 58);
+  const contentFields = fields.filter(
+    (f) => f.field_type !== 26 && f.field_type !== 27 && f.field_type !== 57 && f.field_type !== 58,
+  );
 
   for (let i = 0; i < contentFields.length; i++) {
     const a = contentFields[i];
@@ -815,38 +1249,44 @@ export interface LabelValidationResult {
 }
 
 /**
- * Validates that a `LabelFormatModel` conforms to XS `LABEL_FORMATS` (`CMD 29`, 898 B) limits
- * and `XS Series_8000.xml` printer capabilities.
+ * Validates that a `LabelFormatModel` conforms to the active scale capability profile
+ * (defaults to XS `LABEL_FORMATS` `CMD 29`, 898 B limits).
  */
 export function validateLabelFormat(
   label: LabelFormatModel,
   heightMm?: number,
+  profileId: ScaleCapabilityId = "avery_berkel_xs",
 ): LabelValidationResult {
+  const profile = SCALE_CAPABILITY_PROFILES[profileId];
   const errors: string[] = [];
   const warnings: string[] = [];
 
   if (label.pfid < 0 || label.pfid > 99) {
     errors.push("PFID must be between 0 and 99.");
   }
-  if (label.orientation < 0 || label.orientation > 2) {
-    errors.push("Label orientation must be 0..2 (0°/90°/180° on XS).");
-  }
-  if (
-    label.width_hundredths_mm < XS_PRINTER_SPECS.minWidthMm * 100 ||
-    label.width_hundredths_mm > XS_PRINTER_SPECS.maxWidthMm * 100
-  ) {
+  if (!profile.allowedOrientations.includes(label.orientation)) {
     errors.push(
-      `Label width must be between ${XS_PRINTER_SPECS.minWidthMm}.0 mm and ${XS_PRINTER_SPECS.maxWidthMm}.0 mm.`,
+      `Label orientation must be one of ${profile.allowedOrientations.map((o) => `${o * 90}°`).join("/")} on ${profile.shortName}.`,
     );
   }
-  if (heightMm !== undefined && heightMm > XS_PRINTER_SPECS.maxHeightMm) {
-    errors.push(`Label height cannot exceed ${XS_PRINTER_SPECS.maxHeightMm} mm on XS.`);
+  if (
+    label.width_hundredths_mm < profile.printer.minWidthMm * 100 ||
+    label.width_hundredths_mm > profile.printer.maxWidthMm * 100
+  ) {
+    errors.push(
+      `Label width must be between ${profile.printer.minWidthMm}.0 mm and ${profile.printer.maxWidthMm}.0 mm.`,
+    );
+  }
+  if (heightMm !== undefined && heightMm > profile.printer.maxHeightMm) {
+    errors.push(
+      `Label height cannot exceed ${profile.printer.maxHeightMm} mm on ${profile.shortName}.`,
+    );
   }
   if (label.name.length > LABEL_MAX_NAME_LEN) {
     errors.push(`Label name exceeds ${LABEL_MAX_NAME_LEN} characters.`);
   }
-  if (label.fields.length > LABEL_MAX_SLOTS) {
-    errors.push(`Cannot exceed ${LABEL_MAX_SLOTS} field slots.`);
+  if (label.fields.length > profile.maxSlots) {
+    errors.push(`Cannot exceed ${profile.maxSlots} field slots.`);
   }
 
   const widthMm = hundredthsToMm(label.width_hundredths_mm);
@@ -859,10 +1299,11 @@ export function validateLabelFormat(
   const seenSlots = new Set<number>();
   let offLabelCount = 0;
   let deadspaceCount = 0;
+  let unsupportedCount = 0;
 
   for (const field of label.fields) {
-    if (field.slot < 0 || field.slot >= LABEL_MAX_SLOTS) {
-      errors.push(`Field slot ${field.slot} out of range (0..49).`);
+    if (field.slot < 0 || field.slot >= profile.maxSlots) {
+      errors.push(`Field slot ${field.slot} out of range (0..${profile.maxSlots - 1}).`);
     }
     if (seenSlots.has(field.slot)) {
       errors.push(`Duplicate field slot ${field.slot}.`);
@@ -873,8 +1314,10 @@ export function validateLabelFormat(
       errors.push(`Field slot ${field.slot} has inverted horizontal coordinates (X2 < X1).`);
     }
 
-    const meta = getFieldTypeMeta(field.field_type);
-    if (meta?.dsrMax !== undefined && field.dsr > meta.dsrMax) {
+    const meta = getFieldTypeMeta(field.field_type, profileId);
+    if (!meta) {
+      unsupportedCount++;
+    } else if (meta.dsrMax !== undefined && field.dsr > meta.dsrMax) {
       warnings.push(
         `Slot #${field.slot} (${meta.label}) tiene DSR=${field.dsr} fuera de rango (0..${meta.dsrMax}).`,
       );
@@ -883,17 +1326,22 @@ export function validateLabelFormat(
     if (effectiveHeightMm !== undefined) {
       if (isFieldOffLabel(field, widthMm, effectiveHeightMm)) {
         offLabelCount++;
-      } else if (isFieldInDeadspace(field, widthMm, effectiveHeightMm)) {
+      } else if (isFieldInDeadspace(field, widthMm, effectiveHeightMm, profileId)) {
         deadspaceCount++;
       }
     }
   }
 
+  if (unsupportedCount > 0) {
+    warnings.push(`${unsupportedCount} campo(s) no nativos para ${profile.shortName}.`);
+  }
   if (offLabelCount > 0) {
     warnings.push(`${offLabelCount} campo(s) fuera de la etiqueta (off-label).`);
   }
   if (deadspaceCount > 0) {
-    warnings.push(`${deadspaceCount} campo(s) dentro del margen no imprimible XS.`);
+    warnings.push(
+      `${deadspaceCount} campo(s) dentro del margen no imprimible ${profile.shortName}.`,
+    );
   }
 
   const overlapping = findOverlappingSlots(label.fields);
@@ -934,13 +1382,14 @@ export function resolveFieldPreviewText(
       return plu?.text_areas[0] || "Ingredientes: pollo fresco, especias";
     case 3:
       return plu?.text_areas[1] || "Conservar en refrigeración";
+    case 74:
     case 143:
       return plu?.text_areas[2] || "Texto PLU 4";
 
     // 2. General Texts
-    case 4:
+    case 14:
       return "Gracias por su compra";
-    case 24:
+    case 15:
       return "Mensaje de venta 2";
     case 11:
     case 12:
@@ -949,6 +1398,7 @@ export function resolveFieldPreviewText(
       const found = storedTexts?.find((t) => t.text_id === textId);
       return found?.content || `MSG #${textId}`;
     }
+    case 73:
     case 142:
       return field.dsr > 0 ? `Nutrición #${field.dsr}` : "Información Nutrimental";
 
@@ -962,38 +1412,42 @@ export function resolveFieldPreviewText(
       return `CAD ${d.toISOString().slice(0, 10)}`;
     }
 
-    // 4. Price and Quantity
+    // 4. Price and Quantity (XS wire FT)
+    case 4:
+      return `${sampleWeightKg.toFixed(3)} kg`;
     case 7:
       return unitPrice.toFixed(2);
-    case 14:
+    case 16:
       return "$/kg";
     case 9:
       return totalPrice.toFixed(2);
-    case 16:
+    case 18:
       return "$";
-    case 19:
-      return unitPrice2.toFixed(2);
-    case 20:
-      return "$/kg";
-    case 21:
-      return totalPrice2.toFixed(2);
     case 22:
+      return unitPrice2.toFixed(2);
+    case 23:
+      return "$/kg";
+    case 24:
+      return totalPrice2.toFixed(2);
+    case 25:
       return "$";
+    case 29:
     case 54:
       return unitPrice3.toFixed(2);
+    case 30:
     case 55:
       return totalPrice3.toFixed(2);
-    case 59:
+    case 31:
       return "$/kg";
-    case 60:
+    case 32:
       return "$";
     case 8:
       return sampleWeightKg.toFixed(3);
-    case 15:
-      return plu?.product_type === "by_count" ? "pza" : "kg";
     case 17:
+      return plu?.product_type === "by_count" ? "pza" : "kg";
+    case 20:
       return ((plu?.tare_grams ?? 15) / 1000).toFixed(3);
-    case 18:
+    case 19:
       return "T kg";
     case 56:
       return `${sampleWeightKg.toFixed(3)} kg`;
@@ -1009,24 +1463,64 @@ export function resolveFieldPreviewText(
       return plu?.ean || "2101001000000";
     }
 
-    // 6. Logos
+    // 6. Logos (XS wire FT 21 + XTi FT 53/134)
+    case 21: {
+      if (field.dsr === 255) {
+        return "SAFE HANDLING";
+      }
+      if (field.dsr === 254) {
+        return "PLU LOGO";
+      }
+      if (field.dsr === 253) {
+        return "NUTR. LOGO";
+      }
+      if (field.dsr === 252) {
+        return "NUTR. SUPPL.";
+      }
+      if (field.dsr === 251) {
+        return "TRACE LOGO";
+      }
+      return `LOGO #${field.dsr}`;
+    }
     case 53:
       return `LOGO #${field.dsr}`;
     case 134:
       return "PLU LOGO";
-    case 25:
-      return "SAFE HANDLING";
-    case 137:
-      return "NUTR. LOGO";
-    case 138:
-      return "NUTR. SUPPL.";
-    case 144:
-      return "TRACE LOGO";
 
-    // 7. Drawing Primitives
+    // 7. Drawing Primitives (XS wire FT 26/27 + XTi FT 57/58)
+    case 26:
+    case 27:
     case 57:
     case 58:
       return "";
+
+    // 8. XM / XTi extended fields
+    case 86:
+      return `PLU ${plu?.key.plu ?? 101}`;
+    case 43:
+      return `Depto ${plu?.key.did ?? 1}`;
+    case 52:
+      return "MI TIENDA";
+    case 47:
+      return "AHORRO $5.00";
+    case 70: {
+      const d = new Date(Date.now() + 14 * 86_400_000);
+      return `F3 ${d.toISOString().slice(0, 10)}`;
+    }
+    case 303:
+      return plu?.ean || "2101001000000";
+    case 284:
+      return "HEADER LOGO";
+    case 286:
+      return "FOOTER LOGO";
+    case 288:
+      return "PLU LOGO 2";
+    case 302:
+      return "Lote: 2026-A • Origen: MX";
+    case 287:
+      return "LOTE-2026A";
+    case 301:
+      return "Origen: México";
     default:
       return `FT ${field.field_type}`;
   }
@@ -1246,4 +1740,269 @@ export function reorderFieldLayer(
   }
   const rest = fields.filter((f) => f.slot !== slot);
   return direction === "front" ? [...rest, target] : [target, ...rest];
+}
+
+export type ConversionSeverity = "preserved" | "mapped" | "adjusted" | "dropped";
+
+export interface LabelConversionEntry {
+  scope: "label" | "field";
+  slot?: number;
+  fieldName: string;
+  property: string;
+  originalValue: string;
+  newValue: string;
+  severity: ConversionSeverity;
+}
+
+export interface LabelConversionReport {
+  fromProfile: ScaleCapabilityId;
+  toProfile: ScaleCapabilityId;
+  preservedCount: number;
+  mappedCount: number;
+  droppedCount: number;
+  adjustedCount: number;
+  entries: LabelConversionEntry[];
+}
+
+export interface LabelConversionResult {
+  converted: LabelFormatModel;
+  convertedHeightMm: number;
+  report: LabelConversionReport;
+}
+
+const XS_TO_XTI_FT_MAP: Readonly<Record<number, number>> = {
+  4: 56, // Nominal Weight
+  12: 11, // Label Text 2 -> Referenced Message
+  13: 11, // Label Text 3 -> Referenced Message
+  14: 4, // 1st Sales Message
+  15: 24, // 2nd Sales Message
+  20: 17, // Tare Value
+  21: 53, // Field Logo -> Referenced Logo
+  22: 54, // 2nd Unit Price -> PLU Base Unit Price
+  24: 55, // 2nd Total Price -> Std Total Price
+  26: 57, // Line Draw
+  27: 58, // Box Draw
+  73: 142, // Nutritional Text
+  74: 143, // Text Area 4
+};
+
+const XTI_TO_XS_FT_MAP: Readonly<Record<number, number>> = {
+  4: 14, // Sales Message 1
+  17: 20, // Tare Value
+  24: 15, // Sales Message 2
+  40: 15, // Sales Message 3 -> 2nd Sales Message
+  53: 21, // Referenced Logo -> Field Logo
+  54: 29, // PLU Base Unit Price -> 3rd Unit Price
+  55: 30, // Std Total Price -> 3rd Total Price
+  56: 4, // Nominal Weight
+  57: 26, // Line Draw
+  58: 27, // Box Draw
+  134: 21, // PLU Logo 1 -> Logo
+  142: 73, // Nutritional Text
+  143: 74, // PLU Text 4
+  271: 74, // PLU Text 5 -> Text Area 4
+  288: 21, // PLU Logo 2 -> Logo
+  303: 10, // Referenced Barcode -> Barcode
+};
+
+/**
+ * Converts a `LabelFormatModel` from one Avery Berkel capability profile to another
+ * (e.g. XS <-> XM/XTi), returning the converted format and a detailed MXBusiness-style report.
+ */
+export function convertLabelFormatProfile(
+  label: LabelFormatModel,
+  fromProfile: ScaleCapabilityId,
+  toProfile: ScaleCapabilityId,
+  heightMm: number,
+): LabelConversionResult {
+  const target = SCALE_CAPABILITY_PROFILES[toProfile];
+  const entries: LabelConversionEntry[] = [];
+  const ftMap = fromProfile === "avery_berkel_xs" ? XS_TO_XTI_FT_MAP : XTI_TO_XS_FT_MAP;
+
+  let nextWidthHundredths = label.width_hundredths_mm;
+  const maxWidthHundredths = target.printer.maxWidthMm * 100;
+  if (nextWidthHundredths > maxWidthHundredths) {
+    entries.push({
+      scope: "label",
+      fieldName: "Etiqueta",
+      property: "Ancho",
+      originalValue: `${hundredthsToMm(nextWidthHundredths).toFixed(1)} mm`,
+      newValue: `${target.printer.maxWidthMm.toFixed(1)} mm`,
+      severity: "adjusted",
+    });
+    nextWidthHundredths = maxWidthHundredths;
+  }
+
+  let nextHeightMm = heightMm;
+  if (nextHeightMm > target.printer.maxHeightMm) {
+    entries.push({
+      scope: "label",
+      fieldName: "Etiqueta",
+      property: "Alto",
+      originalValue: `${nextHeightMm.toFixed(1)} mm`,
+      newValue: `${target.printer.maxHeightMm.toFixed(1)} mm`,
+      severity: "adjusted",
+    });
+    nextHeightMm = target.printer.maxHeightMm;
+  }
+
+  let nextOrientation = label.orientation;
+  if (!target.allowedOrientations.includes(nextOrientation)) {
+    entries.push({
+      scope: "label",
+      fieldName: "Etiqueta",
+      property: "Orientación",
+      originalValue: `${rotationDegrees(nextOrientation)}°`,
+      newValue: "0°",
+      severity: "adjusted",
+    });
+    nextOrientation = 0;
+  }
+
+  const nextFields: LabelFieldModel[] = [];
+  let preservedCount = 0;
+  let mappedCount = 0;
+  let droppedCount = 0;
+  const maxXTenths = Math.round(nextWidthHundredths / 10);
+  const maxYTenths = mmToTenths(nextHeightMm);
+
+  for (const field of label.fields) {
+    const srcMeta =
+      getFieldTypeMeta(field.field_type, fromProfile) ?? getFieldTypeMeta(field.field_type);
+    const srcName = srcMeta
+      ? `${srcMeta.label} (FT ${field.field_type})`
+      : `FT ${field.field_type}`;
+
+    let targetFt = field.field_type;
+    let targetMeta = getFieldTypeMeta(targetFt, toProfile);
+
+    if (targetMeta) {
+      preservedCount++;
+    } else {
+      const mappedFt = ftMap[field.field_type];
+      const mappedMeta = mappedFt !== undefined ? getFieldTypeMeta(mappedFt, toProfile) : undefined;
+      if (mappedFt !== undefined && mappedMeta) {
+        targetFt = mappedFt;
+        targetMeta = mappedMeta;
+        mappedCount++;
+        entries.push({
+          scope: "field",
+          slot: field.slot,
+          fieldName: `Slot #${field.slot}`,
+          property: "Tipo de campo",
+          originalValue: srcName,
+          newValue: `${mappedMeta.label} (FT ${mappedFt})`,
+          severity: "mapped",
+        });
+      } else {
+        droppedCount++;
+        entries.push({
+          scope: "field",
+          slot: field.slot,
+          fieldName: `Slot #${field.slot}`,
+          property: "Compatibilidad",
+          originalValue: srcName,
+          newValue: `Omitido (no soportado en ${target.shortName})`,
+          severity: "dropped",
+        });
+        continue;
+      }
+    }
+
+    let nextDsr = field.dsr;
+    if (targetMeta.dsrMax !== undefined && nextDsr > targetMeta.dsrMax) {
+      entries.push({
+        scope: "field",
+        slot: field.slot,
+        fieldName: `Slot #${field.slot} (${targetMeta.label})`,
+        property: "DSR",
+        originalValue: String(nextDsr),
+        newValue: String(targetMeta.dsrMax),
+        severity: "adjusted",
+      });
+      nextDsr = targetMeta.dsrMax;
+    }
+
+    const clampedX1 = Math.min(field.x1, maxXTenths);
+    const clampedX2 = Math.min(field.x2, maxXTenths);
+    const clampedY1 = Math.min(field.y1, maxYTenths);
+    const clampedY2 = Math.min(field.y2, maxYTenths);
+
+    nextFields.push({
+      ...field,
+      field_type: targetFt,
+      dsr: nextDsr,
+      x1: clampedX1,
+      x2: clampedX2,
+      y1: clampedY1,
+      y2: clampedY2,
+    });
+  }
+
+  const adjustedCount = entries.filter((e) => e.severity === "adjusted").length;
+
+  return {
+    converted: {
+      ...label,
+      orientation: nextOrientation,
+      width_hundredths_mm: nextWidthHundredths,
+      height_tenths_mm: mmToTenths(nextHeightMm),
+      fields: nextFields,
+    },
+    convertedHeightMm: nextHeightMm,
+    report: {
+      fromProfile,
+      toProfile,
+      preservedCount,
+      mappedCount,
+      droppedCount,
+      adjustedCount,
+      entries,
+    },
+  };
+}
+
+/**
+ * Renders a standalone HTML compatibility report matching MXBusiness's Label Conversion Report.
+ */
+export function renderConversionReportHtml(
+  report: LabelConversionReport,
+  labelName: string,
+): string {
+  const fromName = SCALE_CAPABILITY_PROFILES[report.fromProfile].name;
+  const toName = SCALE_CAPABILITY_PROFILES[report.toProfile].name;
+  const rows =
+    report.entries.length === 0
+      ? `<tr><td colspan="4">Conversión 100% compatible sin cambios ni pérdidas.</td></tr>`
+      : report.entries
+          .map(
+            (e) =>
+              `<tr><td>${e.fieldName}</td><td>${e.property}</td><td>${e.originalValue}</td><td>${e.newValue}</td></tr>`,
+          )
+          .join("");
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Reporte de Conversión — ${labelName}</title>
+<style>
+  body { font-family: Arial, sans-serif; color: #1e293b; padding: 24px; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  p { margin: 0 0 16px; color: #475569; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+  th { background: #e2e8f0; }
+  tr:nth-child(even) td { background: #f8fafc; }
+</style>
+</head>
+<body>
+  <h1>Label Conversion Report — ${labelName}</h1>
+  <p>Original: <strong>${fromName}</strong> &rarr; Destino: <strong>${toName}</strong> | Conservados: ${report.preservedCount} • Mapeados: ${report.mappedCount} • Ajustados: ${report.adjustedCount} • Omitidos: ${report.droppedCount}</p>
+  <table>
+    <thead><tr><th>Campo</th><th>Propiedad</th><th>Valor Original</th><th>Nuevo Valor</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+</body>
+</html>`;
 }

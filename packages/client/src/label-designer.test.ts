@@ -5,8 +5,10 @@ import {
   LABEL_FIELD_CATEGORIES,
   LABEL_FIELD_TYPES,
   LABEL_FORMAT_BYTE_LIMIT,
+  SCALE_CAPABILITY_PROFILES,
   STATIONERY_PRESETS,
   alignFields,
+  convertLabelFormatProfile,
   createBlankLabelFormat,
   distributeFields,
   estimateLabelHeightMm,
@@ -17,6 +19,8 @@ import {
   findOverlappingSlots,
   getAbmlFontSpec,
   getFieldTypeMeta,
+  getPrintableAreaMm,
+  getScaleCapabilityProfile,
   getXsPrintableAreaMm,
   hundredthsToMm,
   isFieldInDeadspace,
@@ -26,6 +30,7 @@ import {
   mmToHundredths,
   mmToTenths,
   modelToLabelFormat,
+  renderConversionReportHtml,
   reorderFieldLayer,
   resolveFieldPreviewText,
   rotationDegrees,
@@ -158,32 +163,37 @@ describe("label-designer engine", () => {
     expect(resolveFieldPreviewText(mk(9), SAMPLE_PLU, 0.5)).toBe("35.00");
     expect(resolveFieldPreviewText(mk(10), SAMPLE_PLU, 0.5)).toBe("2101001000000");
     expect(resolveFieldPreviewText(mk(11, 3), SAMPLE_PLU, 0.5)).toBe("MSG #3");
-    expect(resolveFieldPreviewText(mk(14), SAMPLE_PLU, 0.5)).toBe("$/kg");
-    expect(resolveFieldPreviewText(mk(15), SAMPLE_PLU, 0.5)).toBe("kg");
-    expect(resolveFieldPreviewText(mk(16), SAMPLE_PLU, 0.5)).toBe("$");
-    expect(resolveFieldPreviewText(mk(17), SAMPLE_PLU, 0.5)).toBe("0.020");
-    expect(resolveFieldPreviewText(mk(18), SAMPLE_PLU, 0.5)).toBe("T kg");
-    expect(resolveFieldPreviewText(mk(53, 1), SAMPLE_PLU, 0.5)).toBe("LOGO #1");
-    expect(resolveFieldPreviewText(mk(134), SAMPLE_PLU, 0.5)).toBe("PLU LOGO");
-    expect(resolveFieldPreviewText(mk(57), SAMPLE_PLU, 0.5)).toBe("");
-    expect(resolveFieldPreviewText(mk(58), SAMPLE_PLU, 0.5)).toBe("");
+    expect(resolveFieldPreviewText(mk(14), SAMPLE_PLU, 0.5)).toBe("Gracias por su compra");
+    expect(resolveFieldPreviewText(mk(16), SAMPLE_PLU, 0.5)).toBe("$/kg");
+    expect(resolveFieldPreviewText(mk(17), SAMPLE_PLU, 0.5)).toBe("kg");
+    expect(resolveFieldPreviewText(mk(18), SAMPLE_PLU, 0.5)).toBe("$");
+    expect(resolveFieldPreviewText(mk(19), SAMPLE_PLU, 0.5)).toBe("T kg");
+    expect(resolveFieldPreviewText(mk(20), SAMPLE_PLU, 0.5)).toBe("0.020");
+    expect(resolveFieldPreviewText(mk(21, 1), SAMPLE_PLU, 0.5)).toBe("LOGO #1");
+    expect(resolveFieldPreviewText(mk(21, 254), SAMPLE_PLU, 0.5)).toBe("PLU LOGO");
+    expect(resolveFieldPreviewText(mk(21, 255), SAMPLE_PLU, 0.5)).toBe("SAFE HANDLING");
+    expect(resolveFieldPreviewText(mk(26), SAMPLE_PLU, 0.5)).toBe("");
+    expect(resolveFieldPreviewText(mk(27), SAMPLE_PLU, 0.5)).toBe("");
     expect(resolveFieldPreviewText(mk(99), null, 0.5)).toBe("FT 99");
   });
 
   it("exposes all 38 XS field types, 7 categories, 33 ABML fonts, and stationery presets", () => {
     expect(LABEL_FIELD_TYPES).toHaveLength(38);
-    expect(LABEL_FIELD_CATEGORIES).toHaveLength(7);
+    expect(LABEL_FIELD_CATEGORIES).toHaveLength(8);
+    expect(SCALE_CAPABILITY_PROFILES.avery_berkel_xs.categories).toHaveLength(7);
+    expect(SCALE_CAPABILITY_PROFILES.avery_berkel_xti.categories).toHaveLength(8);
     expect(ABML_FONTS).toHaveLength(33);
     expect(STATIONERY_PRESETS.length).toBeGreaterThanOrEqual(5);
 
     expect(getFieldTypeMeta(10)?.dsrTable).toBe("bcode");
     expect(getFieldTypeMeta(10)?.dsrMax).toBe(32);
     expect(getFieldTypeMeta(11)?.dsrTable).toBe("msg");
-    expect(getFieldTypeMeta(14)?.label).toContain("Unit Price Symbol");
-    expect(getFieldTypeMeta(15)?.label).toContain("Quantity Symbol");
-    expect(getFieldTypeMeta(17)?.label).toContain("Tare Value");
-    expect(getFieldTypeMeta(53)?.dsrTable).toBe("media");
-    expect(getFieldTypeMeta(142)?.dsrTable).toBe("nutr");
+    expect(getFieldTypeMeta(16)?.label).toContain("Unit Price Symbol");
+    expect(getFieldTypeMeta(17)?.label).toContain("Quantity Symbol");
+    expect(getFieldTypeMeta(20)?.label).toContain("Tare Value");
+    expect(getFieldTypeMeta(21)?.dsrTable).toBe("media");
+    expect(getFieldTypeMeta(21, "avery_berkel_xs", 254)?.label).toContain("PLU Logo");
+    expect(getFieldTypeMeta(73)?.dsrTable).toBe("nutr");
   });
 
   it("detects XS printable area, deadspace, off-label, and overlapping fields", () => {
@@ -405,5 +415,104 @@ describe("label-designer engine", () => {
     expect(broughtFront.map((f) => f.slot)).toEqual([1, 2, 0]);
     const sentBack = reorderFieldLayer(fields, 2, "back");
     expect(sentBack.map((f) => f.slot)).toEqual([2, 0, 1]);
+  });
+
+  it("converts formats between XS and XM/XTi profiles with compatibility report", () => {
+    const xsProfile = getScaleCapabilityProfile("avery_berkel_xs");
+    const xtiProfile = getScaleCapabilityProfile("avery_berkel_xti");
+    expect(xsProfile.printer.maxWidthMm).toBe(63);
+    expect(xtiProfile.printer.maxWidthMm).toBe(71);
+    expect(getPrintableAreaMm(70, 50, "avery_berkel_xti").printableWidthMm).toBe(70);
+
+    // XS -> XTi: FT 1 preserved, FT 12 mapped to FT 11, FT 16 (1st Unit Price Symbol) dropped
+    const xsLabel = createBlankLabelFormat(12, 59);
+    xsLabel.fields = [
+      {
+        slot: 0,
+        field_type: 1,
+        orientation: 0,
+        style: 49,
+        x1: 20,
+        y1: 350,
+        x2: 500,
+        y2: 280,
+        font: "C",
+        dsr: 0,
+      },
+      {
+        slot: 1,
+        field_type: 12,
+        orientation: 0,
+        style: 48,
+        x1: 20,
+        y1: 260,
+        x2: 400,
+        y2: 220,
+        font: "2",
+        dsr: 3,
+      },
+      {
+        slot: 2,
+        field_type: 16,
+        orientation: 0,
+        style: 48,
+        x1: 20,
+        y1: 200,
+        x2: 120,
+        y2: 160,
+        font: "2",
+        dsr: 0,
+      },
+    ];
+
+    const toXti = convertLabelFormatProfile(xsLabel, "avery_berkel_xs", "avery_berkel_xti", 40);
+    expect(toXti.report.preservedCount).toBe(1);
+    expect(toXti.report.mappedCount).toBe(1);
+    expect(toXti.report.droppedCount).toBe(1);
+    expect(toXti.converted.fields.find((f) => f.slot === 1)?.field_type).toBe(11);
+    expect(toXti.converted.fields.find((f) => f.slot === 2)).toBeUndefined();
+
+    // XTi -> XS: width 70mm clamped to 63mm, orientation 3 (270°) reset to 0°, FT 303 mapped to FT 10 with DSR clamped to 32, FT 302 dropped
+    const xtiLabel = createBlankLabelFormat(15, 70);
+    xtiLabel.orientation = 3;
+    xtiLabel.fields = [
+      {
+        slot: 0,
+        field_type: 303,
+        orientation: 0,
+        style: 49,
+        x1: 20,
+        y1: 300,
+        x2: 680,
+        y2: 180,
+        font: "2",
+        dsr: 50,
+      },
+      {
+        slot: 1,
+        field_type: 302,
+        orientation: 0,
+        style: 48,
+        x1: 20,
+        y1: 160,
+        x2: 500,
+        y2: 40,
+        font: "1",
+        dsr: 0,
+      },
+    ];
+
+    const toXs = convertLabelFormatProfile(xtiLabel, "avery_berkel_xti", "avery_berkel_xs", 50);
+    expect(toXs.converted.width_hundredths_mm).toBe(6300);
+    expect(toXs.converted.orientation).toBe(0);
+    expect(toXs.converted.fields).toHaveLength(1);
+    expect(toXs.converted.fields[0]?.field_type).toBe(10);
+    expect(toXs.converted.fields[0]?.dsr).toBe(32);
+    expect(toXs.report.droppedCount).toBe(1);
+
+    const html = renderConversionReportHtml(toXs.report, "Test Label");
+    expect(html).toContain("Label Conversion Report");
+    expect(html).toContain("Avery Berkel XM / XTi Series");
+    expect(html).toContain("Avery Berkel XS Series");
   });
 });

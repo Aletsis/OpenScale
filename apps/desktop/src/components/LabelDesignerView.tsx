@@ -4,19 +4,21 @@ import {
   type FieldAlignMode,
   type FieldDistributeAxis,
   type FieldSizeMatchMode,
-  LABEL_FIELD_CATEGORIES,
-  LABEL_FIELD_TYPES,
+  type LABEL_FIELD_TYPES,
   LABEL_MAX_SLOTS,
+  type LabelConversionResult,
   type LabelFieldCategory,
   type LabelFieldModel,
   type LabelFormat,
   type LabelFormatModel,
   type Plu,
+  SCALE_CAPABILITY_PROFILES,
   STATIONERY_PRESETS,
   type Scale,
+  type ScaleCapabilityId,
   type StoredText,
-  XS_PRINTER_SPECS,
   alignFields,
+  convertLabelFormatProfile,
   createBlankLabelFormat,
   distributeFields,
   encodeBarcodeToBars,
@@ -28,7 +30,8 @@ import {
   findOverlappingSlots,
   getAbmlFontSpec,
   getFieldTypeMeta,
-  getXsPrintableAreaMm,
+  getPrintableAreaMm,
+  getScaleCapabilityProfile,
   hundredthsToMm,
   isFieldInDeadspace,
   isFieldOffLabel,
@@ -38,6 +41,7 @@ import {
   mmToTenths,
   modelToLabelFormat,
   parseBarcodeDefinition,
+  renderConversionReportHtml,
   reorderFieldLayer,
   resolveBarcodeTemplate,
   resolveFieldPreviewText,
@@ -60,6 +64,7 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   ArrowDownToLine,
+  ArrowRightLeft,
   ArrowUpToLine,
   CheckCircle2,
   ClipboardPaste,
@@ -163,6 +168,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const [label, setLabel] = useState<LabelFormatModel>(() => createBlankLabelFormat(98, 59));
   const [heightMm, setHeightMm] = useState<number>(40);
+  const [profileId, setProfileId] = useState<ScaleCapabilityId>("avery_berkel_xs");
+  const [pendingConversion, setPendingConversion] = useState<LabelConversionResult | null>(null);
   const [selectedSlots, setSelectedSlots] = useState<number[]>([]);
   const [clipboardFields, setClipboardFields] = useState<LabelFieldModel[]>([]);
   const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
@@ -366,9 +373,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     void fetchScaleFormats(false);
   }, [selectedScale, fetchScaleFormats]);
 
+  const activeProfile = useMemo(() => getScaleCapabilityProfile(profileId), [profileId]);
   const widthMm = Math.max(10, hundredthsToMm(label.width_hundredths_mm));
-  const validation = useMemo(() => validateLabelFormat(label, heightMm), [label, heightMm]);
-  const printableArea = useMemo(() => getXsPrintableAreaMm(widthMm, heightMm), [widthMm, heightMm]);
+  const validation = useMemo(
+    () => validateLabelFormat(label, heightMm, profileId),
+    [label, heightMm, profileId],
+  );
+  const printableArea = useMemo(
+    () => getPrintableAreaMm(widthMm, heightMm, profileId),
+    [widthMm, heightMm, profileId],
+  );
   const overlappingSlots = useMemo(() => findOverlappingSlots(label.fields), [label.fields]);
   const previewPlu = useMemo(
     () => plus.find((p) => p.id === previewPluId) ?? plus[0] ?? null,
@@ -379,8 +393,12 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     [label.fields, selectedSlot],
   );
   const selectedFieldMeta = useMemo(
-    () => (selectedField ? getFieldTypeMeta(selectedField.field_type) : undefined),
-    [selectedField],
+    () =>
+      selectedField
+        ? (getFieldTypeMeta(selectedField.field_type, profileId, selectedField.dsr) ??
+          getFieldTypeMeta(selectedField.field_type, undefined, selectedField.dsr))
+        : undefined,
+    [selectedField, profileId],
   );
 
   const selectedFieldTypeLabel = useMemo(() => {
@@ -394,7 +412,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const filteredFieldTypes = useMemo(() => {
     const q = fieldSearch.trim().toLowerCase();
-    return LABEL_FIELD_TYPES.filter((item) => {
+    return activeProfile.fieldTypes.filter((item) => {
       if (selectedCategory !== "all" && item.category !== selectedCategory) {
         return false;
       }
@@ -403,7 +421,49 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       }
       return item.label.toLowerCase().includes(q) || String(item.ft).includes(q);
     });
-  }, [fieldSearch, selectedCategory]);
+  }, [activeProfile.fieldTypes, fieldSearch, selectedCategory]);
+
+  const handleOpenConvertModal = () => {
+    const targetId: ScaleCapabilityId =
+      profileId === "avery_berkel_xs" ? "avery_berkel_xti" : "avery_berkel_xs";
+    const result = convertLabelFormatProfile(label, profileId, targetId, heightMm);
+    setPendingConversion(result);
+  };
+
+  const handleApplyConversion = () => {
+    if (!pendingConversion) {
+      return;
+    }
+    updateLabel(() => cloneFormatModel(pendingConversion.converted));
+    setHeightMm(pendingConversion.convertedHeightMm);
+    setProfileId(pendingConversion.report.toProfile);
+    setSelectedCategory("all");
+    setSelectedSlots([]);
+    const targetName = SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName;
+    onStatus(
+      `Diseño convertido a ${targetName} (${pendingConversion.report.preservedCount} conservados, ${pendingConversion.report.mappedCount} mapeados, ${pendingConversion.report.droppedCount} omitidos).`,
+    );
+    setPendingConversion(null);
+  };
+
+  const handleDownloadConversionReport = () => {
+    if (!pendingConversion) {
+      return;
+    }
+    const html = renderConversionReportHtml(
+      pendingConversion.report,
+      label.name || `PFID ${label.pfid}`,
+    );
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `conversion-report-pfid-${label.pfid}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const handleTracingImageUpload = (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
@@ -500,15 +560,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     setSelectedSlot(nextSlot);
   };
 
-  const handleAddField = (ft: number) => {
+  const handleAddField = (meta: (typeof LABEL_FIELD_TYPES)[number]) => {
     const nextSlot = findNextFreeSlot(label.fields);
     if (nextSlot === null) {
       onStatus(`Limit reached: maximum ${LABEL_MAX_SLOTS} field slots per XS label.`);
       return;
     }
-    const meta = LABEL_FIELD_TYPES.find((item) => item.ft === ft);
-    const wMm = Math.min(meta?.defaultWidthMm ?? 24, widthMm - 4);
-    const hMm = Math.min(meta?.defaultHeightMm ?? 6, heightMm - 4);
+    const wMm = Math.min(meta.defaultWidthMm ?? 24, widthMm - 4);
+    const hMm = Math.min(meta.defaultHeightMm ?? 6, heightMm - 4);
     const offsetMm = (label.fields.length % 5) * 3 + 2;
 
     const y1Mm = invertYAxis ? Math.max(hMm, heightMm - offsetMm) : offsetMm;
@@ -516,15 +575,15 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
     const newField: LabelFieldModel = {
       slot: nextSlot,
-      field_type: ft,
+      field_type: meta.ft,
       orientation: 0,
-      style: 49,
+      style: meta.defaultStyle ?? 49,
       x1: mmToTenths(offsetMm),
       y1: mmToTenths(y1Mm),
       x2: mmToTenths(Math.min(widthMm, offsetMm + wMm)),
       y2: mmToTenths(y2Mm),
-      font: meta?.defaultFont ?? "2",
-      dsr: ft === 10 || ft === 11 ? 1 : 0,
+      font: meta.defaultFont ?? "2",
+      dsr: meta.defaultDsr ?? 0,
     };
     updateLabel((prev) => ({ ...prev, active: true, fields: [...prev.fields, newField] }));
     setSelectedSlot(nextSlot);
@@ -1187,13 +1246,43 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           >
             <Grid3X3 className="h-3.5 w-3.5" />
           </Button>
+          <select
+            aria-label="Perfil de capacidades de báscula"
+            value={profileId}
+            onChange={(ev) => {
+              const nextId = ev.target.value as ScaleCapabilityId;
+              if (nextId === profileId) {
+                return;
+              }
+              if (label.fields.length > 0) {
+                setPendingConversion(convertLabelFormatProfile(label, profileId, nextId, heightMm));
+              } else {
+                setProfileId(nextId);
+                setSelectedCategory("all");
+              }
+            }}
+            title="Perfil de capacidades (XS Series / XM-XTi)"
+            className="rounded border border-border bg-background px-2 py-1 text-xs font-medium"
+          >
+            <option value="avery_berkel_xs">Perfil: XS Series</option>
+            <option value="avery_berkel_xti">Perfil: XM / XTi</option>
+          </select>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleOpenConvertModal}
+            title="Convertir diseño entre familias de básculas con reporte de compatibilidad"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" /> Convertir
+          </Button>
+
           <Button
             size="sm"
             variant={showDeadspace ? "secondary" : "outline"}
             onClick={() => setShowDeadspace((d) => !d)}
-            title="Mostrar márgenes no imprimibles del cabezal XS (56 mm / 2 mm)"
+            title={`Mostrar márgenes no imprimibles de ${activeProfile.shortName} (${activeProfile.printer.printheadWidthMm} mm)`}
           >
-            <ShieldAlert className="h-3.5 w-3.5" /> Márgenes XS
+            <ShieldAlert className="h-3.5 w-3.5" /> Márgenes {activeProfile.shortName}
           </Button>
           <input
             ref={tracingInputRef}
@@ -1448,7 +1537,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 {t("labels.addField")}
               </h3>
               <span className="font-mono text-[10px] text-muted-foreground">
-                {filteredFieldTypes.length}/{LABEL_FIELD_TYPES.length}
+                {filteredFieldTypes.length}/{activeProfile.fieldTypes.length}
               </span>
             </div>
             <div className="mb-2 space-y-1.5">
@@ -1460,8 +1549,10 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 }
                 className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
               >
-                <option value="all">Todas las categorías (38)</option>
-                {LABEL_FIELD_CATEGORIES.map((cat) => (
+                <option value="all">
+                  Todas las categorías ({activeProfile.fieldTypes.length})
+                </option>
+                {activeProfile.categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.label}
                   </option>
@@ -1484,11 +1575,11 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1">
               {filteredFieldTypes.map((item) => (
                 <Button
-                  key={item.ft}
+                  key={item.key ?? `${item.ft}-${item.label}`}
                   size="sm"
                   variant="outline"
                   className="justify-start text-xs"
-                  onClick={() => handleAddField(item.ft)}
+                  onClick={() => handleAddField(item)}
                 >
                   <span className="mr-1.5 w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
                     {item.ft}
@@ -1508,10 +1599,12 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <p className="text-[11px] text-muted-foreground">Sin campos en este formato.</p>
               ) : (
                 label.fields.map((f) => {
-                  const meta = getFieldTypeMeta(f.field_type);
+                  const meta =
+                    getFieldTypeMeta(f.field_type, profileId, f.dsr) ??
+                    getFieldTypeMeta(f.field_type, undefined, f.dsr);
                   const active = selectedSlots.includes(f.slot);
                   const offLabel = isFieldOffLabel(f, widthMm, heightMm);
-                  const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm);
+                  const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm, profileId);
                   const overlapping = overlappingSlots.has(f.slot);
                   return (
                     <button
@@ -1835,17 +1928,22 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     field.field_type === 1 ||
                     field.field_type === 2 ||
                     field.field_type === 3 ||
-                    field.field_type === 4 ||
                     field.field_type === 11 ||
                     field.field_type === 12 ||
                     field.field_type === 13 ||
-                    field.field_type === 24 ||
+                    field.field_type === 14 ||
+                    field.field_type === 15 ||
+                    field.field_type === 73 ||
+                    field.field_type === 74 ||
                     field.field_type === 142 ||
                     field.field_type === 143;
+                  const isLine = field.field_type === 26 || field.field_type === 57;
+                  const isBox = field.field_type === 27 || field.field_type === 58;
                   const isSelected = selectedSlots.includes(field.slot);
                   const isPrimarySelected = field.slot === selectedSlot;
                   const offLabel = isFieldOffLabel(field, widthMm, heightMm);
-                  const inDeadspace = showDeadspace && isFieldInDeadspace(field, widthMm, heightMm);
+                  const inDeadspace =
+                    showDeadspace && isFieldInDeadspace(field, widthMm, heightMm, profileId);
                   const overlapping = overlappingSlots.has(field.slot);
                   const fieldWarningTitle = offLabel
                     ? "Campo fuera de la etiqueta (off-label)"
@@ -1939,8 +2037,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         };
                       }}
                       className={`absolute cursor-move ${isPrimarySelected && selectedSlots.length === 1 ? "overflow-visible" : "overflow-hidden"} ${ringClass} ${
-                        field.field_type === 58 ? "border-2 border-slate-900" : ""
-                      } ${field.field_type === 57 ? "bg-slate-900" : ""}`}
+                        isBox ? "border-2 border-slate-900" : ""
+                      } ${isLine ? "bg-slate-900" : ""}`}
                       style={{
                         left,
                         top,
@@ -1977,7 +2075,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                             {text}
                           </span>
                         </div>
-                      ) : field.field_type === 57 || field.field_type === 58 ? null : (
+                      ) : isLine || isBox ? null : (
                         <div
                           className={`flex h-full w-full overflow-hidden px-0.5 leading-[1.08] ${justifyClass} ${
                             isMultiline
@@ -2112,8 +2210,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <span>{t("labels.widthMm")}</span>
                 <input
                   type="number"
-                  min={XS_PRINTER_SPECS.minWidthMm}
-                  max={XS_PRINTER_SPECS.maxWidthMm}
+                  min={activeProfile.printer.minWidthMm}
+                  max={activeProfile.printer.maxWidthMm}
                   value={widthMm}
                   onChange={(ev) =>
                     updateLabel((prev) => ({
@@ -2128,14 +2226,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <span>{t("labels.heightMm")}</span>
                 <input
                   type="number"
-                  min={XS_PRINTER_SPECS.minHeightMm}
-                  max={XS_PRINTER_SPECS.maxHeightMm}
+                  min={activeProfile.printer.minHeightMm}
+                  max={activeProfile.printer.maxHeightMm}
                   value={heightMm}
                   onChange={(ev) =>
                     setHeightMm(
                       Math.max(
-                        XS_PRINTER_SPECS.minHeightMm,
-                        Math.min(XS_PRINTER_SPECS.maxHeightMm, Number(ev.target.value) || 40),
+                        activeProfile.printer.minHeightMm,
+                        Math.min(activeProfile.printer.maxHeightMm, Number(ev.target.value) || 40),
                       ),
                     )
                   }
@@ -2149,10 +2247,12 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  updateLabel((prev) => ({
-                    ...prev,
-                    orientation: (prev.orientation + 1) % 3,
-                  }))
+                  updateLabel((prev) => {
+                    const allowed = activeProfile.allowedOrientations;
+                    const idx = allowed.indexOf(prev.orientation);
+                    const nextOrientation = allowed[(idx + 1) % allowed.length] ?? 0;
+                    return { ...prev, orientation: nextOrientation };
+                  })
                 }
               >
                 <RotateCw className="h-3 w-3" /> {rotationDegrees(label.orientation)}°
@@ -2366,15 +2466,18 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   </label>
                 ) : selectedFieldMeta?.dsrTable === "media" ? (
                   <label className="flex flex-col gap-1">
-                    <span>Logo ID (DSR 0..99)</span>
+                    <span>Logo ID (0..99 o especial 251..255)</span>
                     <input
                       type="number"
                       min={0}
-                      max={99}
+                      max={255}
                       value={selectedField.dsr}
                       onChange={(ev) =>
                         updateField(selectedField.slot, {
-                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                          dsr: Math.max(
+                            0,
+                            Math.min(255, Number.parseInt(ev.target.value, 10) || 0),
+                          ),
                         })
                       }
                       className="rounded border border-border bg-background px-2 py-1"
@@ -2420,6 +2523,102 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           )}
         </div>
       </div>
+
+      {/* Convert Design Compatibility Report Modal */}
+      {pendingConversion && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card shadow-xl">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div>
+                <h3 className="text-sm font-semibold">
+                  Convertir diseño:{" "}
+                  {SCALE_CAPABILITY_PROFILES[pendingConversion.report.fromProfile].shortName} →{" "}
+                  {SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Reporte de compatibilidad de campos y dimensiones antes de aplicar
+                </p>
+              </div>
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => setPendingConversion(null)}
+                title="Cerrar"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
+              <Badge variant="success">
+                Conservados: {pendingConversion.report.preservedCount}
+              </Badge>
+              <Badge variant="default">Mapeados: {pendingConversion.report.mappedCount}</Badge>
+              <Badge variant="warning">Ajustados: {pendingConversion.report.adjustedCount}</Badge>
+              <Badge variant={pendingConversion.report.droppedCount > 0 ? "danger" : "default"}>
+                Omitidos: {pendingConversion.report.droppedCount}
+              </Badge>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4">
+              {pendingConversion.report.entries.length === 0 ? (
+                <p className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                  Conversión 100% compatible: todos los campos y dimensiones se preservan sin
+                  cambios.
+                </p>
+              ) : (
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="py-1.5 pr-2">Elemento</th>
+                      <th className="py-1.5 pr-2">Propiedad</th>
+                      <th className="py-1.5 pr-2">Original</th>
+                      <th className="py-1.5">Nuevo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingConversion.report.entries.map((entry, idx) => (
+                      <tr
+                        key={`${entry.fieldName}-${entry.property}-${idx}`}
+                        className="border-b border-border/50"
+                      >
+                        <td className="py-1.5 pr-2 font-medium">{entry.fieldName}</td>
+                        <td className="py-1.5 pr-2 text-muted-foreground">{entry.property}</td>
+                        <td className="py-1.5 pr-2">{entry.originalValue}</td>
+                        <td
+                          className={`py-1.5 ${
+                            entry.severity === "dropped"
+                              ? "text-destructive"
+                              : entry.severity === "mapped"
+                                ? "text-primary"
+                                : "text-amber-600 dark:text-amber-400"
+                          }`}
+                        >
+                          {entry.newValue}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-border px-4 py-3">
+              <Button size="sm" variant="outline" onClick={handleDownloadConversionReport}>
+                <Download className="h-3.5 w-3.5" /> Descargar reporte HTML
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setPendingConversion(null)}>
+                  Cancelar
+                </Button>
+                <Button size="sm" onClick={handleApplyConversion}>
+                  <ArrowRightLeft className="h-3.5 w-3.5" /> Aplicar conversión
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
