@@ -6,7 +6,9 @@ import {
   LABEL_FIELD_TYPES,
   LABEL_FORMAT_BYTE_LIMIT,
   STATIONERY_PRESETS,
+  alignFields,
   createBlankLabelFormat,
+  distributeFields,
   estimateLabelHeightMm,
   fieldStyleAlignment,
   fieldToScreenRectMm,
@@ -20,9 +22,11 @@ import {
   isFieldInDeadspace,
   isFieldOffLabel,
   labelFormatToModel,
+  matchFieldSize,
   mmToHundredths,
   mmToTenths,
   modelToLabelFormat,
+  reorderFieldLayer,
   resolveFieldPreviewText,
   rotationDegrees,
   tenthsToMm,
@@ -335,5 +339,71 @@ describe("label-designer engine", () => {
     expect(screenTopOrigin.topMm).toBeCloseTo(23.2, 5);
     expect(screenTopOrigin.widthMm).toBeCloseTo(35.1, 5);
     expect(screenTopOrigin.heightMm).toBeCloseTo(9.4, 5);
+  });
+
+  it("aligns, matches size, distributes, and reorders selected fields cleanly", () => {
+    const f0 = {
+      slot: 0,
+      field_type: 1,
+      orientation: 0,
+      style: 49,
+      x1: 20,
+      y1: 300,
+      x2: 120,
+      y2: 250,
+      font: "C",
+      dsr: 0,
+    };
+    const f1 = {
+      slot: 1,
+      field_type: 7,
+      orientation: 0,
+      style: 49,
+      x1: 150,
+      y1: 240,
+      x2: 210,
+      y2: 200,
+      font: "B",
+      dsr: 0,
+    };
+    const f2 = {
+      slot: 2,
+      field_type: 9,
+      orientation: 0,
+      style: 49,
+      x1: 400,
+      y1: 180,
+      x2: 500,
+      y2: 120,
+      font: "E",
+      dsr: 0,
+    };
+    const fields = [f0, f1, f2];
+
+    const alignedLeft = alignFields(fields, [0, 1], "left", true);
+    expect(alignedLeft[0]?.x1).toBe(20);
+    expect(alignedLeft[1]?.x1).toBe(20);
+    expect(alignedLeft[1]?.x2).toBe(80);
+    expect(alignedLeft[2]?.x1).toBe(400); // untouched
+
+    const alignedTop = alignFields(fields, [0, 1], "top", true);
+    expect(alignedTop[1]?.y1).toBe(300);
+    expect(alignedTop[1]?.y2).toBe(260);
+
+    const sameWidth = matchFieldSize(fields, [0, 1], "width");
+    const resized = sameWidth[1];
+    expect(resized).toBeDefined();
+    expect((resized?.x2 ?? 0) - (resized?.x1 ?? 0)).toBe(100);
+
+    const distributedH = distributeFields(fields, [0, 1, 2], "horizontal");
+    // Total span 20..500 = 480, widths = 100+60+100 = 260, gap = 220/2 = 110
+    expect(distributedH[0]?.x1).toBe(20);
+    expect(distributedH[1]?.x1).toBe(230);
+    expect(distributedH[2]?.x1).toBe(400);
+
+    const broughtFront = reorderFieldLayer(fields, 0, "front");
+    expect(broughtFront.map((f) => f.slot)).toEqual([1, 2, 0]);
+    const sentBack = reorderFieldLayer(fields, 2, "back");
+    expect(sentBack.map((f) => f.slot)).toEqual([2, 0, 1]);
   });
 });

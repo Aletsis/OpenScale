@@ -1031,3 +1031,219 @@ export function resolveFieldPreviewText(
       return `FT ${field.field_type}`;
   }
 }
+
+export type FieldAlignMode = "left" | "center-h" | "right" | "top" | "center-v" | "bottom";
+export type FieldSizeMatchMode = "width" | "height";
+export type FieldDistributeAxis = "horizontal" | "vertical";
+
+function getFieldBounds(field: Pick<LabelFieldModel, "x1" | "y1" | "x2" | "y2">) {
+  const xMin = Math.min(field.x1, field.x2);
+  const xMax = Math.max(field.x1, field.x2);
+  const yMin = Math.min(field.y1, field.y2);
+  const yMax = Math.max(field.y1, field.y2);
+  return {
+    xMin,
+    xMax,
+    yMin,
+    yMax,
+    w: xMax - xMin,
+    h: yMax - yMin,
+    yInverted: field.y1 > field.y2,
+  };
+}
+
+function applyBounds(
+  field: LabelFieldModel,
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+  yInverted: boolean,
+): LabelFieldModel {
+  return {
+    ...field,
+    x1: Math.max(0, Math.round(xMin)),
+    x2: Math.max(0, Math.round(xMax)),
+    y1: Math.max(0, Math.round(yInverted ? yMax : yMin)),
+    y2: Math.max(0, Math.round(yInverted ? yMin : yMax)),
+  };
+}
+
+/**
+ * Aligns selected fields relative to their combined bounding box.
+ */
+export function alignFields(
+  fields: readonly LabelFieldModel[],
+  selectedSlots: readonly number[],
+  mode: FieldAlignMode,
+  invertYAxis = true,
+): LabelFieldModel[] {
+  if (selectedSlots.length < 2) {
+    return [...fields];
+  }
+  const slotSet = new Set(selectedSlots);
+  const targets = fields.filter((f) => slotSet.has(f.slot));
+  if (targets.length < 2) {
+    return [...fields];
+  }
+
+  const boundsList = targets.map(getFieldBounds);
+  const minX = Math.min(...boundsList.map((b) => b.xMin));
+  const maxX = Math.max(...boundsList.map((b) => b.xMax));
+  const minY = Math.min(...boundsList.map((b) => b.yMin));
+  const maxY = Math.max(...boundsList.map((b) => b.yMax));
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  return fields.map((field) => {
+    if (!slotSet.has(field.slot)) {
+      return field;
+    }
+    const b = getFieldBounds(field);
+    switch (mode) {
+      case "left":
+        return applyBounds(field, minX, minX + b.w, b.yMin, b.yMax, b.yInverted);
+      case "right":
+        return applyBounds(field, maxX - b.w, maxX, b.yMin, b.yMax, b.yInverted);
+      case "center-h": {
+        const nx = centerX - b.w / 2;
+        return applyBounds(field, nx, nx + b.w, b.yMin, b.yMax, b.yInverted);
+      }
+      case "top":
+        return invertYAxis
+          ? applyBounds(field, b.xMin, b.xMax, maxY - b.h, maxY, b.yInverted)
+          : applyBounds(field, b.xMin, b.xMax, minY, minY + b.h, b.yInverted);
+      case "bottom":
+        return invertYAxis
+          ? applyBounds(field, b.xMin, b.xMax, minY, minY + b.h, b.yInverted)
+          : applyBounds(field, b.xMin, b.xMax, maxY - b.h, maxY, b.yInverted);
+      case "center-v": {
+        const ny = centerY - b.h / 2;
+        return applyBounds(field, b.xMin, b.xMax, ny, ny + b.h, b.yInverted);
+      }
+    }
+  });
+}
+
+/**
+ * Resizes all selected fields to match the width or height of the anchor (first selected) field.
+ */
+export function matchFieldSize(
+  fields: readonly LabelFieldModel[],
+  selectedSlots: readonly number[],
+  mode: FieldSizeMatchMode,
+): LabelFieldModel[] {
+  if (selectedSlots.length < 2) {
+    return [...fields];
+  }
+  const anchorSlot = selectedSlots[0];
+  const anchor = fields.find((f) => f.slot === anchorSlot);
+  if (!anchor) {
+    return [...fields];
+  }
+  const anchorBounds = getFieldBounds(anchor);
+  const slotSet = new Set(selectedSlots);
+
+  return fields.map((field) => {
+    if (!slotSet.has(field.slot) || field.slot === anchorSlot) {
+      return field;
+    }
+    const b = getFieldBounds(field);
+    if (mode === "width") {
+      return applyBounds(field, b.xMin, b.xMin + anchorBounds.w, b.yMin, b.yMax, b.yInverted);
+    }
+    return applyBounds(field, b.xMin, b.xMax, b.yMax - anchorBounds.h, b.yMax, b.yInverted);
+  });
+}
+
+/**
+ * Evenly distributes 3 or more selected fields along the horizontal or vertical axis.
+ */
+export function distributeFields(
+  fields: readonly LabelFieldModel[],
+  selectedSlots: readonly number[],
+  axis: FieldDistributeAxis,
+): LabelFieldModel[] {
+  if (selectedSlots.length < 3) {
+    return [...fields];
+  }
+  const slotSet = new Set(selectedSlots);
+  const targets = fields
+    .filter((f) => slotSet.has(f.slot))
+    .map((field) => ({ field, bounds: getFieldBounds(field) }));
+  if (targets.length < 3) {
+    return [...fields];
+  }
+
+  const updates = new Map<number, LabelFieldModel>();
+
+  if (axis === "horizontal") {
+    targets.sort((a, b) => a.bounds.xMin - b.bounds.xMin);
+    const first = targets[0];
+    const last = targets[targets.length - 1];
+    if (!first || !last) {
+      return [...fields];
+    }
+    const totalSpan = last.bounds.xMax - first.bounds.xMin;
+    const totalWidths = targets.reduce((acc, item) => acc + item.bounds.w, 0);
+    const gap = (totalSpan - totalWidths) / (targets.length - 1);
+    let cursor = first.bounds.xMin;
+    for (const item of targets) {
+      updates.set(
+        item.field.slot,
+        applyBounds(
+          item.field,
+          cursor,
+          cursor + item.bounds.w,
+          item.bounds.yMin,
+          item.bounds.yMax,
+          item.bounds.yInverted,
+        ),
+      );
+      cursor += item.bounds.w + gap;
+    }
+  } else {
+    targets.sort((a, b) => a.bounds.yMin - b.bounds.yMin);
+    const first = targets[0];
+    const last = targets[targets.length - 1];
+    if (!first || !last) {
+      return [...fields];
+    }
+    const totalSpan = last.bounds.yMax - first.bounds.yMin;
+    const totalHeights = targets.reduce((acc, item) => acc + item.bounds.h, 0);
+    const gap = (totalSpan - totalHeights) / (targets.length - 1);
+    let cursor = first.bounds.yMin;
+    for (const item of targets) {
+      updates.set(
+        item.field.slot,
+        applyBounds(
+          item.field,
+          item.bounds.xMin,
+          item.bounds.xMax,
+          cursor,
+          cursor + item.bounds.h,
+          item.bounds.yInverted,
+        ),
+      );
+      cursor += item.bounds.h + gap;
+    }
+  }
+
+  return fields.map((f) => updates.get(f.slot) ?? f);
+}
+
+/**
+ * Moves a field to the front (end of array) or back (start of array) for canvas Z-order.
+ */
+export function reorderFieldLayer(
+  fields: readonly LabelFieldModel[],
+  slot: number,
+  direction: "front" | "back",
+): LabelFieldModel[] {
+  const target = fields.find((f) => f.slot === slot);
+  if (!target) {
+    return [...fields];
+  }
+  const rest = fields.filter((f) => f.slot !== slot);
+  return direction === "front" ? [...rest, target] : [target, ...rest];
+}

@@ -1,6 +1,9 @@
 import {
   ABML_FONTS,
   type BarcodeFormat,
+  type FieldAlignMode,
+  type FieldDistributeAxis,
+  type FieldSizeMatchMode,
   LABEL_FIELD_CATEGORIES,
   LABEL_FIELD_TYPES,
   LABEL_MAX_SLOTS,
@@ -13,7 +16,9 @@ import {
   type Scale,
   type StoredText,
   XS_PRINTER_SPECS,
+  alignFields,
   createBlankLabelFormat,
+  distributeFields,
   encodeBarcodeToBars,
   estimateLabelHeightMm,
   fieldStyleAlignment,
@@ -28,10 +33,12 @@ import {
   isFieldInDeadspace,
   isFieldOffLabel,
   labelFormatToModel,
+  matchFieldSize,
   mmToHundredths,
   mmToTenths,
   modelToLabelFormat,
   parseBarcodeDefinition,
+  reorderFieldLayer,
   resolveBarcodeTemplate,
   resolveFieldPreviewText,
   rotationDegrees,
@@ -44,18 +51,34 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   AlertTriangle,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  ArrowDownToLine,
+  ArrowUpToLine,
   CheckCircle2,
+  ClipboardPaste,
   Copy,
   Download,
   FilePlus2,
+  FileUp,
   Grid3X3,
   ImagePlus,
   Layers,
   Loader2,
+  Maximize2,
+  MoveHorizontal,
+  MoveVertical,
   Printer,
   Redo2,
   RefreshCw,
   RotateCw,
+  Scissors,
   Search,
   Send,
   ShieldAlert,
@@ -79,15 +102,35 @@ interface LabelDesignerViewProps {
   onStatus: (msg: string) => void;
 }
 
-interface DragState {
+type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+const RESIZE_HANDLES: readonly {
+  handle: ResizeHandle;
+  className: string;
+}[] = [
+  { handle: "nw", className: "-top-1 -left-1 cursor-nwse-resize" },
+  { handle: "n", className: "-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
+  { handle: "ne", className: "-top-1 -right-1 cursor-nesw-resize" },
+  { handle: "e", className: "top-1/2 -right-1 -translate-y-1/2 cursor-ew-resize" },
+  { handle: "se", className: "-bottom-1 -right-1 cursor-nwse-resize" },
+  { handle: "s", className: "-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
+  { handle: "sw", className: "-bottom-1 -left-1 cursor-nesw-resize" },
+  { handle: "w", className: "top-1/2 -left-1 -translate-y-1/2 cursor-ew-resize" },
+];
+
+interface DragOrigField {
   slot: number;
-  mode: "move" | "resize";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+interface DragState {
+  mode: "move" | ResizeHandle;
   startClientX: number;
   startClientY: number;
-  origX1: number;
-  origY1: number;
-  origX2: number;
-  origY2: number;
+  origFields: DragOrigField[];
 }
 
 function cloneFormatModel(fmt: LabelFormatModel): LabelFormatModel {
@@ -120,7 +163,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const [label, setLabel] = useState<LabelFormatModel>(() => createBlankLabelFormat(98, 59));
   const [heightMm, setHeightMm] = useState<number>(40);
-  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
+  const [selectedSlots, setSelectedSlots] = useState<number[]>([]);
+  const [clipboardFields, setClipboardFields] = useState<LabelFieldModel[]>([]);
+  const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [previewPluId, setPreviewPluId] = useState<string>(plus[0]?.id ?? "");
@@ -138,8 +183,20 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const [redoStack, setRedoStack] = useState<LabelFormatModel[]>([]);
   const dragRef = useRef<DragState | null>(null);
   const tracingInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonImportInputRef = useRef<HTMLInputElement | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const isDirtyRef = useRef(false);
   const activeRequestRef = useRef(0);
+
+  const selectedSlot = selectedSlots[selectedSlots.length - 1] ?? null;
+  const setSelectedSlot = useCallback((slot: number | null) => {
+    setSelectedSlots(slot === null ? [] : [slot]);
+  }, []);
+  const toggleSlotSelection = useCallback((slot: number) => {
+    setSelectedSlots((prev) =>
+      prev.includes(slot) ? prev.filter((s) => s !== slot) : [...prev, slot],
+    );
+  }, []);
 
   // Revoke object URL when tracing image changes or component unmounts
   useEffect(() => {
@@ -220,19 +277,22 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     );
   }, [displayedFormats, formatSearch]);
 
-  const selectFormatIntoEditor = useCallback((fmt: LabelFormatModel) => {
-    const cloned = cloneFormatModel(fmt);
-    setLabel(cloned);
-    setHeightMm(
-      cloned.height_tenths_mm && cloned.height_tenths_mm > 0
-        ? tenthsToMm(cloned.height_tenths_mm)
-        : estimateLabelHeightMm(cloned.fields),
-    );
-    setSelectedSlot(cloned.fields[0]?.slot ?? null);
-    setUndoStack([]);
-    setRedoStack([]);
-    setIsDirty(false);
-  }, []);
+  const selectFormatIntoEditor = useCallback(
+    (fmt: LabelFormatModel) => {
+      const cloned = cloneFormatModel(fmt);
+      setLabel(cloned);
+      setHeightMm(
+        cloned.height_tenths_mm && cloned.height_tenths_mm > 0
+          ? tenthsToMm(cloned.height_tenths_mm)
+          : estimateLabelHeightMm(cloned.fields),
+      );
+      setSelectedSlot(cloned.fields[0]?.slot ?? null);
+      setUndoStack([]);
+      setRedoStack([]);
+      setIsDirty(false);
+    },
+    [setSelectedSlot],
+  );
 
   const fetchScaleFormats = useCallback(
     async (notify = true) => {
@@ -475,9 +535,132 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       ...prev,
       fields: prev.fields.filter((f) => f.slot !== slot),
     }));
-    if (selectedSlot === slot) {
-      setSelectedSlot(null);
+    setSelectedSlots((prev) => prev.filter((s) => s !== slot));
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedSlots.length === 0) {
+      return;
     }
+    const delSet = new Set(selectedSlots);
+    updateLabel((prev) => ({
+      ...prev,
+      fields: prev.fields.filter((f) => !delSet.has(f.slot)),
+    }));
+    setSelectedSlots([]);
+  };
+
+  const handleCopySelected = () => {
+    if (selectedSlots.length === 0) {
+      return;
+    }
+    const selSet = new Set(selectedSlots);
+    const copied = label.fields.filter((f) => selSet.has(f.slot)).map((f) => ({ ...f }));
+    if (copied.length > 0) {
+      setClipboardFields(copied);
+      onStatus(`Copiado(s) ${copied.length} campo(s) al portapapeles.`);
+    }
+  };
+
+  const handleCutSelected = () => {
+    if (selectedSlots.length === 0) {
+      return;
+    }
+    handleCopySelected();
+    handleDeleteSelected();
+  };
+
+  const handlePasteFields = () => {
+    if (clipboardFields.length === 0) {
+      return;
+    }
+    const maxX = mmToTenths(widthMm);
+    const maxY = mmToTenths(heightMm);
+    const nextFields = [...label.fields];
+    const pastedSlots: number[] = [];
+
+    for (const src of clipboardFields) {
+      const nextSlot = findNextFreeSlot(nextFields);
+      if (nextSlot === null) {
+        onStatus(`Límite alcanzado: máximo ${LABEL_MAX_SLOTS} campos por etiqueta XS.`);
+        break;
+      }
+      const xMin = Math.min(src.x1, src.x2);
+      const boxW = Math.abs(src.x2 - src.x1);
+      const yMin = Math.min(src.y1, src.y2);
+      const yMax = Math.max(src.y1, src.y2);
+      const boxH = yMax - yMin;
+      const yInverted = src.y1 > src.y2;
+
+      const nextXMin = Math.max(0, Math.min(maxX - boxW, xMin + 20));
+      const nextYMin = Math.max(0, Math.min(maxY - boxH, yMin + (invertYAxis ? -20 : 20)));
+      const nextYMax = nextYMin + boxH;
+
+      nextFields.push({
+        ...src,
+        slot: nextSlot,
+        x1: nextXMin,
+        x2: nextXMin + boxW,
+        y1: yInverted ? nextYMax : nextYMin,
+        y2: yInverted ? nextYMin : nextYMax,
+      });
+      pastedSlots.push(nextSlot);
+    }
+
+    if (pastedSlots.length > 0) {
+      updateLabel((prev) => ({ ...prev, active: true, fields: nextFields }));
+      setSelectedSlots(pastedSlots);
+      onStatus(`Pegado(s) ${pastedSlots.length} campo(s).`);
+    }
+  };
+
+  const handleAlign = (mode: FieldAlignMode) => {
+    if (selectedSlots.length < 2) {
+      return;
+    }
+    updateLabel((prev) => ({
+      ...prev,
+      fields: alignFields(prev.fields, selectedSlots, mode, invertYAxis),
+    }));
+  };
+
+  const handleMatchSize = (mode: FieldSizeMatchMode) => {
+    if (selectedSlots.length < 2) {
+      return;
+    }
+    updateLabel((prev) => ({
+      ...prev,
+      fields: matchFieldSize(prev.fields, selectedSlots, mode),
+    }));
+  };
+
+  const handleDistribute = (axis: FieldDistributeAxis) => {
+    if (selectedSlots.length < 3) {
+      return;
+    }
+    updateLabel((prev) => ({
+      ...prev,
+      fields: distributeFields(prev.fields, selectedSlots, axis),
+    }));
+  };
+
+  const handleReorderLayer = (slot: number, direction: "front" | "back") => {
+    updateLabel((prev) => ({
+      ...prev,
+      fields: reorderFieldLayer(prev.fields, slot, direction),
+    }));
+  };
+
+  const handleZoomFit = () => {
+    const container = canvasContainerRef.current;
+    if (!container) {
+      setZoom(1.2);
+      return;
+    }
+    const availW = Math.max(180, container.clientWidth - 90);
+    const availH = Math.max(180, container.clientHeight - 100);
+    const fitZoom = Math.min(availW / (widthMm * PX_PER_MM), availH / (heightMm * PX_PER_MM));
+    setZoom(Math.max(0.6, Math.min(2.4, Number(fitZoom.toFixed(2)))));
   };
 
   const handleNewBlankFormat = () => {
@@ -597,7 +780,45 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     onStatus(`Exportado label-pfid-${label.pfid}.json.`);
   };
 
+  const handleImportJson = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<LabelFormatModel>;
+      if (typeof parsed.pfid !== "number" || !Array.isArray(parsed.fields)) {
+        throw new Error("Archivo JSON sin estructura válida de LabelFormatModel.");
+      }
+      const imported: LabelFormatModel = {
+        pfid: Math.max(0, Math.min(99, Math.round(parsed.pfid))),
+        orientation: typeof parsed.orientation === "number" ? parsed.orientation : 0,
+        active: typeof parsed.active === "boolean" ? parsed.active : true,
+        width_hundredths_mm:
+          typeof parsed.width_hundredths_mm === "number" ? parsed.width_hundredths_mm : 5900,
+        height_tenths_mm:
+          typeof parsed.height_tenths_mm === "number" ? parsed.height_tenths_mm : undefined,
+        name: typeof parsed.name === "string" ? parsed.name.slice(0, 27) : `PFID ${parsed.pfid}`,
+        fields: parsed.fields,
+        raw: Array.isArray(parsed.raw) ? parsed.raw : createBlankLabelFormat(parsed.pfid).raw,
+      };
+      selectFormatIntoEditor(imported);
+      setIsDirty(true);
+      onStatus(`Importado ${file.name} (PFID ${imported.pfid}, ${imported.fields.length} campos).`);
+    } catch (err) {
+      onStatus(`Error al importar JSON: ${String(err)}`);
+    }
+  };
+
   const onCanvasPointerMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const curXMm = Math.max(0, Math.min(widthMm, (ev.clientX - rect.left) / pxPerMm));
+    const rawCurYMm = Math.max(0, Math.min(heightMm, (ev.clientY - rect.top) / pxPerMm));
+    const curYMm = invertYAxis ? heightMm - rawCurYMm : rawCurYMm;
+    setCursorMm({ x: curXMm, y: curYMm });
+
     const drag = dragRef.current;
     if (!drag) {
       return;
@@ -611,55 +832,89 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     const maxXTenths = mmToTenths(widthMm);
     const maxYTenths = mmToTenths(heightMm);
 
-    const origXMin = Math.min(drag.origX1, drag.origX2);
-    const origXMax = Math.max(drag.origX1, drag.origX2);
-    const origYMin = Math.min(drag.origY1, drag.origY2);
-    const origYMax = Math.max(drag.origY1, drag.origY2);
-    const yInverted = drag.origY1 > drag.origY2 || (drag.origY1 === drag.origY2 && invertYAxis);
-
     if (drag.mode === "move") {
-      const boxW = origXMax - origXMin;
-      const boxH = origYMax - origYMin;
-      const nextXMin = Math.max(0, Math.min(maxXTenths - boxW, origXMin + dxTenths));
-      const nextYMin = Math.max(0, Math.min(maxYTenths - boxH, origYMin + dyTenths));
-      const nextYMax = nextYMin + boxH;
-      updateField(
-        drag.slot,
-        {
+      const patches = new Map<number, Partial<LabelFieldModel>>();
+      for (const orig of drag.origFields) {
+        const origXMin = Math.min(orig.x1, orig.x2);
+        const origXMax = Math.max(orig.x1, orig.x2);
+        const origYMin = Math.min(orig.y1, orig.y2);
+        const origYMax = Math.max(orig.y1, orig.y2);
+        const yInverted = orig.y1 > orig.y2 || (orig.y1 === orig.y2 && invertYAxis);
+        const boxW = origXMax - origXMin;
+        const boxH = origYMax - origYMin;
+        const nextXMin = Math.max(0, Math.min(maxXTenths - boxW, origXMin + dxTenths));
+        const nextYMin = Math.max(0, Math.min(maxYTenths - boxH, origYMin + dyTenths));
+        const nextYMax = nextYMin + boxH;
+        patches.set(orig.slot, {
           x1: nextXMin,
           x2: nextXMin + boxW,
           y1: yInverted ? nextYMax : nextYMin,
           y2: yInverted ? nextYMin : nextYMax,
-        },
+        });
+      }
+      updateLabel(
+        (prev) => ({
+          ...prev,
+          fields: prev.fields.map((f) => {
+            const p = patches.get(f.slot);
+            return p ? { ...f, ...p } : f;
+          }),
+        }),
         false,
       );
-    } else {
-      const nextX2 = Math.max(origXMin + 20, Math.min(maxXTenths, origXMax + dxTenths));
+      return;
+    }
+
+    // 8-handle resize (single field)
+    const orig = drag.origFields[0];
+    if (!orig) {
+      return;
+    }
+    const origXMin = Math.min(orig.x1, orig.x2);
+    const origXMax = Math.max(orig.x1, orig.x2);
+    const origYMin = Math.min(orig.y1, orig.y2);
+    const origYMax = Math.max(orig.y1, orig.y2);
+    const yInverted = orig.y1 > orig.y2 || (orig.y1 === orig.y2 && invertYAxis);
+    const minW = 15; // 1.5 mm
+    const minH = 10; // 1.0 mm
+
+    let nextXMin = origXMin;
+    let nextXMax = origXMax;
+    let nextYMin = origYMin;
+    let nextYMax = origYMax;
+
+    const handle = drag.mode;
+    if (handle.includes("w")) {
+      nextXMin = Math.max(0, Math.min(origXMax - minW, origXMin + dxTenths));
+    }
+    if (handle.includes("e")) {
+      nextXMax = Math.max(origXMin + minW, Math.min(maxXTenths, origXMax + dxTenths));
+    }
+    if (handle.includes("n")) {
       if (invertYAxis) {
-        // Bottom-right resize handle moves the lower edge (yMin) while keeping yMax fixed
-        const nextYMin = Math.max(0, Math.min(origYMax - 10, origYMin + dyTenths));
-        updateField(
-          drag.slot,
-          {
-            x2: nextX2,
-            y1: yInverted ? origYMax : nextYMin,
-            y2: yInverted ? nextYMin : origYMax,
-          },
-          false,
-        );
+        nextYMax = Math.max(origYMin + minH, Math.min(maxYTenths, origYMax + dyTenths));
       } else {
-        const nextYMax = Math.max(origYMin + 10, Math.min(maxYTenths, origYMax + dyTenths));
-        updateField(
-          drag.slot,
-          {
-            x2: nextX2,
-            y1: yInverted ? nextYMax : origYMin,
-            y2: yInverted ? origYMin : nextYMax,
-          },
-          false,
-        );
+        nextYMin = Math.max(0, Math.min(origYMax - minH, origYMin + dyTenths));
       }
     }
+    if (handle.includes("s")) {
+      if (invertYAxis) {
+        nextYMin = Math.max(0, Math.min(origYMax - minH, origYMin + dyTenths));
+      } else {
+        nextYMax = Math.max(origYMin + minH, Math.min(maxYTenths, origYMax + dyTenths));
+      }
+    }
+
+    updateField(
+      orig.slot,
+      {
+        x1: nextXMin,
+        x2: nextXMax,
+        y1: yInverted ? nextYMax : nextYMin,
+        y2: yInverted ? nextYMin : nextYMax,
+      },
+      false,
+    );
   };
 
   const stopDrag = (ev?: React.PointerEvent<HTMLDivElement>) => {
@@ -674,49 +929,115 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   };
 
   const onCanvasKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!selectedField) {
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (mod) {
+      const lower = ev.key.toLowerCase();
+      if (lower === "a") {
+        ev.preventDefault();
+        setSelectedSlots(label.fields.map((f) => f.slot));
+        return;
+      }
+      if (lower === "c") {
+        ev.preventDefault();
+        handleCopySelected();
+        return;
+      }
+      if (lower === "x") {
+        ev.preventDefault();
+        handleCutSelected();
+        return;
+      }
+      if (lower === "v") {
+        ev.preventDefault();
+        handlePasteFields();
+        return;
+      }
+      if (lower === "d" && selectedField) {
+        ev.preventDefault();
+        handleDuplicateField(selectedField);
+        return;
+      }
+      if (lower === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if (lower === "y") {
+        ev.preventDefault();
+        handleRedo();
+        return;
+      }
+    }
+
+    if (selectedSlots.length === 0) {
       return;
     }
+
+    if (ev.key === "Delete" || ev.key === "Backspace") {
+      ev.preventDefault();
+      handleDeleteSelected();
+      return;
+    }
+
+    if (
+      ev.key !== "ArrowLeft" &&
+      ev.key !== "ArrowRight" &&
+      ev.key !== "ArrowUp" &&
+      ev.key !== "ArrowDown"
+    ) {
+      return;
+    }
+
+    ev.preventDefault();
     const stepTenths = ev.shiftKey ? 20 : 5; // 2.0mm or 0.5mm
     const maxX = mmToTenths(widthMm);
     const maxY = mmToTenths(heightMm);
-    const xMin = Math.min(selectedField.x1, selectedField.x2);
-    const w = Math.abs(selectedField.x2 - selectedField.x1);
-    const yMin = Math.min(selectedField.y1, selectedField.y2);
-    const yMax = Math.max(selectedField.y1, selectedField.y2);
-    const h = yMax - yMin;
-    const yInverted =
-      selectedField.y1 > selectedField.y2 || (selectedField.y1 === selectedField.y2 && invertYAxis);
     const ySign = invertYAxis ? -1 : 1;
+    const selSet = new Set(selectedSlots);
 
-    if (ev.key === "ArrowLeft") {
-      ev.preventDefault();
-      const nextX1 = Math.max(0, xMin - stepTenths);
-      updateField(selectedField.slot, { x1: nextX1, x2: nextX1 + w });
-    } else if (ev.key === "ArrowRight") {
-      ev.preventDefault();
-      const nextX1 = Math.min(maxX - w, xMin + stepTenths);
-      updateField(selectedField.slot, { x1: nextX1, x2: nextX1 + w });
-    } else if (ev.key === "ArrowUp") {
-      ev.preventDefault();
-      const nextYMin = Math.max(0, Math.min(maxY - h, yMin - stepTenths * ySign));
-      const nextYMax = nextYMin + h;
-      updateField(selectedField.slot, {
-        y1: yInverted ? nextYMax : nextYMin,
-        y2: yInverted ? nextYMin : nextYMax,
-      });
-    } else if (ev.key === "ArrowDown") {
-      ev.preventDefault();
-      const nextYMin = Math.max(0, Math.min(maxY - h, yMin + stepTenths * ySign));
-      const nextYMax = nextYMin + h;
-      updateField(selectedField.slot, {
-        y1: yInverted ? nextYMax : nextYMin,
-        y2: yInverted ? nextYMin : nextYMax,
-      });
-    } else if (ev.key === "Delete" || ev.key === "Backspace") {
-      ev.preventDefault();
-      handleDeleteField(selectedField.slot);
-    }
+    updateLabel((prev) => ({
+      ...prev,
+      fields: prev.fields.map((field) => {
+        if (!selSet.has(field.slot)) {
+          return field;
+        }
+        const xMin = Math.min(field.x1, field.x2);
+        const w = Math.abs(field.x2 - field.x1);
+        const yMin = Math.min(field.y1, field.y2);
+        const yMax = Math.max(field.y1, field.y2);
+        const h = yMax - yMin;
+        const yInverted = field.y1 > field.y2 || (field.y1 === field.y2 && invertYAxis);
+
+        if (ev.key === "ArrowLeft") {
+          const nextX1 = Math.max(0, xMin - stepTenths);
+          return { ...field, x1: nextX1, x2: nextX1 + w };
+        }
+        if (ev.key === "ArrowRight") {
+          const nextX1 = Math.min(maxX - w, xMin + stepTenths);
+          return { ...field, x1: nextX1, x2: nextX1 + w };
+        }
+        if (ev.key === "ArrowUp") {
+          const nextYMin = Math.max(0, Math.min(maxY - h, yMin - stepTenths * ySign));
+          const nextYMax = nextYMin + h;
+          return {
+            ...field,
+            y1: yInverted ? nextYMax : nextYMin,
+            y2: yInverted ? nextYMin : nextYMax,
+          };
+        }
+        const nextYMin = Math.max(0, Math.min(maxY - h, yMin + stepTenths * ySign));
+        const nextYMax = nextYMin + h;
+        return {
+          ...field,
+          y1: yInverted ? nextYMax : nextYMin,
+          y2: yInverted ? nextYMin : nextYMax,
+        };
+      }),
+    }));
   };
 
   const hTicks = useMemo(() => {
@@ -839,9 +1160,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </Button>
-          <span className="w-11 text-center font-mono text-xs tabular-nums">
+          <button
+            type="button"
+            onClick={() => setZoom(1.0)}
+            title="Restablecer zoom a 100%"
+            className="w-11 cursor-pointer rounded px-1 py-0.5 text-center font-mono text-xs tabular-nums hover:bg-muted"
+          >
             {Math.round(zoom * 100)}%
-          </span>
+          </button>
           <Button
             size="icon"
             variant="outline"
@@ -849,6 +1175,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             title="Acercar"
           >
             <ZoomIn className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="icon" variant="outline" onClick={handleZoomFit} title="Ajustar al lienzo">
+            <Maximize2 className="h-3.5 w-3.5" />
           </Button>
           <Button
             size="icon"
@@ -933,7 +1262,22 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             <CheckCircle2 className="mr-1 h-3 w-3" />
             {validation.byteSize} B • {label.fields.length}/{LABEL_MAX_SLOTS}
           </Badge>
-          <Button size="sm" variant="outline" onClick={handleExportJson}>
+          <input
+            ref={jsonImportInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(ev) => void handleImportJson(ev)}
+            className="hidden"
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => jsonImportInputRef.current?.click()}
+            title="Importar formato de etiqueta desde respaldo JSON"
+          >
+            <FileUp className="h-3.5 w-3.5" /> Importar
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleExportJson} title="Exportar JSON">
             <Download className="h-3.5 w-3.5" /> JSON
           </Button>
           <Button
@@ -1165,7 +1509,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               ) : (
                 label.fields.map((f) => {
                   const meta = getFieldTypeMeta(f.field_type);
-                  const active = f.slot === selectedSlot;
+                  const active = selectedSlots.includes(f.slot);
                   const offLabel = isFieldOffLabel(f, widthMm, heightMm);
                   const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm);
                   const overlapping = overlappingSlots.has(f.slot);
@@ -1173,7 +1517,13 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     <button
                       key={`layer-${f.slot}`}
                       type="button"
-                      onClick={() => setSelectedSlot(f.slot)}
+                      onClick={(ev) => {
+                        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+                          toggleSlotSelection(f.slot);
+                        } else {
+                          setSelectedSlot(f.slot);
+                        }
+                      }}
                       className={`flex w-full cursor-pointer items-center justify-between gap-1 rounded border px-2 py-1 text-left ${
                         active
                           ? "border-primary bg-primary/10 font-medium text-primary"
@@ -1212,15 +1562,161 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           </div>
         </div>
 
-        {/* Center Canvas with mm Rulers */}
+        {/* Center Canvas with Alignment Bar, mm Rulers & Status Bar */}
         <div
+          ref={canvasContainerRef}
           role="application"
           aria-label="Label design canvas"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Interactive canvas handles keyboard shortcuts and arrow-key positioning
           tabIndex={0}
           onKeyDown={onCanvasKeyDown}
-          className="flex flex-col items-center justify-start overflow-auto rounded-md border border-border bg-muted/40 p-6 outline-none focus:ring-1 focus:ring-primary/30 lg:col-span-6"
+          className="flex flex-col items-center justify-between gap-3 overflow-auto rounded-md border border-border bg-muted/40 p-4 outline-none focus:ring-1 focus:ring-primary/30 lg:col-span-6"
         >
+          {/* CAD Alignment, Sizing, Distribution & Clipboard Bar */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-1.5 rounded border border-border bg-card/90 px-2 py-1 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length === 0}
+                onClick={handleCutSelected}
+                title="Cortar (Ctrl+X)"
+              >
+                <Scissors className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length === 0}
+                onClick={handleCopySelected}
+                title="Copiar (Ctrl+C)"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={clipboardFields.length === 0}
+                onClick={handlePasteFields}
+                title="Pegar (Ctrl+V)"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" />
+              </Button>
+
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("left")}
+                title="Alinear a la izquierda (requiere 2+ campos con Shift+Click)"
+              >
+                <AlignStartVertical className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("center-h")}
+                title="Centrar horizontalmente"
+              >
+                <AlignCenterVertical className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("right")}
+                title="Alinear a la derecha"
+              >
+                <AlignEndVertical className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("top")}
+                title="Alinear arriba"
+              >
+                <AlignStartHorizontal className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("center-v")}
+                title="Centrar verticalmente"
+              >
+                <AlignCenterHorizontal className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleAlign("bottom")}
+                title="Alinear abajo"
+              >
+                <AlignEndHorizontal className="h-3.5 w-3.5" />
+              </Button>
+
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleMatchSize("width")}
+                title="Igualar ancho al primer campo seleccionado"
+              >
+                <MoveHorizontal className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 2}
+                onClick={() => handleMatchSize("height")}
+                title="Igualar alto al primer campo seleccionado"
+              >
+                <MoveVertical className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 3}
+                onClick={() => handleDistribute("horizontal")}
+                title="Distribuir horizontalmente (3+ campos)"
+              >
+                <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                disabled={selectedSlots.length < 3}
+                onClick={() => handleDistribute("vertical")}
+                title="Distribuir verticalmente (3+ campos)"
+              >
+                <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <span className="text-[10px] text-muted-foreground">
+              Shift+Click: multiselección • Ctrl+A/C/V
+            </span>
+          </div>
+
           <div className="inline-block select-none">
             {/* Top Horizontal Ruler (mm) */}
             <div className="ml-7 flex items-end" style={{ width: widthMm * pxPerMm, height: 22 }}>
@@ -1276,6 +1772,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 onPointerMove={onCanvasPointerMove}
                 onPointerUp={stopDrag}
                 onPointerCancel={stopDrag}
+                onPointerLeave={() => setCursorMm(null)}
                 onPointerDown={() => setSelectedSlot(null)}
               >
                 {/* Pre-printed label tracing image */}
@@ -1345,7 +1842,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     field.field_type === 24 ||
                     field.field_type === 142 ||
                     field.field_type === 143;
-                  const isSelected = field.slot === selectedSlot;
+                  const isSelected = selectedSlots.includes(field.slot);
+                  const isPrimarySelected = field.slot === selectedSlot;
                   const offLabel = isFieldOffLabel(field, widthMm, heightMm);
                   const inDeadspace = showDeadspace && isFieldInDeadspace(field, widthMm, heightMm);
                   const overlapping = overlappingSlots.has(field.slot);
@@ -1388,7 +1886,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         : "justify-start text-left";
 
                   const ringClass = isSelected
-                    ? "z-20 ring-2 ring-primary ring-offset-1"
+                    ? isPrimarySelected
+                      ? "z-20 ring-2 ring-primary ring-offset-1"
+                      : "z-20 ring-2 ring-primary/65"
                     : offLabel
                       ? "z-10 ring-2 ring-destructive"
                       : overlapping || inDeadspace
@@ -1401,22 +1901,44 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                       title={fieldWarningTitle}
                       onPointerDown={(ev) => {
                         ev.stopPropagation();
-                        setSelectedSlot(field.slot);
+                        let activeSlots: number[];
+                        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+                          activeSlots = selectedSlots.includes(field.slot)
+                            ? selectedSlots.filter((s) => s !== field.slot)
+                            : [...selectedSlots, field.slot];
+                          setSelectedSlots(activeSlots);
+                          if (!activeSlots.includes(field.slot)) {
+                            return;
+                          }
+                        } else if (selectedSlots.includes(field.slot) && selectedSlots.length > 1) {
+                          activeSlots = selectedSlots;
+                        } else {
+                          activeSlots = [field.slot];
+                          setSelectedSlots(activeSlots);
+                        }
+
+                        const activeSet = new Set(activeSlots);
+                        const origFields: DragOrigField[] = label.fields
+                          .filter((f) => activeSet.has(f.slot))
+                          .map((f) => ({
+                            slot: f.slot,
+                            x1: f.x1,
+                            y1: f.y1,
+                            x2: f.x2,
+                            y2: f.y2,
+                          }));
+
                         setUndoStack((stack) => [...stack.slice(-29), cloneFormatModel(label)]);
                         setRedoStack([]);
                         ev.currentTarget.parentElement?.setPointerCapture(ev.pointerId);
                         dragRef.current = {
-                          slot: field.slot,
                           mode: "move",
                           startClientX: ev.clientX,
                           startClientY: ev.clientY,
-                          origX1: field.x1,
-                          origY1: field.y1,
-                          origX2: field.x2,
-                          origY2: field.y2,
+                          origFields,
                         };
                       }}
-                      className={`absolute cursor-move overflow-hidden ${ringClass} ${
+                      className={`absolute cursor-move ${isPrimarySelected && selectedSlots.length === 1 ? "overflow-visible" : "overflow-hidden"} ${ringClass} ${
                         field.field_type === 58 ? "border-2 border-slate-900" : ""
                       } ${field.field_type === 57 ? "bg-slate-900" : ""}`}
                       style={{
@@ -1429,7 +1951,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                       }}
                     >
                       {field.field_type === 10 && barcodeSvg ? (
-                        <div className="flex h-full w-full flex-col items-center justify-between px-0.5 py-0.5">
+                        <div className="flex h-full w-full flex-col items-center justify-between overflow-hidden px-0.5 py-0.5">
                           <svg
                             role="img"
                             aria-label="Barcode preview"
@@ -1457,7 +1979,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         </div>
                       ) : field.field_type === 57 || field.field_type === 58 ? null : (
                         <div
-                          className={`flex h-full w-full px-0.5 leading-[1.08] ${justifyClass} ${
+                          className={`flex h-full w-full overflow-hidden px-0.5 leading-[1.08] ${justifyClass} ${
                             isMultiline
                               ? "items-start whitespace-pre-wrap break-words"
                               : "items-end whitespace-nowrap"
@@ -1473,33 +1995,65 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         </div>
                       )}
 
-                      {isSelected && (
-                        <div
-                          onPointerDown={(ev) => {
-                            ev.stopPropagation();
-                            setUndoStack((stack) => [...stack.slice(-29), cloneFormatModel(label)]);
-                            setRedoStack([]);
-                            ev.currentTarget.parentElement?.parentElement?.setPointerCapture(
-                              ev.pointerId,
-                            );
-                            dragRef.current = {
-                              slot: field.slot,
-                              mode: "resize",
-                              startClientX: ev.clientX,
-                              startClientY: ev.clientY,
-                              origX1: field.x1,
-                              origY1: field.y1,
-                              origX2: field.x2,
-                              origY2: field.y2,
-                            };
-                          }}
-                          className="absolute bottom-0 right-0 h-2.5 w-2.5 cursor-nwse-resize bg-primary"
-                        />
-                      )}
+                      {isPrimarySelected &&
+                        selectedSlots.length === 1 &&
+                        RESIZE_HANDLES.map(({ handle, className }) => (
+                          <div
+                            key={handle}
+                            onPointerDown={(ev) => {
+                              ev.stopPropagation();
+                              setUndoStack((stack) => [
+                                ...stack.slice(-29),
+                                cloneFormatModel(label),
+                              ]);
+                              setRedoStack([]);
+                              ev.currentTarget.parentElement?.parentElement?.setPointerCapture(
+                                ev.pointerId,
+                              );
+                              dragRef.current = {
+                                mode: handle,
+                                startClientX: ev.clientX,
+                                startClientY: ev.clientY,
+                                origFields: [
+                                  {
+                                    slot: field.slot,
+                                    x1: field.x1,
+                                    y1: field.y1,
+                                    x2: field.x2,
+                                    y2: field.y2,
+                                  },
+                                ],
+                              };
+                            }}
+                            className={`absolute h-2 w-2 rounded-[1px] border border-white bg-primary shadow-xs ${className}`}
+                          />
+                        ))}
                     </div>
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* Live Status Bar */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/90 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Etiqueta: {widthMm.toFixed(1)} × {heightMm.toFixed(1)} mm
+              </span>
+              <span>
+                Cursor: {cursorMm ? `${cursorMm.x.toFixed(1)}, ${cursorMm.y.toFixed(1)} mm` : "—"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                {selectedSlots.length === 0
+                  ? "Sin selección"
+                  : selectedSlots.length === 1
+                    ? `#${selectedSlot} ${selectedFieldMeta?.label ?? ""}`
+                    : `${selectedSlots.length} campos seleccionados`}
+              </span>
+              <span>Zoom: {Math.round(zoom * 100)}%</span>
             </div>
           </div>
         </div>
@@ -1615,19 +2169,39 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   </h3>
                   <p className="truncate text-[11px] text-foreground">{selectedFieldTypeLabel}</p>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <Button
-                    size="sm"
+                    size="icon"
                     variant="ghost"
-                    title="Duplicar campo"
+                    className="h-7 w-7"
+                    title="Traer al frente"
+                    onClick={() => handleReorderLayer(selectedField.slot, "front")}
+                  >
+                    <ArrowUpToLine className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    title="Enviar atrás"
+                    onClick={() => handleReorderLayer(selectedField.slot, "back")}
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    title="Duplicar campo (Ctrl+D)"
                     onClick={() => handleDuplicateField(selectedField)}
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                   <Button
-                    size="sm"
+                    size="icon"
                     variant="ghost"
-                    title="Eliminar campo"
+                    className="h-7 w-7"
+                    title="Eliminar campo (Supr)"
                     onClick={() => handleDeleteField(selectedField.slot)}
                   >
                     <Trash2 className="h-3.5 w-3.5 text-destructive" />
