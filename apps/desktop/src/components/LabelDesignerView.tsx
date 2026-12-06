@@ -1,22 +1,32 @@
 import {
   ABML_FONTS,
   type BarcodeFormat,
+  LABEL_FIELD_CATEGORIES,
   LABEL_FIELD_TYPES,
   LABEL_MAX_SLOTS,
+  type LabelFieldCategory,
   type LabelFieldModel,
   type LabelFormat,
   type LabelFormatModel,
   type Plu,
+  STATIONERY_PRESETS,
   type Scale,
   type StoredText,
+  XS_PRINTER_SPECS,
   createBlankLabelFormat,
   encodeBarcodeToBars,
   estimateLabelHeightMm,
   fieldStyleAlignment,
+  fieldToScreenRectMm,
   findNextFreePfid,
   findNextFreeSlot,
+  findOverlappingSlots,
   getAbmlFontSpec,
+  getFieldTypeMeta,
+  getXsPrintableAreaMm,
   hundredthsToMm,
+  isFieldInDeadspace,
+  isFieldOffLabel,
   labelFormatToModel,
   mmToHundredths,
   mmToTenths,
@@ -33,11 +43,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Copy,
   Download,
   FilePlus2,
   Grid3X3,
+  ImagePlus,
   Layers,
   Loader2,
   Printer,
@@ -46,9 +58,11 @@ import {
   RotateCw,
   Search,
   Send,
+  ShieldAlert,
   Trash2,
   Undo2,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -113,13 +127,28 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const [sampleWeightKg, setSampleWeightKg] = useState<number>(0.5);
   const [zoom, setZoom] = useState<number>(1.2);
   const [showGrid, setShowGrid] = useState<boolean>(true);
+  const [showDeadspace, setShowDeadspace] = useState<boolean>(true);
   const [snapMm, setSnapMm] = useState<number>(0.5);
-  const [invertYAxis, setInvertYAxis] = useState<boolean>(false);
+  const [invertYAxis, setInvertYAxis] = useState<boolean>(true);
+  const [tracingImageUrl, setTracingImageUrl] = useState<string | null>(null);
+  const [tracingOpacity, setTracingOpacity] = useState<number>(0.35);
+  const [fieldSearch, setFieldSearch] = useState<string>("");
+  const [selectedCategory, setSelectedCategory] = useState<LabelFieldCategory | "all">("all");
   const [undoStack, setUndoStack] = useState<LabelFormatModel[]>([]);
   const [redoStack, setRedoStack] = useState<LabelFormatModel[]>([]);
   const dragRef = useRef<DragState | null>(null);
+  const tracingInputRef = useRef<HTMLInputElement | null>(null);
   const isDirtyRef = useRef(false);
   const activeRequestRef = useRef(0);
+
+  // Revoke object URL when tracing image changes or component unmounts
+  useEffect(() => {
+    return () => {
+      if (tracingImageUrl) {
+        URL.revokeObjectURL(tracingImageUrl);
+      }
+    };
+  }, [tracingImageUrl]);
 
   const pxPerMm = PX_PER_MM * zoom;
 
@@ -278,7 +307,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   }, [selectedScale, fetchScaleFormats]);
 
   const widthMm = Math.max(10, hundredthsToMm(label.width_hundredths_mm));
-  const validation = useMemo(() => validateLabelFormat(label), [label]);
+  const validation = useMemo(() => validateLabelFormat(label, heightMm), [label, heightMm]);
+  const printableArea = useMemo(() => getXsPrintableAreaMm(widthMm, heightMm), [widthMm, heightMm]);
+  const overlappingSlots = useMemo(() => findOverlappingSlots(label.fields), [label.fields]);
   const previewPlu = useMemo(
     () => plus.find((p) => p.id === previewPluId) ?? plus[0] ?? null,
     [plus, previewPluId],
@@ -287,16 +318,43 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     () => label.fields.find((f) => f.slot === selectedSlot) ?? null,
     [label.fields, selectedSlot],
   );
+  const selectedFieldMeta = useMemo(
+    () => (selectedField ? getFieldTypeMeta(selectedField.field_type) : undefined),
+    [selectedField],
+  );
 
   const selectedFieldTypeLabel = useMemo(() => {
     if (!selectedField) {
       return "";
     }
-    const meta = LABEL_FIELD_TYPES.find((item) => item.ft === selectedField.field_type);
-    return meta
-      ? `${meta.label} (FT ${selectedField.field_type})`
+    return selectedFieldMeta
+      ? `${selectedFieldMeta.label} (FT ${selectedField.field_type})`
       : `FT ${selectedField.field_type}`;
-  }, [selectedField]);
+  }, [selectedField, selectedFieldMeta]);
+
+  const filteredFieldTypes = useMemo(() => {
+    const q = fieldSearch.trim().toLowerCase();
+    return LABEL_FIELD_TYPES.filter((item) => {
+      if (selectedCategory !== "all" && item.category !== selectedCategory) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return item.label.toLowerCase().includes(q) || String(item.ft).includes(q);
+    });
+  }, [fieldSearch, selectedCategory]);
+
+  const handleTracingImageUpload = (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    setTracingImageUrl(nextUrl);
+    onStatus(`Imagen de calco cargada: ${file.name}`);
+    ev.target.value = "";
+  };
 
   const updateLabel = useCallback(
     (updater: (prev: LabelFormatModel) => LabelFormatModel, recordHistory = true) => {
@@ -357,13 +415,26 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       onStatus(`Límite alcanzado: máximo ${LABEL_MAX_SLOTS} campos por etiqueta XS.`);
       return;
     }
+    const maxX = mmToTenths(widthMm);
+    const maxY = mmToTenths(heightMm);
+    const xMin = Math.min(field.x1, field.x2);
+    const boxW = Math.abs(field.x2 - field.x1);
+    const yMin = Math.min(field.y1, field.y2);
+    const yMax = Math.max(field.y1, field.y2);
+    const boxH = yMax - yMin;
+    const yInverted = field.y1 > field.y2;
+
+    const nextXMin = Math.max(0, Math.min(maxX - boxW, xMin + 20));
+    const nextYMin = Math.max(0, Math.min(maxY - boxH, yMin + (invertYAxis ? -20 : 20)));
+    const nextYMax = nextYMin + boxH;
+
     const copy: LabelFieldModel = {
       ...field,
       slot: nextSlot,
-      x1: Math.min(mmToTenths(widthMm) - 20, field.x1 + 20),
-      y1: Math.min(mmToTenths(heightMm) - 10, field.y1 + 20),
-      x2: Math.min(mmToTenths(widthMm), field.x2 + 20),
-      y2: Math.min(mmToTenths(heightMm), field.y2 + 20),
+      x1: nextXMin,
+      x2: nextXMin + boxW,
+      y1: yInverted ? nextYMax : nextYMin,
+      y2: yInverted ? nextYMin : nextYMax,
     };
     updateLabel((prev) => ({ ...prev, fields: [...prev.fields, copy] }));
     setSelectedSlot(nextSlot);
@@ -380,15 +451,18 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     const hMm = Math.min(meta?.defaultHeightMm ?? 6, heightMm - 4);
     const offsetMm = (label.fields.length % 5) * 3 + 2;
 
+    const y1Mm = invertYAxis ? Math.max(hMm, heightMm - offsetMm) : offsetMm;
+    const y2Mm = invertYAxis ? Math.max(0, y1Mm - hMm) : Math.min(heightMm, offsetMm + hMm);
+
     const newField: LabelFieldModel = {
       slot: nextSlot,
       field_type: ft,
       orientation: 0,
       style: 49,
       x1: mmToTenths(offsetMm),
-      y1: mmToTenths(offsetMm),
+      y1: mmToTenths(y1Mm),
       x2: mmToTenths(Math.min(widthMm, offsetMm + wMm)),
-      y2: mmToTenths(Math.min(heightMm, offsetMm + hMm)),
+      y2: mmToTenths(y2Mm),
       font: meta?.defaultFont ?? "2",
       dsr: ft === 10 || ft === 11 ? 1 : 0,
     };
@@ -510,13 +584,17 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   };
 
   const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(label, null, 2)], { type: "application/json" });
+    const json = JSON.stringify(label, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `label-pfid-${label.pfid}.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onStatus(`Exportado label-pfid-${label.pfid}.json.`);
   };
 
   const onCanvasPointerMove = (ev: React.PointerEvent<HTMLDivElement>) => {
@@ -533,25 +611,54 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     const maxXTenths = mmToTenths(widthMm);
     const maxYTenths = mmToTenths(heightMm);
 
+    const origXMin = Math.min(drag.origX1, drag.origX2);
+    const origXMax = Math.max(drag.origX1, drag.origX2);
+    const origYMin = Math.min(drag.origY1, drag.origY2);
+    const origYMax = Math.max(drag.origY1, drag.origY2);
+    const yInverted = drag.origY1 > drag.origY2 || (drag.origY1 === drag.origY2 && invertYAxis);
+
     if (drag.mode === "move") {
-      const boxW = drag.origX2 - drag.origX1;
-      const boxH = drag.origY2 - drag.origY1;
-      const nextX1 = Math.max(0, Math.min(maxXTenths - boxW, drag.origX1 + dxTenths));
-      const nextY1 = Math.max(0, Math.min(maxYTenths - boxH, drag.origY1 + dyTenths));
+      const boxW = origXMax - origXMin;
+      const boxH = origYMax - origYMin;
+      const nextXMin = Math.max(0, Math.min(maxXTenths - boxW, origXMin + dxTenths));
+      const nextYMin = Math.max(0, Math.min(maxYTenths - boxH, origYMin + dyTenths));
+      const nextYMax = nextYMin + boxH;
       updateField(
         drag.slot,
         {
-          x1: nextX1,
-          y1: nextY1,
-          x2: nextX1 + boxW,
-          y2: nextY1 + boxH,
+          x1: nextXMin,
+          x2: nextXMin + boxW,
+          y1: yInverted ? nextYMax : nextYMin,
+          y2: yInverted ? nextYMin : nextYMax,
         },
         false,
       );
     } else {
-      const nextX2 = Math.max(drag.origX1 + 20, Math.min(maxXTenths, drag.origX2 + dxTenths));
-      const nextY2 = Math.max(drag.origY1 + 10, Math.min(maxYTenths, drag.origY2 + dyTenths));
-      updateField(drag.slot, { x2: nextX2, y2: nextY2 }, false);
+      const nextX2 = Math.max(origXMin + 20, Math.min(maxXTenths, origXMax + dxTenths));
+      if (invertYAxis) {
+        // Bottom-right resize handle moves the lower edge (yMin) while keeping yMax fixed
+        const nextYMin = Math.max(0, Math.min(origYMax - 10, origYMin + dyTenths));
+        updateField(
+          drag.slot,
+          {
+            x2: nextX2,
+            y1: yInverted ? origYMax : nextYMin,
+            y2: yInverted ? nextYMin : origYMax,
+          },
+          false,
+        );
+      } else {
+        const nextYMax = Math.max(origYMin + 10, Math.min(maxYTenths, origYMax + dyTenths));
+        updateField(
+          drag.slot,
+          {
+            x2: nextX2,
+            y1: yInverted ? nextYMax : origYMin,
+            y2: yInverted ? origYMin : nextYMax,
+          },
+          false,
+        );
+      }
     }
   };
 
@@ -573,26 +680,39 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     const stepTenths = ev.shiftKey ? 20 : 5; // 2.0mm or 0.5mm
     const maxX = mmToTenths(widthMm);
     const maxY = mmToTenths(heightMm);
-    const w = selectedField.x2 - selectedField.x1;
-    const h = selectedField.y2 - selectedField.y1;
+    const xMin = Math.min(selectedField.x1, selectedField.x2);
+    const w = Math.abs(selectedField.x2 - selectedField.x1);
+    const yMin = Math.min(selectedField.y1, selectedField.y2);
+    const yMax = Math.max(selectedField.y1, selectedField.y2);
+    const h = yMax - yMin;
+    const yInverted =
+      selectedField.y1 > selectedField.y2 || (selectedField.y1 === selectedField.y2 && invertYAxis);
     const ySign = invertYAxis ? -1 : 1;
 
     if (ev.key === "ArrowLeft") {
       ev.preventDefault();
-      const x1 = Math.max(0, selectedField.x1 - stepTenths);
-      updateField(selectedField.slot, { x1, x2: x1 + w });
+      const nextX1 = Math.max(0, xMin - stepTenths);
+      updateField(selectedField.slot, { x1: nextX1, x2: nextX1 + w });
     } else if (ev.key === "ArrowRight") {
       ev.preventDefault();
-      const x1 = Math.min(maxX - w, selectedField.x1 + stepTenths);
-      updateField(selectedField.slot, { x1, x2: x1 + w });
+      const nextX1 = Math.min(maxX - w, xMin + stepTenths);
+      updateField(selectedField.slot, { x1: nextX1, x2: nextX1 + w });
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
-      const y1 = Math.max(0, Math.min(maxY - h, selectedField.y1 - stepTenths * ySign));
-      updateField(selectedField.slot, { y1, y2: y1 + h });
+      const nextYMin = Math.max(0, Math.min(maxY - h, yMin - stepTenths * ySign));
+      const nextYMax = nextYMin + h;
+      updateField(selectedField.slot, {
+        y1: yInverted ? nextYMax : nextYMin,
+        y2: yInverted ? nextYMin : nextYMax,
+      });
     } else if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      const y1 = Math.max(0, Math.min(maxY - h, selectedField.y1 + stepTenths * ySign));
-      updateField(selectedField.slot, { y1, y2: y1 + h });
+      const nextYMin = Math.max(0, Math.min(maxY - h, yMin + stepTenths * ySign));
+      const nextYMax = nextYMin + h;
+      updateField(selectedField.slot, {
+        y1: yInverted ? nextYMax : nextYMin,
+        y2: yInverted ? nextYMin : nextYMax,
+      });
     } else if (ev.key === "Delete" || ev.key === "Backspace") {
       ev.preventDefault();
       handleDeleteField(selectedField.slot);
@@ -738,6 +858,51 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           >
             <Grid3X3 className="h-3.5 w-3.5" />
           </Button>
+          <Button
+            size="sm"
+            variant={showDeadspace ? "secondary" : "outline"}
+            onClick={() => setShowDeadspace((d) => !d)}
+            title="Mostrar márgenes no imprimibles del cabezal XS (56 mm / 2 mm)"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" /> Márgenes XS
+          </Button>
+          <input
+            ref={tracingInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleTracingImageUpload}
+            className="hidden"
+          />
+          <Button
+            size="sm"
+            variant={tracingImageUrl ? "secondary" : "outline"}
+            onClick={() => tracingInputRef.current?.click()}
+            title="Cargar imagen de etiqueta preimpresa (calco) en el fondo del lienzo"
+          >
+            <ImagePlus className="h-3.5 w-3.5" /> Calco
+          </Button>
+          {tracingImageUrl && (
+            <div className="flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]">
+              <input
+                type="range"
+                min={0.1}
+                max={0.9}
+                step={0.05}
+                value={tracingOpacity}
+                onChange={(ev) => setTracingOpacity(Number(ev.target.value))}
+                title="Opacidad de imagen de calco"
+                className="w-14 accent-primary"
+              />
+              <button
+                type="button"
+                onClick={() => setTracingImageUrl(null)}
+                title="Quitar imagen de calco"
+                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           <select
             value={snapMm}
             onChange={(ev) => setSnapMm(Number(ev.target.value))}
@@ -750,7 +915,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           </select>
           <label
             className="flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 text-xs"
-            title="Invertir eje Y (origen inferior-izquierdo)"
+            title="Origen inferior-izquierdo (nativo de básculas Avery Berkel XS)"
           >
             <input
               type="checkbox"
@@ -758,7 +923,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               onChange={(ev) => setInvertYAxis(ev.target.checked)}
               className="h-3 w-3 accent-primary"
             />
-            <span>Origen Y↓</span>
+            <span>Origen Y↑ (XS)</span>
           </label>
         </div>
 
@@ -916,7 +1081,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           />
         </label>
         {!validation.valid && (
-          <span className="text-destructive">{validation.errors.join(" • ")}</span>
+          <span className="flex items-center gap-1 text-destructive">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            {validation.errors.join(" • ")}
+          </span>
+        )}
+        {validation.warnings.length > 0 && (
+          <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            {validation.warnings.join(" • ")}
+          </span>
         )}
       </div>
 
@@ -925,11 +1099,46 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         {/* Left Palette + Active Layers */}
         <div className="space-y-4 rounded-md border border-border bg-card p-3 lg:col-span-3">
           <div>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("labels.addField")}
-            </h3>
+            <div className="mb-2 flex items-center justify-between gap-1">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("labels.addField")}
+              </h3>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {filteredFieldTypes.length}/{LABEL_FIELD_TYPES.length}
+              </span>
+            </div>
+            <div className="mb-2 space-y-1.5">
+              <select
+                aria-label="Categoría de campo"
+                value={selectedCategory}
+                onChange={(ev) =>
+                  setSelectedCategory(ev.target.value as LabelFieldCategory | "all")
+                }
+                className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+              >
+                <option value="all">Todas las categorías (38)</option>
+                {LABEL_FIELD_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
+                  </option>
+                ))}
+              </select>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={fieldSearch}
+                  onChange={(ev) => setFieldSearch(ev.target.value)}
+                  placeholder="Filtrar campo o FT..."
+                  className="w-full rounded border border-border bg-background py-1 pr-2 pl-6 text-xs"
+                />
+              </div>
+            </div>
             <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1">
-              {LABEL_FIELD_TYPES.map((item) => (
+              {filteredFieldTypes.map((item) => (
                 <Button
                   key={item.ft}
                   size="sm"
@@ -937,7 +1146,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   className="justify-start text-xs"
                   onClick={() => handleAddField(item.ft)}
                 >
-                  <span className="mr-1.5 font-mono text-[10px] text-muted-foreground">
+                  <span className="mr-1.5 w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
                     {item.ft}
                   </span>
                   <span className="truncate">{item.label}</span>
@@ -955,23 +1164,44 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <p className="text-[11px] text-muted-foreground">Sin campos en este formato.</p>
               ) : (
                 label.fields.map((f) => {
-                  const meta = LABEL_FIELD_TYPES.find((item) => item.ft === f.field_type);
+                  const meta = getFieldTypeMeta(f.field_type);
                   const active = f.slot === selectedSlot;
+                  const offLabel = isFieldOffLabel(f, widthMm, heightMm);
+                  const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm);
+                  const overlapping = overlappingSlots.has(f.slot);
                   return (
                     <button
                       key={`layer-${f.slot}`}
                       type="button"
                       onClick={() => setSelectedSlot(f.slot)}
-                      className={`flex w-full cursor-pointer items-center justify-between rounded border px-2 py-1 text-left ${
+                      className={`flex w-full cursor-pointer items-center justify-between gap-1 rounded border px-2 py-1 text-left ${
                         active
                           ? "border-primary bg-primary/10 font-medium text-primary"
                           : "border-border bg-background hover:bg-muted/50"
                       }`}
                     >
-                      <span className="truncate">
-                        #{f.slot} {meta?.label ?? `FT ${f.field_type}`}
+                      <span className="flex min-w-0 items-center gap-1 truncate">
+                        {offLabel && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                            title="Fuera de la etiqueta"
+                          />
+                        )}
+                        {!offLabel && (inDeadspace || overlapping) && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                            title={
+                              overlapping
+                                ? "Se solapa con otro campo"
+                                : "Dentro del margen no imprimible XS"
+                            }
+                          />
+                        )}
+                        <span className="truncate">
+                          #{f.slot} {meta?.label ?? `FT ${f.field_type}`}
+                        </span>
                       </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                         {tenthsToMm(f.x1).toFixed(0)},{tenthsToMm(f.y1).toFixed(0)}
                       </span>
                     </button>
@@ -1048,14 +1278,59 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 onPointerCancel={stopDrag}
                 onPointerDown={() => setSelectedSlot(null)}
               >
+                {/* Pre-printed label tracing image */}
+                {tracingImageUrl && (
+                  <img
+                    src={tracingImageUrl}
+                    alt="Imagen de calco"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-fill select-none"
+                    style={{ opacity: tracingOpacity }}
+                  />
+                )}
+
+                {/* XS printer non-printable deadspace overlay (56 mm printhead + 2 mm PSNPA) */}
+                {showDeadspace && (
+                  <div className="pointer-events-none absolute inset-0 z-0">
+                    {printableArea.leftMm > 0 && (
+                      <div
+                        className="absolute top-0 bottom-0 left-0 bg-rose-500/10"
+                        style={{ width: printableArea.leftMm * pxPerMm }}
+                      />
+                    )}
+                    {widthMm - printableArea.rightMm > 0 && (
+                      <div
+                        className="absolute top-0 right-0 bottom-0 bg-rose-500/10"
+                        style={{ width: (widthMm - printableArea.rightMm) * pxPerMm }}
+                      />
+                    )}
+                    {printableArea.bottomMm > 0 && (
+                      <div
+                        className={`absolute right-0 left-0 bg-rose-500/10 ${
+                          invertYAxis ? "bottom-0" : "top-0"
+                        }`}
+                        style={{ height: printableArea.bottomMm * pxPerMm }}
+                      />
+                    )}
+                    <div
+                      className="absolute border border-dashed border-rose-400/50"
+                      style={{
+                        left: printableArea.leftMm * pxPerMm,
+                        width: printableArea.printableWidthMm * pxPerMm,
+                        top:
+                          (invertYAxis ? heightMm - printableArea.topMm : printableArea.bottomMm) *
+                          pxPerMm,
+                        height: printableArea.printableHeightMm * pxPerMm,
+                      }}
+                    />
+                  </div>
+                )}
+
                 {label.fields.map((field) => {
-                  const left = tenthsToMm(field.x1) * pxPerMm;
-                  const rawTopMm = tenthsToMm(field.y1);
-                  const rawBottomMm = tenthsToMm(field.y2);
-                  const top =
-                    (invertYAxis ? Math.max(0, heightMm - rawBottomMm) : rawTopMm) * pxPerMm;
-                  const w = Math.max(8, tenthsToMm(field.x2 - field.x1) * pxPerMm);
-                  const h = Math.max(4, tenthsToMm(field.y2 - field.y1) * pxPerMm);
+                  const rect = fieldToScreenRectMm(field, heightMm, invertYAxis);
+                  const left = rect.leftMm * pxPerMm;
+                  const top = rect.topMm * pxPerMm;
+                  const w = Math.max(8, rect.widthMm * pxPerMm);
+                  const h = Math.max(4, rect.heightMm * pxPerMm);
                   const fontSpec = getAbmlFontSpec(field.font);
                   const scaledFontPx = Math.max(7, fontSpec.heightMm * pxPerMm);
                   const alignment = fieldStyleAlignment(field.style);
@@ -1063,11 +1338,24 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     field.field_type === 1 ||
                     field.field_type === 2 ||
                     field.field_type === 3 ||
+                    field.field_type === 4 ||
                     field.field_type === 11 ||
                     field.field_type === 12 ||
                     field.field_type === 13 ||
-                    field.field_type === 142;
+                    field.field_type === 24 ||
+                    field.field_type === 142 ||
+                    field.field_type === 143;
                   const isSelected = field.slot === selectedSlot;
+                  const offLabel = isFieldOffLabel(field, widthMm, heightMm);
+                  const inDeadspace = showDeadspace && isFieldInDeadspace(field, widthMm, heightMm);
+                  const overlapping = overlappingSlots.has(field.slot);
+                  const fieldWarningTitle = offLabel
+                    ? "Campo fuera de la etiqueta (off-label)"
+                    : overlapping
+                      ? "Campo solapado con otro campo"
+                      : inDeadspace
+                        ? "Campo dentro del margen no imprimible XS"
+                        : undefined;
                   const text = resolveFieldPreviewText(
                     field,
                     previewPlu,
@@ -1099,9 +1387,18 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         ? "justify-end text-right"
                         : "justify-start text-left";
 
+                  const ringClass = isSelected
+                    ? "z-20 ring-2 ring-primary ring-offset-1"
+                    : offLabel
+                      ? "z-10 ring-2 ring-destructive"
+                      : overlapping || inDeadspace
+                        ? "z-10 ring-1 ring-amber-500/80 hover:ring-amber-500"
+                        : "z-10 hover:ring-1 hover:ring-slate-400";
+
                   return (
                     <div
                       key={field.slot}
+                      title={fieldWarningTitle}
                       onPointerDown={(ev) => {
                         ev.stopPropagation();
                         setSelectedSlot(field.slot);
@@ -1119,13 +1416,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                           origY2: field.y2,
                         };
                       }}
-                      className={`absolute cursor-move overflow-hidden ${
-                        isSelected
-                          ? "z-20 ring-2 ring-primary ring-offset-1"
-                          : "z-10 hover:ring-1 hover:ring-slate-400"
-                      } ${field.field_type === 58 ? "border-2 border-slate-900" : ""} ${
-                        field.field_type === 57 ? "bg-slate-900" : ""
-                      }`}
+                      className={`absolute cursor-move overflow-hidden ${ringClass} ${
+                        field.field_type === 58 ? "border-2 border-slate-900" : ""
+                      } ${field.field_type === 57 ? "bg-slate-900" : ""}`}
                       style={{
                         left,
                         top,
@@ -1164,15 +1457,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         </div>
                       ) : field.field_type === 57 || field.field_type === 58 ? null : (
                         <div
-                          className={`flex h-full w-full items-start px-0.5 leading-[1.08] ${justifyClass} ${
+                          className={`flex h-full w-full px-0.5 leading-[1.08] ${justifyClass} ${
                             isMultiline
-                              ? "whitespace-pre-wrap break-words"
-                              : "items-center whitespace-nowrap"
+                              ? "items-start whitespace-pre-wrap break-words"
+                              : "items-end whitespace-nowrap"
                           }`}
                           style={{
                             fontSize: scaledFontPx,
                             fontWeight: fontSpec.bold ? 700 : 400,
-                            fontFamily: "Arial, Helvetica, sans-serif",
+                            fontFamily:
+                              "'Arial Narrow', 'Liberation Sans Narrow', Arial, Helvetica, sans-serif",
                           }}
                         >
                           {text}
@@ -1226,13 +1520,46 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="rounded border border-border bg-background px-2 py-1"
               />
             </label>
+            <label className="flex flex-col gap-1">
+              <span>Papelería rápida (Stationery)</span>
+              <select
+                value={
+                  STATIONERY_PRESETS.find(
+                    (p) =>
+                      Math.abs(p.widthMm - widthMm) < 0.1 && Math.abs(p.heightMm - heightMm) < 0.1,
+                  )?.id ?? ""
+                }
+                onChange={(ev) => {
+                  const preset = STATIONERY_PRESETS.find((p) => p.id === ev.target.value);
+                  if (!preset) {
+                    return;
+                  }
+                  updateLabel((prev) => ({
+                    ...prev,
+                    width_hundredths_mm: mmToHundredths(preset.widthMm),
+                    height_tenths_mm: mmToTenths(preset.heightMm),
+                  }));
+                  setHeightMm(preset.heightMm);
+                }}
+                className="rounded border border-border bg-background px-2 py-1"
+              >
+                <option value="">
+                  Personalizado ({widthMm.toFixed(0)} × {heightMm.toFixed(0)} mm)
+                </option>
+                {STATIONERY_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
                 <span>{t("labels.widthMm")}</span>
                 <input
                   type="number"
-                  min={10}
-                  max={100}
+                  min={XS_PRINTER_SPECS.minWidthMm}
+                  max={XS_PRINTER_SPECS.maxWidthMm}
                   value={widthMm}
                   onChange={(ev) =>
                     updateLabel((prev) => ({
@@ -1247,10 +1574,17 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <span>{t("labels.heightMm")}</span>
                 <input
                   type="number"
-                  min={20}
-                  max={120}
+                  min={XS_PRINTER_SPECS.minHeightMm}
+                  max={XS_PRINTER_SPECS.maxHeightMm}
                   value={heightMm}
-                  onChange={(ev) => setHeightMm(Math.max(20, Number(ev.target.value) || 40))}
+                  onChange={(ev) =>
+                    setHeightMm(
+                      Math.max(
+                        XS_PRINTER_SPECS.minHeightMm,
+                        Math.min(XS_PRINTER_SPECS.maxHeightMm, Number(ev.target.value) || 40),
+                      ),
+                    )
+                  }
                   className="rounded border border-border bg-background px-2 py-1"
                 />
               </label>
@@ -1263,7 +1597,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 onClick={() =>
                   updateLabel((prev) => ({
                     ...prev,
-                    orientation: (prev.orientation + 1) % 4,
+                    orientation: (prev.orientation + 1) % 3,
                   }))
                 }
               >
@@ -1381,15 +1715,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   }
                   className="rounded border border-border bg-background px-2 py-1"
                 >
-                  <option value={49}>49 (&apos;1&apos;) — Izquierda</option>
-                  <option value={50}>50 (&apos;2&apos;) — Centrado</option>
-                  <option value={51}>51 (&apos;3&apos;) — Derecha</option>
+                  <option value={48}>48 (&apos;0&apos;) — Izquierda</option>
+                  <option value={49}>49 (&apos;1&apos;) — Centrado</option>
+                  <option value={50}>50 (&apos;2&apos;) — Derecha</option>
+                  <option value={51}>51 (&apos;3&apos;) — Justificado</option>
                 </select>
               </label>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex flex-col gap-1">
-                  <span>Rotation</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span>Rotación del campo</span>
                   <Button
                     size="sm"
                     variant="outline"
@@ -1402,21 +1737,108 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     <RotateCw className="h-3 w-3" /> {rotationDegrees(selectedField.orientation)}°
                   </Button>
                 </div>
-                <label className="flex flex-col gap-1">
-                  <span>DSR (BID/Msg/Logo)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={99}
-                    value={selectedField.dsr}
-                    onChange={(ev) =>
-                      updateField(selectedField.slot, {
-                        dsr: Math.max(0, Number.parseInt(ev.target.value, 10) || 0),
-                      })
-                    }
-                    className="rounded border border-border bg-background px-2 py-1"
-                  />
-                </label>
+
+                {selectedFieldMeta?.dsrTable === "bcode" ? (
+                  <label className="flex flex-col gap-1">
+                    <span>Formato de Código de Barras (BID 0..32)</span>
+                    <select
+                      value={selectedField.dsr}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, {
+                          dsr: Math.max(0, Math.min(32, Number.parseInt(ev.target.value, 10) || 0)),
+                        })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    >
+                      <option value={0}>0 — Según PLU (por defecto)</option>
+                      {selectedField.dsr > 0 &&
+                        !barcodeFormats.some((b) => b.bid === selectedField.dsr) && (
+                          <option value={selectedField.dsr}>
+                            BID #{selectedField.dsr} (en báscula)
+                          </option>
+                        )}
+                      {barcodeFormats.map((b) => (
+                        <option key={b.id} value={b.bid}>
+                          BID #{b.bid} — {b.name || `Formato ${b.bid}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : selectedFieldMeta?.dsrTable === "msg" ? (
+                  <label className="flex flex-col gap-1">
+                    <span>Texto Almacenado (DSR 0..99)</span>
+                    <select
+                      value={selectedField.dsr}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, {
+                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                        })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    >
+                      <option value={0}>0 — Ninguno / por defecto</option>
+                      {selectedField.dsr > 0 &&
+                        !storedTexts.some((st) => st.text_id === selectedField.dsr) && (
+                          <option value={selectedField.dsr}>
+                            MSG #{selectedField.dsr} (en báscula)
+                          </option>
+                        )}
+                      {storedTexts.map((st) => (
+                        <option key={st.id} value={st.text_id}>
+                          #{st.text_id} — {st.content.slice(0, 40)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : selectedFieldMeta?.dsrTable === "media" ? (
+                  <label className="flex flex-col gap-1">
+                    <span>Logo ID (DSR 0..99)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={selectedField.dsr}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, {
+                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                        })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    />
+                  </label>
+                ) : selectedFieldMeta?.dsrTable === "nutr" ? (
+                  <label className="flex flex-col gap-1">
+                    <span>Tabla Nutrimental ID (DSR 0..99)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={selectedField.dsr}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, {
+                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                        })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    />
+                  </label>
+                ) : (
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    <span>DSR (Opcional)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={selectedField.dsr}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, {
+                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                        })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1 text-foreground"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           ) : (

@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ABML_FONTS,
+  LABEL_FIELD_CATEGORIES,
+  LABEL_FIELD_TYPES,
   LABEL_FORMAT_BYTE_LIMIT,
+  STATIONERY_PRESETS,
   createBlankLabelFormat,
   estimateLabelHeightMm,
+  fieldStyleAlignment,
+  fieldToScreenRectMm,
   findNextFreePfid,
   findNextFreeSlot,
+  findOverlappingSlots,
   getAbmlFontSpec,
+  getFieldTypeMeta,
+  getXsPrintableAreaMm,
   hundredthsToMm,
+  isFieldInDeadspace,
+  isFieldOffLabel,
   labelFormatToModel,
   mmToHundredths,
   mmToTenths,
@@ -61,8 +72,14 @@ describe("label-designer engine", () => {
     expect(rotationDegrees(1)).toBe(90);
     expect(rotationDegrees(2)).toBe(180);
     expect(rotationDegrees(3)).toBe(270);
-    expect(getAbmlFontSpec("E").pxSize).toBe(22);
+    expect(getAbmlFontSpec("4").heightMm).toBe(1.5);
+    expect(getAbmlFontSpec("D").heightMm).toBe(2.7);
+    expect(getAbmlFontSpec("E").pxSize).toBe(20);
+    expect(getAbmlFontSpec("F").heightMm).toBe(4.8);
     expect(getAbmlFontSpec("Z").pxSize).toBe(12);
+    expect(fieldStyleAlignment(48)).toBe("left");
+    expect(fieldStyleAlignment(49)).toBe("center");
+    expect(fieldStyleAlignment(50)).toBe("right");
   });
 
   it("validates 898-byte XS limits, slot bounds, and coordinate invariants", () => {
@@ -132,16 +149,79 @@ describe("label-designer engine", () => {
     expect(resolveFieldPreviewText(mk(3), SAMPLE_PLU, 0.5)).toBe("Mantener a 4C");
     expect(resolveFieldPreviewText(mk(5), SAMPLE_PLU, 0.5)).toMatch(/^EMP \d{4}-\d{2}-\d{2}$/);
     expect(resolveFieldPreviewText(mk(6), SAMPLE_PLU, 0.5)).toMatch(/^CAD \d{4}-\d{2}-\d{2}$/);
-    expect(resolveFieldPreviewText(mk(7), SAMPLE_PLU, 0.5)).toBe("$70.00/kg");
-    expect(resolveFieldPreviewText(mk(8), SAMPLE_PLU, 0.5)).toBe("0.500 kg");
-    expect(resolveFieldPreviewText(mk(9), SAMPLE_PLU, 0.5)).toBe("$35.00");
+    expect(resolveFieldPreviewText(mk(7), SAMPLE_PLU, 0.5)).toBe("70.00");
+    expect(resolveFieldPreviewText(mk(8), SAMPLE_PLU, 0.5)).toBe("0.500");
+    expect(resolveFieldPreviewText(mk(9), SAMPLE_PLU, 0.5)).toBe("35.00");
     expect(resolveFieldPreviewText(mk(10), SAMPLE_PLU, 0.5)).toBe("2101001000000");
     expect(resolveFieldPreviewText(mk(11, 3), SAMPLE_PLU, 0.5)).toBe("MSG #3");
-    expect(resolveFieldPreviewText(mk(15), SAMPLE_PLU, 0.5)).toBe("T 20g");
+    expect(resolveFieldPreviewText(mk(14), SAMPLE_PLU, 0.5)).toBe("$/kg");
+    expect(resolveFieldPreviewText(mk(15), SAMPLE_PLU, 0.5)).toBe("kg");
+    expect(resolveFieldPreviewText(mk(16), SAMPLE_PLU, 0.5)).toBe("$");
+    expect(resolveFieldPreviewText(mk(17), SAMPLE_PLU, 0.5)).toBe("0.020");
+    expect(resolveFieldPreviewText(mk(18), SAMPLE_PLU, 0.5)).toBe("T kg");
     expect(resolveFieldPreviewText(mk(53, 1), SAMPLE_PLU, 0.5)).toBe("LOGO #1");
+    expect(resolveFieldPreviewText(mk(134), SAMPLE_PLU, 0.5)).toBe("PLU LOGO");
     expect(resolveFieldPreviewText(mk(57), SAMPLE_PLU, 0.5)).toBe("");
     expect(resolveFieldPreviewText(mk(58), SAMPLE_PLU, 0.5)).toBe("");
     expect(resolveFieldPreviewText(mk(99), null, 0.5)).toBe("FT 99");
+  });
+
+  it("exposes all 38 XS field types, 7 categories, 33 ABML fonts, and stationery presets", () => {
+    expect(LABEL_FIELD_TYPES).toHaveLength(38);
+    expect(LABEL_FIELD_CATEGORIES).toHaveLength(7);
+    expect(ABML_FONTS).toHaveLength(33);
+    expect(STATIONERY_PRESETS.length).toBeGreaterThanOrEqual(5);
+
+    expect(getFieldTypeMeta(10)?.dsrTable).toBe("bcode");
+    expect(getFieldTypeMeta(10)?.dsrMax).toBe(32);
+    expect(getFieldTypeMeta(11)?.dsrTable).toBe("msg");
+    expect(getFieldTypeMeta(14)?.label).toContain("Unit Price Symbol");
+    expect(getFieldTypeMeta(15)?.label).toContain("Quantity Symbol");
+    expect(getFieldTypeMeta(17)?.label).toContain("Tare Value");
+    expect(getFieldTypeMeta(53)?.dsrTable).toBe("media");
+    expect(getFieldTypeMeta(142)?.dsrTable).toBe("nutr");
+  });
+
+  it("detects XS printable area, deadspace, off-label, and overlapping fields", () => {
+    const area = getXsPrintableAreaMm(59, 40);
+    expect(area.leftMm).toBe(1.5);
+    expect(area.rightMm).toBe(57.5);
+    expect(area.bottomMm).toBe(2);
+    expect(area.printableWidthMm).toBe(56);
+
+    const safeField = {
+      slot: 0,
+      field_type: 1,
+      orientation: 0,
+      style: 49,
+      x1: 50,
+      y1: 350,
+      x2: 500,
+      y2: 280,
+      font: "C",
+      dsr: 0,
+    };
+    const deadspaceField = { ...safeField, slot: 1, x1: 5, x2: 100, y1: 150, y2: 100 };
+    const offLabelField = { ...safeField, slot: 2, x1: 500, x2: 650, y1: 150, y2: 100 };
+    const overlappingField = { ...safeField, slot: 3, x1: 100, x2: 300, y1: 340, y2: 290 };
+    const frameBox = { ...safeField, slot: 4, field_type: 58, x1: 40, x2: 510, y1: 360, y2: 270 };
+
+    expect(isFieldOffLabel(safeField, 59, 40)).toBe(false);
+    expect(isFieldInDeadspace(safeField, 59, 40)).toBe(false);
+    expect(isFieldInDeadspace(deadspaceField, 59, 40)).toBe(true);
+    expect(isFieldOffLabel(offLabelField, 59, 40)).toBe(true);
+
+    // Boxes (FT 58) do not trigger overlap warnings with text inside them
+    const overlaps = findOverlappingSlots([safeField, overlappingField, frameBox]);
+    expect(overlaps.has(0)).toBe(true);
+    expect(overlaps.has(3)).toBe(true);
+    expect(overlaps.has(4)).toBe(false);
+
+    const label = createBlankLabelFormat(98, 59);
+    label.fields = [safeField, deadspaceField, offLabelField, overlappingField];
+    const res = validateLabelFormat(label, 40);
+    expect(res.valid).toBe(true);
+    expect(res.warnings.length).toBeGreaterThanOrEqual(3);
   });
 
   it("converts between domain LabelFormat and designer LabelFormatModel losslessly", () => {
@@ -203,5 +283,57 @@ describe("label-designer engine", () => {
 
     expect(findNextFreePfid([1, 2, 3], 98)).toBe(98);
     expect(findNextFreePfid([1, 2, 98], 98)).toBe(3);
+  });
+
+  it("handles native Avery Berkel XS bottom-left coordinates (Y1 > Y2)", () => {
+    // Real XS Label 0 Slot #0 (Description): 59x40mm, X1=19.0, Y1=32.6, X2=54.1, Y2=23.2
+    const xsLabel = createBlankLabelFormat(0, 59);
+    xsLabel.fields.push(
+      {
+        slot: 0,
+        field_type: 1,
+        orientation: 0,
+        style: 49,
+        x1: 190,
+        y1: 326,
+        x2: 541,
+        y2: 232,
+        font: "C",
+        dsr: 0,
+      },
+      {
+        slot: 12,
+        field_type: 11,
+        orientation: 0,
+        style: 49,
+        x1: 190,
+        y1: 380,
+        x2: 560,
+        y2: 340,
+        font: "2",
+        dsr: 1,
+      },
+    );
+
+    expect(validateLabelFormat(xsLabel).valid).toBe(true);
+    expect(estimateLabelHeightMm(xsLabel.fields)).toBe(42);
+
+    const descField = xsLabel.fields[0];
+    expect(descField).toBeDefined();
+    if (!descField) {
+      return;
+    }
+
+    const screenBottomOrigin = fieldToScreenRectMm(descField, 40, true);
+    expect(screenBottomOrigin.leftMm).toBeCloseTo(19, 5);
+    expect(screenBottomOrigin.topMm).toBeCloseTo(7.4, 5);
+    expect(screenBottomOrigin.widthMm).toBeCloseTo(35.1, 5);
+    expect(screenBottomOrigin.heightMm).toBeCloseTo(9.4, 5);
+
+    const screenTopOrigin = fieldToScreenRectMm(descField, 40, false);
+    expect(screenTopOrigin.leftMm).toBeCloseTo(19, 5);
+    expect(screenTopOrigin.topMm).toBeCloseTo(23.2, 5);
+    expect(screenTopOrigin.widthMm).toBeCloseTo(35.1, 5);
+    expect(screenTopOrigin.heightMm).toBeCloseTo(9.4, 5);
   });
 });
