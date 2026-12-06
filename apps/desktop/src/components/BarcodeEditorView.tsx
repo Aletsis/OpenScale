@@ -521,8 +521,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {BARCODE_PRESETS.map((preset) => {
-            const isSelected =
-              def.template === preset.def.template && def.bt === preset.def.bt;
+            const isSelected = def.template === preset.def.template && def.bt === preset.def.bt;
             return (
               <button
                 key={preset.id}
@@ -614,7 +613,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-3">
-                <span className="text-xs font-medium text-muted-foreground">Nombre descriptivo</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  Nombre descriptivo
+                </span>
                 <input
                   type="text"
                   value={name}
@@ -780,7 +781,10 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                                   max={24}
                                   value={blk.length}
                                   onChange={(ev) =>
-                                    handleBlockLengthChange(idx, Number.parseInt(ev.target.value, 10))
+                                    handleBlockLengthChange(
+                                      idx,
+                                      Number.parseInt(ev.target.value, 10),
+                                    )
                                   }
                                   className="w-14 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
                                 />
@@ -810,8 +814,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    Formato válido para <strong>{resolved.symbology}</strong> ({resolved.code.length}{" "}
-                    dígitos).
+                    Formato válido para <strong>{resolved.symbology}</strong> (
+                    {resolved.code.length} dígitos).
                   </span>
                 </div>
               )}
@@ -917,8 +921,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                       <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                         <span>
-                          Al editar cualquiera de los dos campos se sincronizan automáticamente (como
-                          en MXBusiness). A la báscula XS siempre se envía el{" "}
+                          Al editar cualquiera de los dos campos se sincronizan automáticamente
+                          (como en MXBusiness). A la báscula XS siempre se envía el{" "}
                           <strong>Formato sencillo</strong> compatible con su firmware.
                         </span>
                       </div>

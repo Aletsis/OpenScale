@@ -415,6 +415,44 @@ describe("label-designer engine", () => {
     expect(broughtFront.map((f) => f.slot)).toEqual([1, 2, 0]);
     const sentBack = reorderFieldLayer(fields, 2, "back");
     expect(sentBack.map((f) => f.slot)).toEqual([2, 0, 1]);
+    expect(reorderFieldLayer(fields, 99, "front").map((f) => f.slot)).toEqual([0, 1, 2]);
+
+    // Additional alignment, size matching, distribution, and edge-case branches
+    expect(alignFields(fields, [0], "left")).toEqual(fields);
+    expect(alignFields(fields, [0, 99], "left")).toEqual(fields);
+    const alignedRight = alignFields(fields, [0, 1], "right", true);
+    expect(alignedRight[0]?.x2).toBe(210);
+    expect(alignedRight[1]?.x2).toBe(210);
+
+    const alignedCenterH = alignFields(fields, [0, 1], "center-h", true);
+    expect(alignedCenterH[0]?.x1).toBe(65);
+    expect(alignedCenterH[1]?.x1).toBe(85);
+
+    const alignedBottom = alignFields(fields, [0, 1], "bottom", true);
+    expect(alignedBottom[0]?.y2).toBe(200);
+    expect(alignedBottom[1]?.y2).toBe(200);
+
+    const alignedCenterV = alignFields(fields, [0, 1], "center-v", true);
+    expect(alignedCenterV[0]?.y1).toBe(275);
+    expect(alignedCenterV[1]?.y1).toBe(270);
+
+    const alignedTopNonInverted = alignFields(fields, [0, 1], "top", false);
+    expect(alignedTopNonInverted[0]?.y2).toBe(200);
+    const alignedBottomNonInverted = alignFields(fields, [0, 1], "bottom", false);
+    expect(alignedBottomNonInverted[1]?.y1).toBe(300);
+
+    expect(matchFieldSize(fields, [0], "height")).toEqual(fields);
+    expect(matchFieldSize(fields, [99, 1], "height")).toEqual(fields);
+    const sameHeight = matchFieldSize(fields, [0, 1], "height");
+    expect((sameHeight[1]?.y1 ?? 0) - (sameHeight[1]?.y2 ?? 0)).toBe(50);
+
+    expect(distributeFields(fields, [0, 1], "vertical")).toEqual(fields);
+    expect(distributeFields(fields, [0, 1, 99], "vertical")).toEqual(fields);
+    const distributedV = distributeFields(fields, [0, 1, 2], "vertical");
+    // Total Y span 120..300 = 180, heights = 60+40+50 = 150, gap = 15
+    expect(distributedV[2]?.y2).toBe(120);
+    expect(distributedV[1]?.y2).toBe(195);
+    expect(distributedV[0]?.y2).toBe(250);
   });
 
   it("converts formats between XS and XM/XTi profiles with compatibility report", () => {
@@ -514,5 +552,58 @@ describe("label-designer engine", () => {
     expect(html).toContain("Label Conversion Report");
     expect(html).toContain("Avery Berkel XM / XTi Series");
     expect(html).toContain("Avery Berkel XS Series");
+
+    // Oversized height clamped and unknown FT dropped cleanly
+    const tallXti = createBlankLabelFormat(16, 59);
+    tallXti.fields = [
+      {
+        slot: 0,
+        field_type: 999,
+        orientation: 0,
+        style: 48,
+        x1: 20,
+        y1: 200,
+        x2: 200,
+        y2: 100,
+        font: "1",
+        dsr: 0,
+      },
+    ];
+    const clampedTall = convertLabelFormatProfile(
+      tallXti,
+      "avery_berkel_xti",
+      "avery_berkel_xs",
+      400,
+    );
+    expect(clampedTall.convertedHeightMm).toBe(xsProfile.printer.maxHeightMm);
+    expect(clampedTall.report.droppedCount).toBe(1);
+    expect(clampedTall.report.adjustedCount).toBe(1);
+
+    // 100% compatible conversion produces empty-entries HTML message
+    const compatibleXs = createBlankLabelFormat(17, 59);
+    compatibleXs.fields = [
+      {
+        slot: 0,
+        field_type: 1,
+        orientation: 0,
+        style: 49,
+        x1: 20,
+        y1: 300,
+        x2: 400,
+        y2: 240,
+        font: "C",
+        dsr: 0,
+      },
+    ];
+    const cleanConv = convertLabelFormatProfile(
+      compatibleXs,
+      "avery_berkel_xs",
+      "avery_berkel_xti",
+      40,
+    );
+    expect(cleanConv.report.entries).toHaveLength(0);
+    expect(renderConversionReportHtml(cleanConv.report, "Clean Label")).toContain(
+      "Conversión 100% compatible",
+    );
   });
 });

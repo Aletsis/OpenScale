@@ -64,4 +64,30 @@ describe("sales-export (CSV, XLSX, printable PDF HTML)", () => {
     expect(html).toContain("$1554.80");
     expect(html).toContain("$1304.80");
   });
+
+  it("handles missing grand_totals gracefully in XLSX and printable HTML", () => {
+    const emptyTotalsReport: ScaleSalesReport = {
+      ...SAMPLE_REPORT,
+      grand_totals: null,
+    };
+
+    const buf = exportSalesReportToXlsxBuffer(emptyTotalsReport);
+    const wb = XLSX.read(buf, { type: "array" });
+    const summarySheet = wb.Sheets.Summary;
+    expect(summarySheet).toBeDefined();
+    if (!summarySheet) {
+      return;
+    }
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(summarySheet);
+    expect(rows[0]).toMatchObject({
+      counter_sales: "0.00",
+      prepack_sales: "0.00",
+      gross_total: "0.00",
+      transactions: 0,
+    });
+
+    const html = buildPrintableSalesReportHtml(emptyTotalsReport, "XS200 Vacío");
+    expect(html).toContain("Gross Total: $0.00");
+    expect(html).toContain("Transactions: 0");
+  });
 });
