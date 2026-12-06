@@ -8,6 +8,37 @@ import {
 } from "./scale-banks-748.js";
 
 describe("scale-banks-748", () => {
+  it("covers all 16 digits of every bank without gaps or overlaps", () => {
+    for (const bank of [1, 2, 3, 4] as const) {
+      const covered: number[] = [];
+      for (const field of BANK_748_FIELDS.filter((f) => f.bank === bank)) {
+        for (let offset = 0; offset < field.length; offset++) {
+          covered.push(field.startDigit + offset);
+        }
+      }
+      expect(covered).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    }
+  });
+
+  it("reads MXBusiness-verified parameters across all 4 banks from live XS200 baseline", () => {
+    const byCode = (code: string) => {
+      const field = BANK_748_FIELDS.find((f) => f.code === code);
+      if (!field) {
+        throw new Error(`Expected ${code} field in BANK_748_FIELDS`);
+      }
+      return field;
+    };
+
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("CAPF"))).toBe("8");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("PM"))).toBe("2");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("DSM"))).toBe("1");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("DOR"))).toBe("3");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("DPPF"))).toBe("2");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("CSY"))).toBe("02");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("LNR"))).toBe("01");
+    expect(readBankFieldValue(DEFAULT_BANKS_748, byCode("CRE"))).toBe("32");
+  });
+
   it("reads and updates verified parameters without mutating other digits", () => {
     const csy = BANK_748_FIELDS.find((f) => f.code === "CSY");
     const cre = BANK_748_FIELDS.find((f) => f.code === "CRE");
@@ -29,6 +60,15 @@ describe("scale-banks-748", () => {
     expect(diffs[0]?.field.code).toBe("CSY");
     expect(diffs[0]?.before).toBe("02");
     expect(diffs[0]?.after).toBe("03");
+  });
+
+  it("supports alphanumeric bank flags such as CAPF (A-T) and KLMM (K-P)", () => {
+    const klmm = BANK_748_FIELDS.find((f) => f.code === "KLMM");
+    if (!klmm) {
+      throw new Error("Expected KLMM field in BANK_748_FIELDS");
+    }
+    const updated = writeBankFieldValue(DEFAULT_BANKS_748, klmm, "k");
+    expect(readBankFieldValue(updated, klmm)).toBe("K");
   });
 
   it("writes fields across banks 1, 3, and 4 without mutating sibling banks", () => {

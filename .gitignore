@@ -41,6 +41,8 @@ playwright-report/
 test-results/
 .stryker-tmp/
 mutants.out/
+SS/
+MXBusiness/
 
 #scripts
 *.bat
