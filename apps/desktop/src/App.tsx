@@ -49,6 +49,8 @@ import {
   Keyboard,
   Layers,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Percent,
   Plus,
@@ -116,6 +118,7 @@ interface SyncHistoryEntry {
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const SYNC_HISTORY_STORAGE_KEY = "openscale.syncHistory";
 const DISMISSED_RELEASE_STORAGE_KEY = "openscale.dismissedReleaseVersion";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "openscale.sidebarCollapsed";
 const RELEASE_CHECK_STALE_MS = 6 * 60 * 60 * 1000;
 const MAX_SYNC_HISTORY = 50;
 
@@ -180,6 +183,24 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<Tab>("scales");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains("dark"),
   );
@@ -1781,212 +1802,305 @@ export function App() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
-      <aside className="flex h-full w-64 shrink-0 flex-col border-r border-border bg-card p-4">
-        <div className="mb-6 flex items-center gap-3 px-1">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-            <ScaleIcon className="h-5 w-5" />
+      <aside
+        className={`flex h-full shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 ${
+          sidebarCollapsed ? "w-16 px-2 py-4" : "w-56 p-4 xl:w-64"
+        }`}
+      >
+        <div
+          className={`mb-5 flex items-center ${
+            sidebarCollapsed ? "flex-col gap-2" : "justify-between gap-2 px-1"
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+              <ScaleIcon className="h-5 w-5" />
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <h1 className="text-base font-bold tracking-tight leading-tight">
+                  {t("app.name")}
+                </h1>
+                <p className="truncate text-[11px] text-muted-foreground" title={t("app.tagline")}>
+                  {t("app.tagline")}
+                </p>
+              </div>
+            )}
           </div>
-          <div className="min-w-0">
-            <h1 className="text-base font-bold tracking-tight leading-tight">{t("app.name")}</h1>
-            <p className="truncate text-[11px] text-muted-foreground" title={t("app.tagline")}>
-              {t("app.tagline")}
-            </p>
-          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+            title={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </Button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pr-1">
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
           <Button
             variant={activeTab === "scales" ? "default" : "ghost"}
-            className="justify-between"
+            className={sidebarCollapsed ? "relative justify-center px-0" : "justify-between"}
             onClick={() => setActiveTab("scales")}
+            title={sidebarCollapsed ? `${t("nav.scales")} (${scales.length})` : undefined}
+            aria-label={t("nav.scales")}
           >
-            <span className="flex items-center gap-2">
-              <ScaleIcon className="h-4 w-4" />
-              {t("nav.scales")}
+            <span className="flex min-w-0 items-center gap-2">
+              <ScaleIcon className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && <span className="truncate">{t("nav.scales")}</span>}
             </span>
-            <span className="flex items-center gap-1.5">
-              {offlineScalesCount > 0 && (
+            {sidebarCollapsed ? (
+              offlineScalesCount > 0 && (
                 <span
-                  className="inline-flex h-2 w-2 rounded-full bg-destructive"
+                  className="absolute top-1.5 right-1.5 inline-flex h-2 w-2 rounded-full bg-destructive"
                   title={`${offlineScalesCount} ${t("scales.stats.offline").toLowerCase()}`}
                 />
-              )}
-              <span
-                className={
-                  activeTab === "scales"
-                    ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                    : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-                }
-              >
-                {scales.length}
+              )
+            ) : (
+              <span className="flex shrink-0 items-center gap-1.5">
+                {offlineScalesCount > 0 && (
+                  <span
+                    className="inline-flex h-2 w-2 rounded-full bg-destructive"
+                    title={`${offlineScalesCount} ${t("scales.stats.offline").toLowerCase()}`}
+                  />
+                )}
+                <span
+                  className={
+                    activeTab === "scales"
+                      ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                      : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
+                  }
+                >
+                  {scales.length}
+                </span>
               </span>
-            </span>
+            )}
           </Button>
           <Button
             variant={activeTab === "catalog" ? "default" : "ghost"}
-            className="justify-between"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-between"}
             onClick={() => setActiveTab("catalog")}
+            title={sidebarCollapsed ? `${t("nav.catalog")} (${allPlus.length})` : undefined}
+            aria-label={t("nav.catalog")}
           >
-            <span className="flex items-center gap-2">
-              <Database className="h-4 w-4" />
-              {t("nav.catalog")}
+            <span className="flex min-w-0 items-center gap-2">
+              <Database className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && <span className="truncate">{t("nav.catalog")}</span>}
             </span>
-            <span
-              className={
-                activeTab === "catalog"
-                  ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                  : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-              }
-            >
-              {allPlus.length}
-            </span>
+            {!sidebarCollapsed && (
+              <span
+                className={
+                  activeTab === "catalog"
+                    ? "shrink-0 rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                    : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
+                }
+              >
+                {allPlus.length}
+              </span>
+            )}
           </Button>
           <Button
             variant={activeTab === "priceChange" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("priceChange")}
+            title={sidebarCollapsed ? t("nav.priceChange") : undefined}
+            aria-label={t("nav.priceChange")}
           >
-            <DollarSign className="h-4 w-4" />
-            {t("nav.priceChange")}
+            <DollarSign className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.priceChange")}</span>}
           </Button>
           <Button
             variant={activeTab === "sync" ? "default" : "ghost"}
-            className="justify-between"
+            className={sidebarCollapsed ? "relative justify-center px-0" : "justify-between"}
             onClick={() => setActiveTab("sync")}
+            title={
+              sidebarCollapsed
+                ? `${t("nav.sync")} (${pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length})`
+                : undefined
+            }
+            aria-label={t("nav.sync")}
           >
-            <span className="flex items-center gap-2">
-              <History className="h-4 w-4" />
-              {t("nav.sync")}
+            <span className="flex min-w-0 items-center gap-2">
+              <History className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && <span className="truncate">{t("nav.sync")}</span>}
             </span>
-            <span
-              className={
-                pendingSyncItems.length > 0
-                  ? "rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-600 tabular-nums dark:text-amber-400"
-                  : activeTab === "sync"
-                    ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                    : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-              }
-              title={
-                pendingSyncItems.length > 0
-                  ? `${pendingSyncItems.length} envío(s) pendiente(s) o rechazado(s)`
-                  : undefined
-              }
-            >
-              {pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length}
-            </span>
+            {sidebarCollapsed ? (
+              pendingSyncItems.length > 0 && (
+                <span className="absolute top-1.5 right-1.5 inline-flex h-2 w-2 rounded-full bg-amber-500" />
+              )
+            ) : (
+              <span
+                className={
+                  pendingSyncItems.length > 0
+                    ? "shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-600 tabular-nums dark:text-amber-400"
+                    : activeTab === "sync"
+                      ? "shrink-0 rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                      : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
+                }
+                title={
+                  pendingSyncItems.length > 0
+                    ? `${pendingSyncItems.length} envío(s) pendiente(s) o rechazado(s)`
+                    : undefined
+                }
+              >
+                {pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length}
+              </span>
+            )}
           </Button>
           <Button
             variant={activeTab === "operators" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("operators")}
+            title={sidebarCollapsed ? t("nav.operators") : undefined}
+            aria-label={t("nav.operators")}
           >
-            <Users className="h-4 w-4" />
-            {t("nav.operators")}
+            <Users className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.operators")}</span>}
           </Button>
           <Button
             variant={activeTab === "masterTables" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("masterTables")}
+            title={sidebarCollapsed ? t("nav.masterTables") : undefined}
+            aria-label={t("nav.masterTables")}
           >
-            <Layers className="h-4 w-4" />
-            {t("nav.masterTables")}
+            <Layers className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.masterTables")}</span>}
           </Button>
           <Button
             variant={activeTab === "reports" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("reports")}
+            title={sidebarCollapsed ? t("nav.reports") : undefined}
+            aria-label={t("nav.reports")}
           >
-            <BarChart3 className="h-4 w-4" />
-            {t("nav.reports")}
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.reports")}</span>}
           </Button>
           <Button
             variant={activeTab === "service" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("service")}
+            title={sidebarCollapsed ? t("nav.service") : undefined}
+            aria-label={t("nav.service")}
           >
-            <Wrench className="h-4 w-4" />
-            {t("nav.service")}
+            <Wrench className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.service")}</span>}
           </Button>
           <Button
             variant={activeTab === "barcodes" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("barcodes")}
+            title={sidebarCollapsed ? t("nav.barcodes") : undefined}
+            aria-label={t("nav.barcodes")}
           >
-            <Barcode className="h-4 w-4" />
-            {t("nav.barcodes")}
+            <Barcode className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.barcodes")}</span>}
           </Button>
           <Button
             variant={activeTab === "labels" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("labels")}
+            title={sidebarCollapsed ? t("nav.labels") : undefined}
+            aria-label={t("nav.labels")}
           >
-            <FileCode2 className="h-4 w-4" />
-            {t("nav.labels")}
+            <FileCode2 className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.labels")}</span>}
           </Button>
           <Button
             variant={activeTab === "keyboards" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("keyboards")}
+            title={sidebarCollapsed ? t("nav.keyboards") : undefined}
+            aria-label={t("nav.keyboards")}
           >
-            <Keyboard className="h-4 w-4" />
-            {t("nav.keyboards")}
+            <Keyboard className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.keyboards")}</span>}
           </Button>
           <Button
             variant={activeTab === "settings" ? "default" : "ghost"}
-            className="justify-start"
+            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
             onClick={() => setActiveTab("settings")}
+            title={sidebarCollapsed ? t("nav.settings") : undefined}
+            aria-label={t("nav.settings")}
           >
-            <Settings className="h-4 w-4" />
-            {t("nav.settings")}
+            <Settings className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">{t("nav.settings")}</span>}
           </Button>
         </nav>
 
         <div className="mt-auto space-y-2 border-t border-border pt-3">
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="font-mono text-[11px] text-muted-foreground">
-              v{currentAppVersion}
-            </span>
-            {hasUpdateAvailable && releaseCheck ? (
+          {!sidebarCollapsed && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="font-mono text-[11px] text-muted-foreground">
+                v{currentAppVersion}
+              </span>
+              {hasUpdateAvailable && releaseCheck ? (
+                <Button
+                  size="sm"
+                  variant="default"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => setShowReleaseDialog(true)}
+                  title={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
+                >
+                  <ArrowUpCircle className="h-3 w-3" />
+                  {t("updates.availableShort", { version: releaseCheck.latestVersion })}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
+                  onClick={() => void handleManualReleaseCheck()}
+                  disabled={latestReleaseQuery.isFetching}
+                  title={t("updates.checkNow")}
+                  aria-label={t("updates.checkNow")}
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${latestReleaseQuery.isFetching ? "animate-spin" : ""}`}
+                  />
+                </Button>
+              )}
+            </div>
+          )}
+          <div
+            className={
+              sidebarCollapsed ? "flex flex-col items-center gap-1.5" : "flex items-center gap-2"
+            }
+          >
+            {sidebarCollapsed && hasUpdateAvailable && releaseCheck && (
               <Button
                 size="sm"
                 variant="default"
-                className="h-6 gap-1 px-2 text-[11px]"
+                className="h-8 w-8 p-0"
                 onClick={() => setShowReleaseDialog(true)}
                 title={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
+                aria-label={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
               >
-                <ArrowUpCircle className="h-3 w-3" />
-                {t("updates.availableShort", { version: releaseCheck.latestVersion })}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
-                onClick={() => void handleManualReleaseCheck()}
-                disabled={latestReleaseQuery.isFetching}
-                title={t("updates.checkNow")}
-                aria-label={t("updates.checkNow")}
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${latestReleaseQuery.isFetching ? "animate-spin" : ""}`}
-                />
+                <ArrowUpCircle className="h-4 w-4" />
               </Button>
             )}
-          </div>
-          <div className="flex items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              className="flex-1"
+              className={sidebarCollapsed ? "h-8 w-8 p-0" : "flex-1"}
               onClick={toggleLanguage}
-              title={t("common.language")}
+              title={`${t("common.language")}: ${i18n.language.toUpperCase()}`}
+              aria-label={t("common.language")}
             >
               <Globe className="h-3.5 w-3.5" />
-              {i18n.language.toUpperCase()}
+              {!sidebarCollapsed && i18n.language.toUpperCase()}
             </Button>
             <Button
               size="sm"
               variant="outline"
+              className={sidebarCollapsed ? "h-8 w-8 p-0" : undefined}
               onClick={toggleTheme}
               aria-label={darkMode ? t("common.lightMode") : t("common.darkMode")}
               title={darkMode ? t("common.lightMode") : t("common.darkMode")}
@@ -1997,8 +2111,14 @@ export function App() {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-6xl space-y-6">
+      <main className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 lg:p-6 xl:px-8">
+        <div
+          className={
+            activeTab === "keyboards"
+              ? "flex min-h-0 w-full flex-1 flex-col gap-4"
+              : "w-full space-y-6"
+          }
+        >
           {showUpdateBanner && releaseCheck && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2.5 text-sm">
               <div className="flex items-center gap-2.5">
@@ -2110,7 +2230,7 @@ export function App() {
           )}
 
           {activeTab === "keyboards" && (
-            <div className="h-[calc(100vh-5rem)]">
+            <div className="min-h-[540px] flex-1">
               <KeyboardDesignerView
                 scales={scales}
                 branches={branches}
@@ -2532,7 +2652,7 @@ export function App() {
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative w-72 max-w-full">
+                  <div className="relative w-full sm:w-72 lg:w-96">
                     <Search
                       className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                       aria-hidden="true"
@@ -2683,7 +2803,7 @@ export function App() {
                     </Button>
                   </div>
 
-                  <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
+                  <div className="min-h-[14rem] max-h-[40vh] divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
                     {pendingSyncItems.map((item) => {
                       const isRejected = item.status === "rejected" || !item.retryable;
                       return (

@@ -1472,7 +1472,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             <p className="mt-0.5">{t("labels.noFormatsHint")}</p>
           </div>
         ) : (
-          <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:max-h-56 xl:grid-cols-5 2xl:grid-cols-6">
             {filteredFormats.map((fmt) => {
               const isCurrent = fmt.pfid === label.pfid;
               const fmtWidthMm = hundredthsToMm(fmt.width_hundredths_mm).toFixed(1);
@@ -1559,9 +1559,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       </div>
 
       {/* Main 3-Column WYSIWYG Workspace */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[230px_minmax(0,1fr)_270px] xl:grid-cols-[260px_minmax(0,1fr)_310px] 2xl:grid-cols-[280px_minmax(0,1fr)_340px]">
         {/* Left Palette + Active Layers */}
-        <div className="space-y-4 rounded-md border border-border bg-card p-3 lg:col-span-3">
+        <div className="space-y-4 rounded-md border border-border bg-card p-3">
           <div>
             <div className="mb-2 flex items-center justify-between gap-1">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1603,7 +1603,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 />
               </div>
             </div>
-            <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1">
+            <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1 xl:max-h-[34vh]">
               {filteredFieldTypes.map((item) => (
                 <Button
                   key={item.key ?? `${item.ft}-${item.label}`}
@@ -1625,7 +1625,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               {t("labels.palette.layersTitle", { count: label.fields.length })}
             </h3>
-            <div className="max-h-56 space-y-1 overflow-y-auto pr-1 text-xs">
+            <div className="max-h-56 space-y-1 overflow-y-auto pr-1 text-xs xl:max-h-[28vh]">
               {label.fields.length === 0 ? (
                 <p className="text-[11px] text-muted-foreground">{t("labels.palette.noFields")}</p>
               ) : (
@@ -1694,7 +1694,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Interactive canvas handles keyboard shortcuts and arrow-key positioning
           tabIndex={0}
           onKeyDown={onCanvasKeyDown}
-          className="flex flex-col items-center justify-between gap-3 overflow-auto rounded-md border border-border bg-muted/40 p-4 outline-none focus:ring-1 focus:ring-primary/30 lg:col-span-6"
+          className="flex min-w-0 flex-col items-center justify-between gap-3 overflow-auto rounded-md border border-border bg-muted/40 p-4 outline-none focus:ring-1 focus:ring-primary/30"
         >
           {/* CAD Alignment, Sizing, Distribution & Clipboard Bar */}
           <div className="flex w-full flex-wrap items-center justify-between gap-1.5 rounded border border-border bg-card/90 px-2 py-1 text-[11px]">
@@ -2193,7 +2193,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         </div>
 
         {/* Right Property Inspector */}
-        <div className="space-y-4 rounded-md border border-border bg-card p-3 text-xs lg:col-span-3">
+        <div className="space-y-4 rounded-md border border-border bg-card p-3 text-xs">
           <div className="space-y-2 border-b border-border pb-3">
             <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">
               {t("labels.labelFormatSection")}

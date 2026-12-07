@@ -16,7 +16,9 @@
     "barcodes": "Códigos de Barras",
     "labels": "Formatos de Etiquetas",
     "keyboards": "Diseñador de Teclado",
-    "settings": "Configuración"
+    "settings": "Configuración",
+    "collapseSidebar": "Contraer menú lateral",
+    "expandSidebar": "Expandir menú lateral"
   },
   "scales": {
     "discover": "Descubrir Básculas",

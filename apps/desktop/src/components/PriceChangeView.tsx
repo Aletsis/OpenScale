@@ -595,7 +595,7 @@ export function PriceChangeView({
       {activeSubTab === "apply" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Quick PLU picker */}
-          <div className="space-y-3 rounded-lg border border-border bg-card p-4 lg:col-span-5">
+          <div className="space-y-3 rounded-lg border border-border bg-card p-4 lg:col-span-5 2xl:col-span-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">
                 {activeBranch
@@ -619,7 +619,7 @@ export function PriceChangeView({
                 className="w-full rounded-md border border-border bg-background py-1.5 pr-3 pl-8 text-sm"
               />
             </div>
-            <div className="max-h-[460px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+            <div className="min-h-[360px] max-h-[52vh] divide-y divide-border overflow-y-auto rounded-md border border-border lg:max-h-[calc(100vh-20rem)]">
               {filteredPlus.map((plu) => {
                 const id = pluKeyId(plu.key);
                 const inQueue = Boolean(queue[id]);
@@ -712,7 +712,7 @@ export function PriceChangeView({
           </div>
 
           {/* Right: Scope + Price Change Queue + Target Scales */}
-          <div className="space-y-4 rounded-lg border border-border bg-card p-4 lg:col-span-7">
+          <div className="space-y-4 rounded-lg border border-border bg-card p-4 lg:col-span-7 2xl:col-span-8">
             {/* Scope selector */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/20 p-3 text-xs">
               <div className="flex items-center gap-2">
@@ -781,7 +781,7 @@ export function PriceChangeView({
                 <code className="font-mono">CHANGE_PRICE (CMD 5)</code>.
               </div>
             ) : (
-              <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border text-xs">
+              <div className="min-h-[220px] max-h-[38vh] divide-y divide-border overflow-y-auto rounded-md border border-border text-xs">
                 {queueList.map((entry) => {
                   const id = pluKeyId(entry.plu.key);
                   const oldVal = entry.basePrice1 / 100;

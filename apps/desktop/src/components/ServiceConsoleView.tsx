@@ -551,7 +551,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           </div>
         </div>
         {diagLog.length > 0 && (
-          <pre className="max-h-48 overflow-auto rounded bg-muted p-3 text-xs">
+          <pre className="max-h-48 overflow-auto rounded bg-muted p-3 text-xs lg:max-h-[35vh]">
             {diagLog.join("\n")}
           </pre>
         )}

@@ -18,8 +18,8 @@ export interface DialogProps extends PropsWithChildren {
 const SIZE_CLASSES: Record<NonNullable<DialogProps["size"]>, string> = {
   sm: "max-w-md",
   md: "max-w-lg",
-  lg: "max-w-2xl",
-  xl: "max-w-5xl",
+  lg: "max-w-2xl xl:max-w-4xl",
+  xl: "max-w-5xl 2xl:max-w-7xl",
 };
 
 export function Dialog({

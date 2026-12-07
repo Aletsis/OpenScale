@@ -16,7 +16,9 @@
     "barcodes": "Barcodes",
     "labels": "Label Formats",
     "keyboards": "Keyboard Designer",
-    "settings": "Settings"
+    "settings": "Settings",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar"
   },
   "scales": {
     "discover": "Discover Scales",

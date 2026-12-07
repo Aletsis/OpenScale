@@ -1228,7 +1228,7 @@ export function ScaleSettingsView({
               )}
             </div>
 
-            <pre className="max-h-96 overflow-auto rounded border border-border bg-background p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground">
+            <pre className="max-h-96 overflow-auto rounded border border-border bg-background p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground lg:max-h-[45vh]">
               {logResult?.content || t("settings.app.noLogEntries")}
             </pre>
           </div>

@@ -559,9 +559,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
         {/* Left: List of BIDs */}
-        <div className="space-y-2 rounded-md border border-border bg-card p-3 lg:col-span-3">
+        <div className="space-y-2 rounded-md border border-border bg-card p-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               {t("barcodes.list.title")}
@@ -572,7 +572,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 : t("barcodes.list.sourceLocal")}
             </Badge>
           </div>
-          <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-1">
+          <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-18rem)]">
             {displayedFormats.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 {t("barcodes.list.empty")}
@@ -613,7 +613,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
         </div>
 
         {/* Center/Right: Editor + Visual Builder + Live SVG Viewer + Multi-Scale Deploy */}
-        <div className="space-y-4 lg:col-span-9">
+        <div className="min-w-0 space-y-4">
           {/* Structured Parameters + Visual Builder */}
           <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
@@ -1135,7 +1135,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 {t("barcodes.deploy.empty")}
               </p>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {branchScales.map((scale) => {
                   const checked = selectedScaleIds.includes(scale.id);
                   return (

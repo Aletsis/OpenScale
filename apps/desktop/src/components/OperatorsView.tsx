@@ -917,7 +917,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
 
       {/* Filter & Search bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-sm">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
           <input
             type="text"
@@ -956,7 +956,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
 
       {/* Operators 1-99 Table */}
       <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-        <div className="max-h-[60vh] overflow-auto">
+        <div className="min-h-[340px] max-h-[calc(100vh-21rem)] overflow-auto">
           <table className="w-full min-w-[1160px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
               <tr className="text-left text-xs font-medium text-muted-foreground">

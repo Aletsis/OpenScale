@@ -1339,7 +1339,7 @@ export function KeyboardDesignerView({
       )}
 
       {/* Main 3-Pane Workspace */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[260px_1fr_310px]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[230px_minmax(0,1fr)_270px] xl:grid-cols-[260px_minmax(0,1fr)_310px] 2xl:grid-cols-[300px_minmax(0,1fr)_350px]">
         {/* LEFT DOCK: Assignment Data & Menu System */}
         <div className="flex min-h-0 flex-col rounded-lg border border-border bg-card">
           <div className="grid grid-cols-4 border-b border-border text-[11px] font-medium">
