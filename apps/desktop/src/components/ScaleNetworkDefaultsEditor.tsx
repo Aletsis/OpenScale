@@ -11,6 +11,7 @@ import {
 import { Badge, Button } from "@openscale/ui";
 import { Download, RotateCcw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface ScaleNetworkDefaultsEditorProps {
   value: NetworkDefaultsConfig;
@@ -34,6 +35,7 @@ export function ScaleNetworkDefaultsEditor({
   readOnly = false,
   compact = false,
 }: ScaleNetworkDefaultsEditorProps) {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<NetworkDefaultTab>("general");
   const [search, setSearch] = useState("");
 
@@ -68,17 +70,27 @@ export function ScaleNetworkDefaultsEditor({
 
     return tabsToInspect
       .map((tab) => {
+        const tabLabel = t(`scaleEditors.network.tabs.${tab.id}`, { defaultValue: tab.label });
         const groups = tab.groups
           .map((grp) => {
+            const grpLabel = t(`scaleEditors.network.groups.${grp.id}`, {
+              defaultValue: grp.label,
+            });
             const fields = NETWORK_DEFAULT_FIELDS.filter((f) => {
               if (f.tab !== tab.id || f.group !== grp.id) return false;
               if (!query) return true;
+              const fLabel = t(`scaleEditors.network.fields.${f.key}.label`, {
+                defaultValue: f.label,
+              });
+              const fDesc = t(`scaleEditors.network.fields.${f.key}.description`, {
+                defaultValue: f.description,
+              });
               return (
-                f.label.toLowerCase().includes(query) ||
+                fLabel.toLowerCase().includes(query) ||
                 f.code.toLowerCase().includes(query) ||
-                f.description.toLowerCase().includes(query) ||
-                grp.label.toLowerCase().includes(query) ||
-                tab.label.toLowerCase().includes(query)
+                fDesc.toLowerCase().includes(query) ||
+                grpLabel.toLowerCase().includes(query) ||
+                tabLabel.toLowerCase().includes(query)
               );
             });
             return { ...grp, fields };
@@ -86,8 +98,8 @@ export function ScaleNetworkDefaultsEditor({
           .filter((g) => g.fields.length > 0);
         return { ...tab, groups };
       })
-      .filter((t) => t.groups.length > 0);
-  }, [activeTab, query]);
+      .filter((tItem) => tItem.groups.length > 0);
+  }, [activeTab, query, t]);
 
   const handleExportJson = () => {
     const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
@@ -101,10 +113,10 @@ export function ScaleNetworkDefaultsEditor({
 
   const getDependencyNote = (field: NetworkDefaultFieldSpec): string | null => {
     if (field.key === "promo_label_format_id" && value.promo_print_format_control === 0) {
-      return "Usando formato del ART (PPFC=0). Cambia PPFC a 1 para aplicar este ID promocional.";
+      return t("scaleEditors.network.deps.promoLabelFormatId");
     }
     if (field.key === "promo_barcode_format_id" && value.promo_barcode_control === 0) {
-      return "Usando código de barras del ART (PBC=0). Cambia PBC a 1 para aplicar este ID promocional.";
+      return t("scaleEditors.network.deps.promoBarcodeFormatId");
     }
     return null;
   };
@@ -114,6 +126,12 @@ export function ScaleNetworkDefaultsEditor({
     const isChanged = diffSet.has(field.key);
     const isOverridden = overrides?.has(`${overridePrefix}${field.key}`) ?? false;
     const depNote = getDependencyNote(field);
+    const fieldLabel = t(`scaleEditors.network.fields.${field.key}.label`, {
+      defaultValue: field.label,
+    });
+    const fieldDescription = t(`scaleEditors.network.fields.${field.key}.description`, {
+      defaultValue: field.description,
+    });
 
     return (
       <div
@@ -130,7 +148,7 @@ export function ScaleNetworkDefaultsEditor({
       >
         <div className="space-y-1">
           <div className="flex flex-wrap items-start justify-between gap-1.5">
-            <span className="font-medium text-foreground leading-snug">{field.label}</span>
+            <span className="font-medium text-foreground leading-snug">{fieldLabel}</span>
             <div className="flex flex-wrap items-center gap-1">
               <span
                 className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
@@ -144,19 +162,19 @@ export function ScaleNetworkDefaultsEditor({
                     type="button"
                     disabled={readOnly}
                     onClick={() => onResetOverride?.(field.key)}
-                    title="Restaurar al valor Global"
+                    title={t("scaleEditors.common.resetToGlobal")}
                     className="inline-flex cursor-pointer items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                   >
-                    Personalizado <RotateCcw className="h-2.5 w-2.5" />
+                    {t("scaleEditors.common.custom")} <RotateCcw className="h-2.5 w-2.5" />
                   </button>
                 ) : (
                   <Badge variant="default" className="px-1.5 py-0 text-[10px]">
-                    Global
+                    {t("scaleEditors.common.global")}
                   </Badge>
                 ))}
             </div>
           </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{field.description}</p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">{fieldDescription}</p>
           {depNote && <p className="text-[10px] text-amber-600 dark:text-amber-400">{depNote}</p>}
         </div>
 
@@ -173,7 +191,9 @@ export function ScaleNetworkDefaultsEditor({
                 className="h-4 w-4 accent-primary"
               />
               <span className="font-medium text-foreground">
-                {currentVal ? "Activado (Sí)" : "Desactivado (No)"}
+                {currentVal
+                  ? t("scaleEditors.common.enabledYes")
+                  : t("scaleEditors.common.disabledNo")}
               </span>
             </label>
           )}
@@ -192,11 +212,15 @@ export function ScaleNetworkDefaultsEditor({
             >
               {field.options.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {t(`scaleEditors.network.fields.${field.key}.options.${opt.value}`, {
+                    defaultValue: opt.label,
+                  })}
                 </option>
               ))}
               {!field.options.some((opt) => opt.value === Number(currentVal)) && (
-                <option value={Number(currentVal)}>{String(currentVal)} — Valor actual</option>
+                <option value={Number(currentVal)}>
+                  {t("scaleEditors.common.currentValue", { value: String(currentVal) })}
+                </option>
               )}
             </select>
           )}
@@ -245,7 +269,7 @@ export function ScaleNetworkDefaultsEditor({
                 onChange={(ev) =>
                   onChange(field.key, ev.target.value as NetworkDefaultsConfig[typeof field.key])
                 }
-                placeholder="Texto de encabezado para informes de totales..."
+                placeholder={t("scaleEditors.network.textPlaceholder")}
                 className="w-full rounded border border-border bg-card px-2.5 py-1.5 text-xs text-foreground"
               />
               <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -276,7 +300,7 @@ export function ScaleNetworkDefaultsEditor({
                   setActiveTab(tab.id);
                 }}
               >
-                {tab.label}
+                {t(`scaleEditors.network.tabs.${tab.id}`, { defaultValue: tab.label })}
                 <span className="ml-1 rounded bg-black/10 px-1.5 py-0 text-[10px] dark:bg-white/15">
                   {meta.total}
                 </span>
@@ -297,12 +321,12 @@ export function ScaleNetworkDefaultsEditor({
               type="text"
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
-              placeholder="Buscar parámetro o código (ej. MMT, TFL, SRH)..."
+              placeholder={t("scaleEditors.network.searchPlaceholder")}
               className="w-64 rounded border border-border bg-background py-1.5 pr-2.5 pl-8 text-xs"
             />
           </div>
           <Button size="sm" variant="outline" onClick={handleExportJson}>
-            <Download className="h-3.5 w-3.5" /> Respaldo JSON
+            <Download className="h-3.5 w-3.5" /> {t("scaleEditors.common.backupJson")}
           </Button>
         </div>
       </div>
@@ -310,7 +334,7 @@ export function ScaleNetworkDefaultsEditor({
       {/* Sections */}
       {visibleSections.length === 0 ? (
         <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-          No se encontraron parámetros que coincidan con “{search}”.
+          {t("scaleEditors.common.noMatches", { query: search })}
         </div>
       ) : (
         <div className="space-y-4">
@@ -318,7 +342,7 @@ export function ScaleNetworkDefaultsEditor({
             <div key={section.id} className="space-y-3">
               {query && (
                 <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {section.label}
+                  {t(`scaleEditors.network.tabs.${section.id}`, { defaultValue: section.label })}
                 </div>
               )}
               {section.groups.map((grp) => (
@@ -327,9 +351,11 @@ export function ScaleNetworkDefaultsEditor({
                   className="space-y-3 rounded-md border border-border bg-muted/20 p-3"
                 >
                   <div className="flex items-center justify-between border-b border-border/60 pb-1.5">
-                    <h4 className="text-xs font-semibold text-foreground">{grp.label}</h4>
+                    <h4 className="text-xs font-semibold text-foreground">
+                      {t(`scaleEditors.network.groups.${grp.id}`, { defaultValue: grp.label })}
+                    </h4>
                     <span className="text-[11px] text-muted-foreground">
-                      {grp.fields.length} parámetro{grp.fields.length === 1 ? "" : "s"}
+                      {t("scaleEditors.common.paramCount", { count: grp.fields.length })}
                     </span>
                   </div>
                   <div

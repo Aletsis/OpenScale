@@ -9,9 +9,12 @@
     "catalog": "Catálogo PLU",
     "priceChange": "Cambio de Precio",
     "operators": "Operadores",
+    "masterTables": "Tablas Maestras",
     "sync": "Sincronización",
     "reports": "Ventas y Reportes",
     "service": "Consola de Servicio",
+    "barcodes": "Códigos de Barras",
+    "labels": "Formatos de Etiquetas",
     "keyboards": "Diseñador de Teclado",
     "settings": "Configuración"
   },
@@ -602,7 +605,155 @@
     "widthMm": "Ancho (mm)",
     "heightMm": "Alto (mm)",
     "orientation": "Orientación",
-    "clickFieldHint": "Haz clic en cualquier campo del lienzo para editar sus coordenadas en mm, fuente ABML, rotación o referencia DSR."
+    "clickFieldHint": "Haz clic en cualquier campo del lienzo para editar sus coordenadas en mm, fuente ABML, rotación o referencia DSR.",
+    "toolbar": {
+      "undo": "Deshacer",
+      "redo": "Rehacer",
+      "zoomOut": "Alejar",
+      "zoomReset": "Restablecer zoom a 100%",
+      "zoomIn": "Acercar",
+      "zoomFit": "Ajustar al lienzo",
+      "toggleGrid": "Mostrar/ocultar cuadrícula",
+      "profileAria": "Perfil de capacidades de báscula",
+      "profileTitle": "Perfil de capacidades (XS Series / XM-XTi)",
+      "profileXs": "Perfil: XS Series",
+      "profileXti": "Perfil: XM / XTi",
+      "convertTitle": "Convertir diseño entre familias de básculas con reporte de compatibilidad",
+      "convert": "Convertir",
+      "marginsTitle": "Mostrar márgenes no imprimibles de {{profile}} ({{width}} mm)",
+      "margins": "Márgenes {{profile}}",
+      "tracingTitle": "Cargar imagen de etiqueta preimpresa (calco) en el fondo del lienzo",
+      "tracing": "Calco",
+      "tracingOpacityTitle": "Opacidad de imagen de calco",
+      "tracingRemoveTitle": "Quitar imagen de calco",
+      "snapTitle": "Ajuste (snap)",
+      "snapFree": "Libre",
+      "snap05": "Snap 0.5mm",
+      "snap1": "Snap 1mm",
+      "originYTitle": "Origen inferior-izquierdo (nativo de básculas Avery Berkel XS)",
+      "originY": "Origen Y↑ (XS)",
+      "importJsonTitle": "Importar formato de etiqueta desde respaldo JSON",
+      "import": "Importar",
+      "exportJsonTitle": "Exportar JSON",
+      "testPrintTitle": "Imprimir reporte de prueba de diagnóstico (CMD 47)"
+    },
+    "samplePlu": "PLU ejemplo ($70.00/kg)",
+    "palette": {
+      "categoryAria": "Categoría de campo",
+      "allCategories": "Todas las categorías ({{count}})",
+      "filterPlaceholder": "Filtrar campo o FT...",
+      "layersTitle": "Capas ({{count}})",
+      "noFields": "Sin campos en este formato.",
+      "offLabel": "Fuera de la etiqueta",
+      "overlapping": "Se solapa con otro campo",
+      "inDeadspace": "Dentro del margen no imprimible XS"
+    },
+    "canvas": {
+      "aria": "Lienzo de diseño de etiqueta",
+      "cut": "Cortar (Ctrl+X)",
+      "copy": "Copiar (Ctrl+C)",
+      "paste": "Pegar (Ctrl+V)",
+      "alignLeft": "Alinear a la izquierda (requiere 2+ campos con Shift+Click)",
+      "alignCenterH": "Centrar horizontalmente",
+      "alignRight": "Alinear a la derecha",
+      "alignTop": "Alinear arriba",
+      "alignCenterV": "Centrar verticalmente",
+      "alignBottom": "Alinear abajo",
+      "matchWidth": "Igualar ancho al primer campo seleccionado",
+      "matchHeight": "Igualar alto al primer campo seleccionado",
+      "distributeH": "Distribuir horizontalmente (3+ campos)",
+      "distributeV": "Distribuir verticalmente (3+ campos)",
+      "shortcutsHint": "Shift+Click: multiselección • Ctrl+A/C/V",
+      "tracingAlt": "Imagen de calco",
+      "warnOffLabel": "Campo fuera de la etiqueta (off-label)",
+      "warnOverlapping": "Campo solapado con otro campo",
+      "warnDeadspace": "Campo dentro del margen no imprimible XS",
+      "barcodePreviewAria": "Vista previa de código de barras",
+      "statusLabel": "Etiqueta: {{w}} × {{h}} mm",
+      "statusCursor": "Cursor: {{pos}}",
+      "statusNoSelection": "Sin selección",
+      "statusMultiSelected": "{{count}} campos seleccionados",
+      "statusZoom": "Zoom: {{pct}}%"
+    },
+    "inspector": {
+      "stationery": "Papelería rápida (Stationery)",
+      "stationeryCustom": "Personalizado ({{w}} × {{h}} mm)",
+      "bringToFront": "Traer al frente",
+      "sendToBack": "Enviar atrás",
+      "duplicateField": "Duplicar campo (Ctrl+D)",
+      "deleteField": "Eliminar campo (Supr)",
+      "abmlFont": "Fuente ABML (FF)",
+      "customFont": "{{font}} — Personalizada (Báscula)",
+      "alignment": "Alineación (Style)",
+      "alignLeftOpt": "48 ('0') — Izquierda",
+      "alignCenterOpt": "49 ('1') — Centrado",
+      "alignRightOpt": "50 ('2') — Derecha",
+      "alignJustifyOpt": "51 ('3') — Justificado",
+      "fieldRotation": "Rotación del campo",
+      "barcodeFormatLabel": "Formato de Código de Barras (BID 0..32)",
+      "barcodeDefault": "0 — Según PLU (por defecto)",
+      "barcodeOnScale": "BID #{{bid}} (en báscula)",
+      "barcodeFallback": "Formato {{bid}}",
+      "storedTextLabel": "Texto Almacenado (DSR 0..99)",
+      "storedTextDefault": "0 — Ninguno / por defecto",
+      "storedTextOnScale": "MSG #{{id}} (en báscula)",
+      "logoIdLabel": "Logo ID (0..99 o especial 251..255)",
+      "nutritionIdLabel": "Tabla Nutrimental ID (DSR 0..99)",
+      "dsrOptionalLabel": "DSR (Opcional)"
+    },
+    "convertModal": {
+      "title": "Convertir diseño: {{from}} → {{to}}",
+      "subtitle": "Reporte de compatibilidad de campos y dimensiones antes de aplicar",
+      "preserved": "Conservados: {{count}}",
+      "mapped": "Mapeados: {{count}}",
+      "adjusted": "Ajustados: {{count}}",
+      "dropped": "Omitidos: {{count}}",
+      "fullyCompatible": "Conversión 100% compatible: todos los campos y dimensiones se preservan sin cambios.",
+      "colElement": "Elemento",
+      "colProperty": "Propiedad",
+      "colOriginal": "Original",
+      "colNew": "Nuevo",
+      "downloadReport": "Descargar reporte HTML",
+      "applyConversion": "Aplicar conversión"
+    },
+    "messages": {
+      "converted": "Diseño convertido a {{target}} ({{preserved}} conservados, {{mapped}} mapeados, {{dropped}} omitidos).",
+      "tracingLoaded": "Imagen de calco cargada: {{name}}",
+      "maxSlots": "Límite alcanzado: máximo {{max}} campos por etiqueta XS.",
+      "copiedFields": "Copiado(s) {{count}} campo(s) al portapapeles.",
+      "pastedFields": "Pegado(s) {{count}} campo(s).",
+      "loadedSinglePfid": "PFID {{pfid}} cargado desde {{target}} ({{count}} campos).",
+      "loadPfidError": "Error al cargar PFID: {{error}}",
+      "cannotSend": "No se puede enviar la etiqueta: {{error}}",
+      "testPrintSent": "Comando de impresión de prueba enviado a {{host}}.",
+      "testPrintSentWithResult": "Comando de impresión de prueba enviado a {{host}} ({{result}}).",
+      "testPrintError": "Error en impresión de prueba: {{error}}",
+      "exportedJson": "Exportado label-pfid-{{pfid}}.json.",
+      "invalidJsonStructure": "Archivo JSON sin estructura válida de LabelFormatModel.",
+      "importedJson": "Importado {{name}} (PFID {{pfid}}, {{count}} campos).",
+      "importJsonError": "Error al importar JSON: {{error}}"
+    },
+    "rawInspector": {
+      "sourceIpPlaceholder": "IP XS origen",
+      "targetIpPlaceholder": "IP XS destino",
+      "readPfid": "Leer PFID (898 B)",
+      "backupJson": "Respaldo JSON",
+      "emptyStatus": "Vacío",
+      "nameLabel": "Nombre: {{name}}",
+      "widthLabel": "Ancho: {{width}} mm",
+      "fieldsLabel": "Campos: {{count}} / 50",
+      "clone": "Clonar",
+      "colSlot": "Ranura",
+      "colFt": "FT",
+      "colCoords": "X1,Y1 → X2,Y2 (0.1mm)",
+      "colRot": "Rot",
+      "colFont": "Fuente",
+      "colDsr": "DSR",
+      "readDone": "Se leyó PFID {{pfid}} ({{count}} campos activos, 898 B).",
+      "readError": "Error al leer etiqueta: {{error}}",
+      "clonedDone": "PFID {{from}} clonado -> {{host}} PFID {{to}}.",
+      "cloneError": "Error al clonar etiqueta: {{error}}"
+    }
   },
   "keyboards": {
     "title": "Diseñador de Teclado",
@@ -611,7 +762,32 @@
     "import": "Importar",
     "convert": "Convertir",
     "print": "Imprimir",
-    "validate": "Validar"
+    "validate": "Validar",
+    "sendToScales": "Enviar a básculas",
+    "sendDialog": {
+      "title": "Enviar diseño de teclado a básculas",
+      "modeBranch": "Sucursal",
+      "modeDepartment": "Departamento",
+      "modeBranchDepartment": "Sucursal + Depto.",
+      "modeIndividual": "Individual",
+      "selectBranch": "Seleccionar sucursal",
+      "selectDepartment": "Seleccionar departamento",
+      "searchScale": "Buscar báscula por nombre o IP...",
+      "selectOnline": "Solo en línea",
+      "selectAll": "Todas",
+      "selectNone": "Ninguna",
+      "includeUnassigned": "Limpiar teclas sin asignar en la báscula",
+      "targetScalesTitle": "Básculas destino ({{count}})",
+      "noMatchingScales": "No hay básculas que coincidan con el criterio seleccionado.",
+      "noBranches": "No hay sucursales registradas.",
+      "noDepartments": "No hay departamentos registrados.",
+      "sending": "Enviando teclado...",
+      "sendNow": "Enviar a {{count}} báscula(s)",
+      "resultSummary": "Envío completado: {{succeeded}} exitosa(s), {{failed}} con error.",
+      "keysSentCount": "{{count}} teclas enviadas",
+      "offlineBadge": "Fuera de línea",
+      "onlineBadge": "En línea"
+    }
   },
   "updates": {
     "checkNow": "Buscar actualizaciones",
@@ -822,6 +998,1773 @@
       "noXsScales": "No hay básculas XS asignadas a esta sucursal.",
       "syncSuccess": "Operadores enviados a {{scales}} báscula(s) XS ({{updated}} registros actualizados).",
       "syncPartialError": "Envío completado con errores: {{updated}} actualizados, {{failed}} con error."
+    }
+  },
+  "masterTables": {
+    "tabs": {
+      "departments": "Departamentos",
+      "tares": "Taras",
+      "taxes": "Impuestos",
+      "texts": "Textos",
+      "barcodes": "Códigos de barras"
+    },
+    "selectScale": "Seleccionar báscula...",
+    "syncToScale": "Sincronizar a báscula",
+    "idPlaceholder": "ID",
+    "namePlaceholder": "Nombre / Título",
+    "extraPlaceholder": {
+      "tares": "Peso (g)",
+      "taxes": "Tasa % (ej. 16.00)",
+      "texts": "Texto de leyenda",
+      "barcodes": "Plantilla (ej. 2NNAAAAWWWWWC)"
+    },
+    "defaultNames": {
+      "tare": "Tara {{id}}",
+      "tax": "Impuesto {{id}}",
+      "text": "Mensaje {{id}}",
+      "barcode": "Código {{id}}"
+    },
+    "columns": {
+      "did": "DID",
+      "cid": "CID",
+      "bid": "BID",
+      "taxId": "ID Impuesto",
+      "id": "ID",
+      "name": "Nombre",
+      "weightGrams": "Peso (g)",
+      "rate": "Tasa (%)",
+      "title": "Título",
+      "content": "Contenido",
+      "definition": "Definición"
+    },
+    "messages": {
+      "synced": "Se sincronizaron {{count}} registro(s) de tablas maestras a la báscula.",
+      "syncError": "Error al sincronizar tablas maestras: {{error}}",
+      "invalidId": "ID numérico inválido.",
+      "saved": "Guardado en {{tab}} #{{id}}."
+    }
+  },
+  "reports": {
+    "selectScale": "Seleccionar báscula...",
+    "defaultScaleName": "Báscula",
+    "periodCurrent": "Período 0 (Actual)",
+    "periodPrevious": "Período 1 (Anterior)",
+    "captureSnapshot": "Capturar Corte",
+    "stats": {
+      "grossTotal": "Total Bruto",
+      "counterSales": "Ventas Mostrador",
+      "prepackSales": "Ventas Pre-Empaque",
+      "transactions": "Transacciones"
+    },
+    "topPlusTitle": "PLUs con Mayores Ventas",
+    "columns": {
+      "didPlu": "DID:PLU",
+      "tx": "Tx",
+      "counter": "Mostrador",
+      "prepack": "Pre-Empaque",
+      "quantity": "Cant. (g/pzas)"
+    },
+    "snapshotHistory": "Historial de Cortes (SQLite)",
+    "messages": {
+      "captured": "Corte de ventas capturado ({{count}} PLUs, período {{period}}).",
+      "captureError": "Error al capturar ventas: {{error}}",
+      "parseError": "No se pudo interpretar el contenido del corte."
+    }
+  },
+  "service": {
+    "hostSelectAria": "Seleccionar báscula XS",
+    "hostPlaceholder": "IP XS (ej. 192.168.9.113)",
+    "portsBadge": "Puerto 28822 + 3001",
+    "weight": {
+      "title": "Peso en Vivo y Hardware",
+      "stopLive": "Detener",
+      "startLive": "En vivo",
+      "read": "Leer",
+      "balanceZero": "Cero / Tara",
+      "testPrint": "Imprimir Prueba",
+      "cashDrawer": "Cajón de Dinero",
+      "reboot": "Reiniciar"
+    },
+    "lcd": {
+      "title": "Espejo LCD (320×128) y Tecla Remota",
+      "stopMirror": "Detener Espejo",
+      "liveMirror": "Espejo en Vivo",
+      "capture": "Capturar",
+      "scanCodePlaceholder": "Código tecla",
+      "keyModeAria": "Modo de tecla",
+      "modeTap": "Pulsar (Abajo+Arriba)",
+      "modeDown": "Presionar (1)",
+      "modeUp": "Soltar (0)",
+      "sendKeystroke": "Enviar Tecla"
+    },
+    "banks748": {
+      "title": "Ajustes de Báscula #748 (CMD 62/63)",
+      "read": "Leer #748",
+      "write": "Escribir #748"
+    },
+    "machineParams": {
+      "title": "MACHINE_PARAMETERS (CMD 24 — Editor Seguro 80 B)",
+      "read": "Leer Parámetros",
+      "write": "Escribir Parámetros"
+    },
+    "networkParams": {
+      "title": "NETWORK_PARAMETERS (CMD 86 / 71 / 126 — Parámetros de Red)",
+      "read": "Leer Parámetros de Red",
+      "write": "Escribir Parámetros de Red"
+    },
+    "diagLogs": {
+      "title": "Registros de Diagnóstico (CMD 52)"
+    },
+    "messages": {
+      "serviceError": "Error de servicio: {{error}}",
+      "balanceResult": "Cero / Balance: {{result}}",
+      "testPrintSent": "Reporte de prueba enviado a la impresora.",
+      "testPrintSentWithResult": "Reporte de prueba enviado a la impresora ({{result}}).",
+      "cashDrawerSent": "Pulso de cajón de dinero enviado.",
+      "rebootSent": "Comando de reinicio enviado a la báscula.",
+      "invalidScanCode": "El código de tecla debe ser un entero entre 0 y 255.",
+      "keystrokeSent": "Tecla {{code}} enviada ({{mode}}).",
+      "keystrokeSentWithResult": "Tecla {{code}} enviada ({{mode}}): {{result}}",
+      "banks748Loaded": "Ajustes #748 cargados desde la báscula.",
+      "banks748Saved": "Ajustes #748 guardados en la báscula.",
+      "machineParamsLoaded": "MACHINE_PARAMETERS (80 bytes) cargados.",
+      "machineParamsSaved": "MACHINE_PARAMETERS (80 bytes) escritos de forma segura.",
+      "networkParamsLoaded": "NETWORK_PARAMETERS (CMD 86/71/126) cargados.",
+      "networkParamsSaved": "NETWORK_PARAMETERS (CMD 86/71/126) escritos de forma segura.",
+      "diagLogsLoaded": "Se cargaron {{count}} trama(s) de registro {{kind}}."
+    }
+  },
+  "barcodes": {
+    "pageTitle": "Editor y Visor de Códigos de Barras (BID 1..32)",
+    "defaultFormatName": "Operador (ID) + PLU + Peso (EAN-13)",
+    "newFormatName": "Código #{{bid}} (Nómina + PLU + Peso)",
+    "fallbackName": "Código {{bid}}",
+    "toolbar": {
+      "readScaleAria": "Báscula de referencia para lectura",
+      "localOnly": "Solo catálogo local",
+      "readFromScale": "Leer de báscula",
+      "newBid": "Nuevo BID",
+      "saveLocal": "Guardar local"
+    },
+    "presetsSection": "Plantillas listas para usar",
+    "presets": {
+      "xs_plu_weight_opname_code128": {
+        "name": "XS: PLU + Peso + Nombre Operador (Code 128)",
+        "description": "Formato nativo XS: 2 + AAAAAA (PLU) + WWWWW (peso) + %%+3.2%% (Nombre/Nómina)"
+      },
+      "operator_plu_weight_ean13": {
+        "name": "Operador (ID) + PLU + Peso (EAN-13 · 13 dig)",
+        "description": "2 + NN (ID operador 01–99) + AAAA (PLU) + WWWWW (peso) + C"
+      },
+      "ean13_plu_weight": {
+        "name": "EAN-13 PLU 6 dig + Peso (13 dig)",
+        "description": "2 + AAAAAA (PLU/artículo 6 dig) + WWWWW (peso) + C"
+      },
+      "ean13_price": {
+        "name": "EAN-13 Estándar Precio (13 dig)",
+        "description": "02 + AAAA (PLU) + V (verif.) + PPPPP (precio) + C"
+      }
+    },
+    "list": {
+      "title": "Formatos (BID 1..32)",
+      "sourceScale": "Báscula",
+      "sourceLocal": "Local",
+      "empty": "Sin formatos cargados. Lee de una báscula o crea uno nuevo."
+    },
+    "fields": {
+      "bid": "Formato (BID)",
+      "name": "Nombre descriptivo",
+      "symbology": "Tipo de código"
+    },
+    "builder": {
+      "title": "Estructura del código",
+      "digitsBadge": "{{count}} dígitos",
+      "addLabel": "Agregar:",
+      "empty": "Agrega campos arriba o elige una plantilla lista para comenzar.",
+      "moveLeft": "Mover a la izquierda",
+      "moveRight": "Mover a la derecha",
+      "removeBlock": "Eliminar bloque",
+      "valueLabel": "Valor:",
+      "xsCodeLabel": "Código XS:",
+      "letterLabel": "Letra:",
+      "digitsLabel": "Dígitos:",
+      "validPrefix": "Formato válido para",
+      "validSuffix": "({{count}} dígitos)."
+    },
+    "blockKinds": {
+      "fixed": "Prefijo fijo",
+      "op_name": "Nombre Operador (Nómina)",
+      "N": "Operador (ID 1–99)",
+      "A": "Artículo / PLU",
+      "W": "Peso (g)",
+      "P": "Precio Total",
+      "U": "Precio Unit.",
+      "Q": "Cantidad / Pz",
+      "V": "Verif. interno",
+      "C": "Checksum EAN",
+      "custom": "Personalizado"
+    },
+    "quickAdd": {
+      "prefix": "Prefijo",
+      "plu": "PLU",
+      "weight": "Peso",
+      "price": "Precio",
+      "opPayroll": "Nómina Operador",
+      "opId": "ID Operador",
+      "checksum": "Checksum"
+    },
+    "tokenLabels": {
+      "prefix": "Prefijo",
+      "opPayroll": "Nómina Operador",
+      "opId": "ID Operador",
+      "plu": "PLU",
+      "weight": "Peso",
+      "price": "Precio Total",
+      "checksum": "Checksum",
+      "fallback": "Token {{token}}"
+    },
+    "advanced": {
+      "toggle": "Opciones avanzadas (BFD directo, categoría y divisor)",
+      "category": "Categoría de impresión (BMC)",
+      "categories": {
+        "0": "Etiqueta (Label)",
+        "1": "Recibo (Receipt)",
+        "2": "Talón (Stub)",
+        "3": "Vale Promocional (Voucher)"
+      },
+      "priceDivisor": "Divisor de precio (BPD)",
+      "bpd1": "1 (centavos)",
+      "bpd10": "10 (décimas)",
+      "bpd100": "100 (enteros)",
+      "simpleFormat": "Formato sencillo (enviado a la báscula XS)",
+      "mxDefinition": "Definición de código de barras (sintaxis MXBusiness)",
+      "syncHintPrefix": "Al editar cualquiera de los dos campos se sincronizan automáticamente (como en MXBusiness). A la báscula XS siempre se envía el",
+      "syncHintStrong": "Formato sencillo",
+      "syncHintSuffix": "compatible con su firmware."
+    },
+    "preview": {
+      "title": "Visor en Vivo ({{symbology}})",
+      "operatorAria": "Operador de prueba",
+      "manualPayroll": "Nómina manual…",
+      "payrollAria": "Número de nómina de prueba",
+      "samplePlu": "PLU ejemplo ($70.00/kg)",
+      "weightLabel": "Peso (kg):",
+      "svgAria": "Código de barras {{code}}"
+    },
+    "deploy": {
+      "title": "Configurar en Básculas XS",
+      "branchFilterAria": "Filtrar básculas por sucursal",
+      "allXsScales": "Todas las básculas XS ({{count}})",
+      "branchXsCount": "{{name}} ({{count}} XS)",
+      "selectAll": "Todas",
+      "selectNone": "Ninguna",
+      "empty": "No hay básculas serie XS registradas en esta selección.",
+      "setDefaultPrefix": "Usar",
+      "setDefaultSuffix": "como código de barras predeterminado en etiquetas",
+      "deployButton": "Configurar en {{count}} báscula(s)",
+      "reportTitle": "Resultado de despliegue (BID {{bid}})",
+      "succeededBadge": "{{count}} exitosas",
+      "failedBadge": "{{count}} con error",
+      "bidWritten": "BID escrito"
+    },
+    "messages": {
+      "presetLoaded": "Plantilla \"{{name}}\" cargada en el constructor.",
+      "readSuccess": "Se leyeron {{count}} formato(s) de código de barras de la báscula.",
+      "readError": "Error al leer códigos de barras: {{error}}",
+      "savedLocal": "Formato BID {{bid}} guardado en catálogo local.",
+      "saveError": "Error al guardar BID: {{error}}",
+      "selectScaleRequired": "Selecciona al menos una báscula XS para configurar.",
+      "deployResult": "BID {{bid}} configurado en {{succeeded}}/{{total}} báscula(s){{failedPart}}.",
+      "deployFailedPart": " ({{failed}} con error)",
+      "deployError": "Error al configurar código de barras: {{error}}"
+    }
+  },
+  "settings": {
+    "pageTitle": "Configuración Global de Básculas y Aplicación",
+    "tabs": {
+      "machine": "Parámetros (CMD 24)",
+      "network": "Parámetros de Red (CMD 86)",
+      "banks": "Bancos #748",
+      "app": "Aplicación"
+    },
+    "saveApp": "Guardar Aplicación",
+    "saveTemplate": "Guardar Plantilla",
+    "scopeBar": {
+      "levelLabel": "Nivel de plantilla:",
+      "global": "Global",
+      "byBranch": "Por Sucursal",
+      "byBranchDept": "Por Sucursal + Depto.",
+      "byDept": "Por Departamento",
+      "inheritBlockTitle": "Restablece los ajustes de esta pestaña para heredar del nivel superior",
+      "inheritBlock": "Heredar este bloque",
+      "deleteTemplateTitle": "Elimina por completo esta plantilla para que herede todos los bloques",
+      "deleteTemplate": "Eliminar plantilla",
+      "branchLabel": "Sucursal:",
+      "departmentLabel": "Departamento:",
+      "overrideCountSuffix": " · {{count}} ajuste(s)",
+      "ownCount": "{{count}} propio(s)",
+      "own": "Propio",
+      "inherited": "Heredado",
+      "net86": "Red 86:"
+    },
+    "scopes": {
+      "globalTitle": "Plantilla Global",
+      "globalHint": "Base para todas las sucursales, departamentos y básculas que no definan ajustes propios.",
+      "branchTitle": "Plantilla de Sucursal: [{{code}}] {{name}}",
+      "branchTitleFallback": "Plantilla de Sucursal",
+      "branchHint": "Hereda de Global. Solo los parámetros modificados aquí se guardan como propios de esta sucursal.",
+      "branchDeptTitle": "Plantilla: [{{code}}] {{branch}} → DID {{did}} {{dept}}",
+      "branchDeptTitleFallback": "Plantilla de Departamento por Sucursal",
+      "branchDeptHint": "Hereda de Global → Sucursal. Solo los campos modificados aquí aplican a este departamento en esta sucursal.",
+      "deptTitle": "Plantilla de Departamento (Global): DID {{did}} — {{name}}",
+      "deptTitleFallback": "Plantilla de Departamento",
+      "deptHint": "Hereda de Global y aplica encima de Sucursal en cualquier báscula asignada a este departamento."
+    },
+    "machine": {
+      "title": "Valores Predeterminados de la Báscula (MACHINE_PARAMETERS · CMD 24)",
+      "cascade": "Cascada de herencia: Global → Sucursal → {{deptLevel}} → Individual.",
+      "deptBranchLevel": "Sucursal + Departamento",
+      "deptGlobalLevel": "Departamento"
+    },
+    "network": {
+      "title": "Valores Predeterminados de Parámetros de Red (SYS · CMD 86 / 71 / 126)",
+      "cascade": "Cascada de herencia independiente por bloque: Global → Sucursal → {{deptLevel}} → Individual."
+    },
+    "banks": {
+      "statusPrefix": "Estado de Bancos #748 en esta plantilla:",
+      "customized": "Personalizado en esta plantilla",
+      "inheritedFrom": "Heredado ({{source}})",
+      "revertButton": "Volver a heredar #748"
+    },
+    "app": {
+      "healthInterval": "Intervalo monitoreo de red (seg)",
+      "currencySymbol": "Símbolo de moneda",
+      "deptTemplateScope": "Alcance de plantillas de departamento",
+      "deptScopeGlobal": "Global (compartido entre sucursales)",
+      "deptScopeBranch": "Por sucursal (Sucursal + Departamento)",
+      "blockSyncOnConflict": "Bloquear sync automático si hay conflicto de IP/Serie",
+      "installTitle": "Estado de Instalación y Versión",
+      "installKinds": {
+        "fresh_install": "Nueva instalación limpia",
+        "legacy_upgrade": "Actualización desde versión anterior",
+        "upgrade": "Actualización",
+        "reinstall_or_repair": "Reinstalación / Reparación",
+        "downgrade": "Versión anterior (Downgrade)"
+      },
+      "previousVersion": "Versión previa detectada:",
+      "none": "Ninguna",
+      "manifest": "Manifiesto:",
+      "logsTitle": "Archivo de Logs y Diagnóstico",
+      "logsDescription": "Los logs se segmentan automáticamente por módulo (Backend, Básculas, Base de datos y Frontend) con rotación diaria.",
+      "logsDir": "Carpeta de logs: {{dir}}",
+      "openFolder": "Abrir carpeta",
+      "downloadLog": "Descargar log",
+      "refresh": "Actualizar",
+      "allModules": "Todos los módulos",
+      "channels": {
+        "backend": "Backend",
+        "scales": "Básculas",
+        "database": "Base de datos",
+        "frontend": "Frontend",
+        "legacy": "General (anterior)"
+      },
+      "noLogFiles": "Sin archivos de log",
+      "currentTag": "• actual",
+      "allLevels": "Todos",
+      "linesCount": "Mostrando {{returned}} / {{total}} líneas",
+      "noLogEntries": "No hay entradas de log para el filtro seleccionado."
+    },
+    "tracker": {
+      "title": "Rastreo de Plantillas y Envío a Básculas XS",
+      "description": "Identifica qué plantilla efectiva usa cada báscula por bloque (CMD 24, Red CMD 86 y Bancos #748) y envía la configuración resuelta respetando toda la cascada.",
+      "totalXs": "Total XS: {{count}}",
+      "branchBadge": "Sucursal: {{count}}",
+      "deptBadge": "Departamento: {{count}}",
+      "indivBadge": "Individual: {{count}}",
+      "globalOnlyBadge": "Solo Global: {{count}}",
+      "filterBranchAria": "Filtrar rastreo por sucursal",
+      "allBranches": "Todas las sucursales",
+      "noBranch": "Sin sucursal",
+      "filterDeptAria": "Filtrar rastreo por departamento",
+      "allDepts": "Todos los departamentos",
+      "noDept": "Sin departamento",
+      "filterSourceAria": "Filtrar rastreo por origen de plantilla",
+      "anySource": "Cualquier origen",
+      "globalOnly": "Solo Global",
+      "usesBranch": "Usa Sucursal",
+      "usesDept": "Usa Departamento",
+      "usesScale": "Usa Individual",
+      "selectVisible": "Seleccionar visibles ({{count}})",
+      "clearSelection": "Limpiar",
+      "empty": "No hay básculas XS que coincidan con los filtros seleccionados.",
+      "colScale": "Báscula",
+      "colBranch": "Sucursal",
+      "colDept": "Departamento",
+      "colCmd24": "CMD 24",
+      "colNet86": "Red (CMD 86)",
+      "colBanks748": "Bancos #748",
+      "openScaleConfigTitle": "Abrir configuración individual de {{name}}",
+      "configureScaleAria": "Configurar {{name}}",
+      "pushParams": "Enviar Parámetros (CMD 24 + Red)",
+      "pushAll": "Enviar Todo (+ Bancos #748)"
+    },
+    "messages": {
+      "appSaved": "Configuración de la aplicación guardada correctamente.",
+      "selectScopeFirst": "Selecciona una sucursal o departamento antes de guardar.",
+      "templateSaved": "{{title}} guardada correctamente.",
+      "saveError": "Error al guardar configuración: {{error}}",
+      "templateDeleted": "{{title}} eliminada (vuelve a heredar).",
+      "deleteError": "Error al eliminar plantilla: {{error}}",
+      "readLogsError": "Error leyendo logs: {{error}}",
+      "openLogsDirError": "No se pudo abrir la carpeta de logs: {{error}}",
+      "logExported": "Log exportado: {{file}}",
+      "exportLogError": "Error exportando log: {{error}}",
+      "selectScaleRequired": "Selecciona al menos una báscula XS para aplicar la configuración.",
+      "appliedToScales": "Configuración resuelta aplicada a {{ok}}/{{total}} báscula(s) XS{{failedPart}}.",
+      "appliedFailedPart": " ({{failed}} fallidas)"
+    }
+  },
+  "scaleEditors": {
+    "common": {
+      "backupJson": "Respaldo JSON",
+      "noMatches": "No se encontraron parámetros que coincidan con “{{query}}”.",
+      "paramCount_one": "{{count}} parámetro",
+      "paramCount_other": "{{count}} parámetros",
+      "enabledYes": "Activado (Sí)",
+      "disabledNo": "Desactivado (No)",
+      "currentValue": "{{value}} — Valor actual",
+      "custom": "Personalizado",
+      "global": "Global",
+      "resetToGlobal": "Restaurar al valor Global",
+      "profileTag": "Perfil",
+      "profileTooltip": "Guardado en perfil local de OpenScale (no incluido en trama CMD 24)",
+      "profileCodeTooltip": "Parámetro de perfil / referencia MXBusiness"
+    },
+    "machine": {
+      "searchPlaceholder": "Buscar parámetro o código (ej. PTM, BIDLD)...",
+      "deps": {
+        "duplicateLabelCount": "Inactivo mientras Etiqueta duplicada (DL) esté desactivada.",
+        "headerMediaId": "Usando tabla de logotipos (HLSC=1). Cambia HLSC a 0 para aplicar este ID.",
+        "footerMediaId": "Usando tabla de logotipos (FLSC=1). Cambia FLSC a 0 para aplicar este ID."
+      },
+      "tabs": {
+        "general": "General",
+        "labelling_receipt": "Etiquetado y recibo",
+        "keyboard": "Teclado",
+        "advanced": "Avanzado"
+      },
+      "groups": {
+        "general_general": "General",
+        "general_usage": "Uso de la máquina",
+        "general_advertising": "Publicidad",
+        "lr_general": "General",
+        "lr_labelling": "Etiquetado",
+        "lr_receipt": "Ticket",
+        "lr_headers_footers": "Encabezados y pies de página",
+        "kb_general": "General",
+        "adv_advanced": "Avanzado"
+      },
+      "fields": {
+        "department_id": {
+          "label": "ID de departamento",
+          "description": "Departamento predeterminado asociado a la báscula (0–99)."
+        },
+        "default_barcode_id": {
+          "label": "ID del formato de código de barras (etiqueta predefinida)",
+          "description": "Formato de código de barras predeterminado para etiquetas (0–32)."
+        },
+        "forced_tare": {
+          "label": "Tara forzosa",
+          "description": "Controla la obligatoriedad y comportamiento de la tara al pesar.",
+          "options": {
+            "0": "Sin restricciones",
+            "1": "Siempre debe seleccionarse una tara",
+            "2": "La tara manual no puede ser sobrescrita por la tara del PLU"
+          }
+        },
+        "drawer_alarm": {
+          "label": "Alarma de cajón",
+          "description": "Activa la alarma acústica cuando el cajón portamonedas queda abierto."
+        },
+        "default_operator_id": {
+          "label": "ID de usuario (predefinido)",
+          "description": "ID del operador predeterminado al iniciar sesión en la báscula (0–99)."
+        },
+        "checkout_mode": {
+          "label": "Modo de caja registradora",
+          "description": "Habilita el funcionamiento de la báscula como caja registradora.",
+          "options": {
+            "0": "No",
+            "1": "Sí",
+            "2": "Sí, pero sin fondo de caja"
+          }
+        },
+        "pos_mode": {
+          "label": "Modo PoS",
+          "description": "Activa la integración en modo Punto de Venta (PoS)."
+        },
+        "self_service_mode": {
+          "label": "Modo de autoservicio",
+          "description": "Activa el modo de operación de autoservicio para clientes."
+        },
+        "advert_id": {
+          "label": "ID anuncio",
+          "description": "Identificador del anuncio publicitario predeterminado (0–99)."
+        },
+        "print_mode": {
+          "label": "Modo de impresión",
+          "description": "Controla cómo y cuándo se imprimen las etiquetas en la báscula.",
+          "options": {
+            "0": "Bajo demanda / Mostrador",
+            "1": "Inmediato",
+            "2": "Pre-envasado"
+          }
+        },
+        "bag_label_print_control": {
+          "label": "Control de impresión de etiquetas de bolsa",
+          "description": "Activa o desactiva la impresión de etiquetas de bolsa."
+        },
+        "duplicate_label": {
+          "label": "Etiqueta duplicada",
+          "description": "Imprime copias adicionales de cada etiqueta emitida."
+        },
+        "duplicate_label_count": {
+          "label": "Cuenta duplicada de etiqueta",
+          "description": "Número de etiquetas duplicadas a imprimir cuando está activo (0–9)."
+        },
+        "one_shot_label_mode": {
+          "label": "Modo de etiquetas en \"una fase\"",
+          "description": "Regresa automáticamente al modo de recibo tras imprimir una etiqueta."
+        },
+        "counter_label_type": {
+          "label": "Tipo de etiqueta (modo de servicio de caja)",
+          "description": "Define si se usa etiqueta precortada (separada) o papel continuo.",
+          "options": {
+            "0": "Separada",
+            "1": "Continua"
+          }
+        },
+        "default_label_p1": {
+          "label": "ID del formato de impresión (impresora predefinida de etiquetas 1)",
+          "description": "Formato de etiqueta por defecto para la impresora 1 (0–99)."
+        },
+        "default_label_p2": {
+          "label": "ID del formato de impresión (impresora predefinida de etiquetas 2)",
+          "description": "Formato de etiqueta por defecto para la impresora 2 (0–99)."
+        },
+        "passport_label_format_id": {
+          "label": "ID del formato de impresión (etiqueta de pasaporte)",
+          "description": "Formato de etiqueta usado para etiquetas de pasaporte/trazabilidad (0–99)."
+        },
+        "reprice_label_format_id": {
+          "label": "ID del formato de impresión (nuevo precio)",
+          "description": "Formato de etiqueta para re-etiquetado de nuevo precio (0–99)."
+        },
+        "duplicate_receipt": {
+          "label": "Duplicar recibo",
+          "description": "Imprime una copia duplicada del ticket al finalizar la venta."
+        },
+        "receipt_barcode_printing": {
+          "label": "Impresión del código de barras del recibo",
+          "description": "Determina si se imprime código de barras al final de los recibos.",
+          "options": {
+            "0": "No imprimir código de barras en recibos",
+            "1": "Sí, imprimir código de barras en recibos",
+            "2": "Sí, solo en recibos de subtotal"
+          }
+        },
+        "single_item_receipt": {
+          "label": "Recibo para un único artículo",
+          "description": "Permite emitir recibo automáticamente para transacciones de un solo artículo."
+        },
+        "talon_barcode_printing": {
+          "label": "Impresión del código de barras del talón",
+          "description": "Imprime código de barras en el talón del recibo."
+        },
+        "talon_printing": {
+          "label": "Impresión del talón",
+          "description": "Habilita la impresión de talón adicional en los tickets."
+        },
+        "footer_media_id": {
+          "label": "ID de medios (Pie página máquina) (General)",
+          "description": "ID del logotipo de pie de página cuando el control de fuente usa el ID de máquina (0–99)."
+        },
+        "header_media_id": {
+          "label": "ID de medios (Encabezado máquina) (General)",
+          "description": "ID del logotipo de encabezado cuando el control de fuente usa el ID de máquina (0–99)."
+        },
+        "header_logo_source_control": {
+          "label": "Control de fuente de logotipo de encabezado",
+          "description": "Selecciona si el logotipo de encabezado viene del ID de máquina o de la tabla.",
+          "options": {
+            "0": "Usar ID de logotipo en parámetros de máquina",
+            "1": "Usar logotipo marcado como encabezado en la tabla de logos"
+          }
+        },
+        "footer_logo_source_control": {
+          "label": "Ctr fuente logo pie",
+          "description": "Selecciona si el logotipo de pie viene del ID de máquina o de la tabla.",
+          "options": {
+            "0": "Usar ID de logotipo en parámetros de máquina",
+            "1": "Usar logotipo marcado como pie en la tabla de logos"
+          }
+        },
+        "keyboard_design_dedicated_id": {
+          "label": "ID de diseño de teclado (teclas dedicadas)",
+          "description": "ID de referencia del diseño de teclado de teclas dedicadas."
+        },
+        "keyboard_design_tk_id": {
+          "label": "ID de diseño de teclado (TK)",
+          "description": "ID de referencia del diseño de teclado de teclas táctiles (TK)."
+        },
+        "self_service_keyboard_config": {
+          "label": "Configuración del teclado de modo de autoservicio",
+          "description": "Define qué teclados permanecen activos en modo de autoservicio.",
+          "options": {
+            "0": "Solo TK",
+            "1": "TK y estándar"
+          }
+        },
+        "tear_bar_fitted": {
+          "label": "Ajustado a barra de corte",
+          "description": "Indica si la impresora tiene instalada barra de corte manual."
+        },
+        "drawer_alarm_delay": {
+          "label": "Retraso de la alarma del cajón",
+          "description": "Tiempo de espera en segundos antes de activar la alarma de cajón abierto (0–60)."
+        },
+        "network_error_alarm": {
+          "label": "Alarma de error de red",
+          "description": "Emite una alerta cuando la báscula detecta un error de comunicación en red."
+        },
+        "reprice_total_control": {
+          "label": "Control del total de nuevos precios",
+          "description": "Define si las operaciones de nuevo precio se acumulan en totales."
+        },
+        "reprice_weight_entry_control": {
+          "label": "Control de indicación de peso de nuevos precios",
+          "description": "Determina si el peso para re-etiquetar precio se introduce manualmente o se pesa.",
+          "options": {
+            "0": "Entrada manual",
+            "1": "Pesado en báscula"
+          }
+        },
+        "reprice_barcode_format_id": {
+          "label": "ID del formato de código de barras (nuevo precio)",
+          "description": "Formato de código de barras aplicado a etiquetas de nuevo precio (0–32)."
+        },
+        "passport_barcode_type": {
+          "label": "Tipo de código de barras de pasaporte",
+          "description": "Simbología de código de barras usada en etiquetas de pasaporte.",
+          "options": {
+            "0": "Code 128",
+            "1": "PDF417",
+            "2": "Databar Expanded"
+          }
+        },
+        "display_logo_type": {
+          "label": "Mostrar tipo de logotipo",
+          "description": "Contenido mostrado en la pantalla de cliente en reposo.",
+          "options": {
+            "0": "Logotipo predefinido",
+            "1": "Logotipo de usuario",
+            "2": "Mensaje de ventas"
+          }
+        },
+        "display_media_id": {
+          "label": "ID de medios (Visualización) (General)",
+          "description": "ID del logotipo o medio mostrado en la pantalla de la báscula (0–99)."
+        },
+        "euro_label_printing": {
+          "label": "Impresión de etiqueta en euros",
+          "description": "Controla la impresión de precios convertidos en euros en etiquetas.",
+          "options": {
+            "0": "Ninguno",
+            "1": "Precios unitario y total",
+            "2": "Solo precio total"
+          }
+        },
+        "euro_receipt_printing": {
+          "label": "Impresión de recibo en euros",
+          "description": "Imprime importes equivalentes en euros en los recibos."
+        },
+        "receipt_left_margin_offset": {
+          "label": "Ajuste del margen izquierdo del recibo",
+          "description": "Desplazamiento del margen izquierdo al imprimir tickets (0–99)."
+        },
+        "receipt_barcode_height": {
+          "label": "Altura del código de barras del recibo",
+          "description": "Altura del código de barras impreso en recibos (5–20 mm)."
+        },
+        "euro_warning_printing": {
+          "label": "Impresión de aviso de euro",
+          "description": "Imprime el texto informativo de conversión a euro."
+        },
+        "label_print_speed": {
+          "label": "Velocidad de impresión de etiquetas",
+          "description": "Velocidad del motor térmico al imprimir etiquetas (30–100%)."
+        },
+        "print_key_setup": {
+          "label": "Configuración de tecla de impresión",
+          "description": "Tecla asignada para disparar la impresión.",
+          "options": {
+            "0": "Tecla Total",
+            "1": "Tecla Subtotal"
+          }
+        },
+        "symbol_printing": {
+          "label": "Impresión del símbolo",
+          "description": "Activa la impresión de símbolos gráficos configurados."
+        },
+        "label_detect": {
+          "label": "Detección de etiqueta",
+          "description": "Habilita el sensor óptico de etiqueta tomada antes de imprimir la siguiente."
+        },
+        "print_format_type_p2": {
+          "label": "Tipo de formato de impresión (impresora 2)",
+          "description": "Tipo de formato de etiqueta utilizado por la impresora 2.",
+          "options": {
+            "0": "Cerrado (predefinido)",
+            "1": "Abierto (programable)"
+          }
+        },
+        "print_format_type_p1": {
+          "label": "Tipo de formato de impresión (impresora 1)",
+          "description": "Tipo de formato de etiqueta utilizado por la impresora 1.",
+          "options": {
+            "0": "Cerrado (predefinido)",
+            "1": "Abierto (programable)"
+          }
+        },
+        "printer2_print_speed": {
+          "label": "Velocidad de impresión de impresora 2",
+          "description": "Velocidad del motor térmico de la impresora 2 (30–100%)."
+        },
+        "printer2_operation_mode": {
+          "label": "Modo de funcionamiento de impresora 2",
+          "description": "Define qué tipos de documentos imprime la segunda impresora.",
+          "options": {
+            "0": "Desactivado",
+            "1": "Recibo e informe",
+            "2": "Etiqueta",
+            "3": "Recibo, informe y etiqueta"
+          }
+        },
+        "receipt_print_speed": {
+          "label": "Velocidad de impresión de recibo",
+          "description": "Velocidad del motor térmico al imprimir recibos (30–140%)."
+        },
+        "label_taken_message_control": {
+          "label": "Control de mensaje de recogida de etiqueta",
+          "description": "Controla si se muestra el aviso \"Retire etiqueta\" cuando la detección de etiqueta está activa.",
+          "options": {
+            "0": "Mensaje activado",
+            "1": "Mensaje desactivado"
+          }
+        },
+        "machine_message_id": {
+          "label": "ID de mensaje (mensaje de máquina)",
+          "description": "ID del mensaje de ventas asociado a la máquina (0–99)."
+        },
+        "key_layout_sales_mode": {
+          "label": "Disposición de tecla - Modo de ventas",
+          "description": "Disposición del teclado físico durante la operación de ventas.",
+          "options": {
+            "0": "M Europeo tecla precio",
+            "1": "M Europeo tecla doble",
+            "2": "M EE.UU.",
+            "3": "M2 Europeo tecla precio",
+            "4": "M2 Europeo tecla doble",
+            "5": "M2 EE.UU."
+          }
+        },
+        "key_layout_manager_mode": {
+          "label": "Disposición de tecla - Modo administrador",
+          "description": "Disposición del teclado físico en modo administrador.",
+          "options": {
+            "0": "M series QWERTY",
+            "1": "M series ABCDEF",
+            "2": "M series Griego",
+            "3": "M series Turco",
+            "4": "M series Árabe",
+            "5": "M2 series QWERTY",
+            "6": "M2 series ABCDEF",
+            "7": "M2 series Griego",
+            "8": "M2 series Turco",
+            "9": "M2 series Árabe",
+            "10": "M2 series Cirílico"
+          }
+        },
+        "payment_mode_keyboard": {
+          "label": "ID de teclado (Modo de pago)",
+          "description": "ID de teclado activo en modo de pago (0–999999)."
+        },
+        "label_operation_keyboard": {
+          "label": "Teclado de funcionamiento de etiqueta",
+          "description": "ID de teclado usado durante operaciones de etiqueta (0–999999)."
+        },
+        "prepack_operation_keyboard": {
+          "label": "Teclado de operación de pre-envasado",
+          "description": "ID de teclado usado en modo pre-envasado (0–999999)."
+        },
+        "receipt_operation_keyboard": {
+          "label": "Teclado de operación de recibo",
+          "description": "ID de teclado usado en modo recibo (0–999999)."
+        },
+        "subtotal_mode_keyboard": {
+          "label": "Teclado de modo subtotal",
+          "description": "ID de teclado usado en modo subtotal (0–999999)."
+        },
+        "eft_system_id": {
+          "label": "ID de sistema EFT (transferencia electrónica de fondos)",
+          "description": "Identificador del terminal/sistema EFT conectado (0–10)."
+        },
+        "keyboard_design_user_functions_id": {
+          "label": "ID de diseño de teclado (Funciones de usuario)",
+          "description": "ID de referencia del diseño de teclado para funciones de usuario."
+        },
+        "machine_message_category_id": {
+          "label": "ID de categoría de mensaje (mensaje de máquina)",
+          "description": "Categoría de tabla de mensajes usada para el mensaje de máquina.",
+          "options": {
+            "14": "14 — Mensaje de ventas"
+          }
+        }
+      }
+    },
+    "network": {
+      "searchPlaceholder": "Buscar parámetro o código (ej. MMT, TFL, SRH)...",
+      "textPlaceholder": "Texto de encabezado para informes de totales...",
+      "deps": {
+        "promoLabelFormatId": "Usando formato del ART (PPFC=0). Cambia PPFC a 1 para aplicar este ID promocional.",
+        "promoBarcodeFormatId": "Usando código de barras del ART (PBC=0). Cambia PBC a 1 para aplicar este ID promocional."
+      },
+      "tabs": {
+        "general": "General",
+        "receipt": "Ticket",
+        "reporting": "Informes",
+        "advanced": "Avanzado"
+      },
+      "groups": {
+        "gen_general": "General",
+        "gen_promo": "Configuración de promoción",
+        "gen_transactions": "Transacciones",
+        "rec_general": "General",
+        "rep_general": "General",
+        "rep_reporting": "Informes",
+        "adv_advanced": "Avanzado"
+      },
+      "fields": {
+        "account_entry": {
+          "label": "Entrada de cuenta",
+          "description": "Controla si puede introducirse cualquier nombre de cuenta o solo cuentas registradas en la tabla de cuentas.",
+          "options": {
+            "0": "0 — Libre",
+            "1": "1 — Validado"
+          }
+        },
+        "customer_numbers_control": {
+          "label": "Control de números de cliente",
+          "description": "Controla si los números de cliente se generan automáticamente por la báscula o se introducen manualmente.",
+          "options": {
+            "0": "0 — Autogenerar",
+            "1": "1 — Entrada manual"
+          }
+        },
+        "max_manual_tare": {
+          "label": "Máxima tara manual",
+          "description": "Peso máximo de tara manual permitido en la báscula (0–995000)."
+        },
+        "operator_inactivity_timeout": {
+          "label": "Tiempo de desconexión por inactividad del operador",
+          "description": "Minutos de inactividad antes de cerrar sesión del operador automáticamente (0 = desactivado, máximo 60 min)."
+        },
+        "prepack_item_lock": {
+          "label": "Bloqueo de ART preenvasado",
+          "description": "Controla si una tecla dedicada de ART puede seleccionar un nuevo artículo mientras se opera en modo preenvasado."
+        },
+        "promo_label_format_id": {
+          "label": "ID del formato de impresión (etiqueta de precio promocional)",
+          "description": "ID del formato de etiqueta (0–103) usado cuando un artículo está en promoción y PPFC está activo."
+        },
+        "promo_print_format_control": {
+          "label": "Control del formato de impresión de promoción",
+          "description": "Determina si un artículo en promoción usa el formato de impresión promocional o el formato propio del ART.",
+          "options": {
+            "0": "0 — Usar ID de formato de impresión de ART",
+            "1": "1 — Usar ID de formato de impresión promocional"
+          }
+        },
+        "promo_barcode_format_id": {
+          "label": "ID de formato de código de barras (código de barras del precio promocional)",
+          "description": "ID del formato de código de barras (1–32) usado cuando un artículo está en promoción y PBC está activo."
+        },
+        "promo_barcode_control": {
+          "label": "Control del código de barras promocional",
+          "description": "Determina si un artículo en promoción usa el código de barras promocional o el código de barras del ART.",
+          "options": {
+            "0": "0 — Usar código de barras de ART",
+            "1": "1 — Usar código de barras promocional"
+          }
+        },
+        "audit_mode_config": {
+          "label": "Configuración del modo auditoría",
+          "description": "Controla si la función de auditoría de la báscula (registro de transacciones) está activada o desactivada.",
+          "options": {
+            "0": "0 — Activado",
+            "1": "1 — Desactivado"
+          }
+        },
+        "item_transaction_lock": {
+          "label": "Bloqueo de transacción de ART",
+          "description": "Si está activado, una vez seleccionado un ART debe completarse la transacción o cancelarse por un supervisor."
+        },
+        "transaction_buffer_config": {
+          "label": "Transacción de Configuración Buffer",
+          "description": "Controla cómo administra la báscula la memoria del búfer de transacciones.",
+          "options": {
+            "0": "0 — Circular",
+            "1": "1 — Lineal",
+            "2": "2 — Lineal con anulación"
+          }
+        },
+        "transaction_filter": {
+          "label": "Filtro de transacción",
+          "description": "Controla qué tipos de transacciones almacena la báscula durante la operación.",
+          "options": {
+            "0": "0 — Sin filtro",
+            "1": "1 — Recibo",
+            "2": "2 — Etiqueta",
+            "3": "3 — Etiqueta y recibo",
+            "4": "4 — Ventas",
+            "5": "5 — Stock",
+            "6": "6 — Stock y ventas",
+            "7": "7 — Cuenta",
+            "8": "8 — Cuenta minorista",
+            "9": "9 — Tirada de paquete",
+            "10": "10 — Recibos de subtotal"
+          }
+        },
+        "last_subtotal_display": {
+          "label": "Muestra del último subtotal",
+          "description": "Indica si el operador puede volver a visualizar el último subtotal después de haber impreso su recibo."
+        },
+        "summary_receipts": {
+          "label": "Recibos de resumen",
+          "description": "Controla si se imprime un recibo normal, un subtotal resumido sin detalle o un recibo detallado.",
+          "options": {
+            "0": "0 — Sin resumen",
+            "1": "1 — Subtotal resumen",
+            "2": "2 — Recibo detallado"
+          }
+        },
+        "total_weight_printing_on_receipt": {
+          "label": "Impresión del Peso Total en recibo",
+          "description": "Indica si el peso total de la transacción debe imprimirse en los recibos."
+        },
+        "scale_report_header": {
+          "label": "Encabezado del informe de balanza",
+          "description": "Texto de encabezado que se imprime en los informes de totales generales generados por la báscula (máx. 200 caracteres)."
+        },
+        "report_config_two_periods": {
+          "label": "Informe de config de dos periodos",
+          "description": "Indica si el sistema de totales registra acumulados para uno o dos periodos.",
+          "options": {
+            "0": "0 — Un periodo",
+            "1": "1 — Dos periodos"
+          }
+        },
+        "report_config_detail_cash": {
+          "label": "Informe de config de efectivo detallado",
+          "description": "Indica si el informe de efectivo incluye desglose detallado."
+        },
+        "report_config_full_cashing_up": {
+          "label": "Informe de config de cómputo de efectivo total",
+          "description": "Indica si se requiere un cierre/cómputo completo de efectivo.",
+          "options": {
+            "0": "0 — No",
+            "1": "1 — Sí",
+            "2": "2 — Auto"
+          }
+        },
+        "report_config_item_totals": {
+          "label": "Informe de config de totales de ART",
+          "description": "Indica si la báscula almacena acumulados de totales por ART/PLU."
+        },
+        "report_config_pack_run_totals": {
+          "label": "Informe de configuración de totales de tirada de paquete",
+          "description": "Indica si la báscula almacena totales por tirada de empaque (pack run)."
+        },
+        "sales_amount_on_scale_total_reports": {
+          "label": "Informe de totales de venta de balanza",
+          "description": "Indica si los informes de totales de la báscula deben mostrar u ocultar el importe de ventas.",
+          "options": {
+            "0": "0 — Imprimir importe de ventas",
+            "1": "1 — Ocultar importe de ventas"
+          }
+        },
+        "operator_role_id": {
+          "label": "ID del papel de operador",
+          "description": "Nivel de seguridad / rol predeterminado del operador (0–9). Un operador puede ejecutar funciones cuyo nivel sea menor o igual a su rol."
+        }
+      }
+    },
+    "banks": {
+      "matrixTitle": "Matriz de Bancos #748 (v{{version}})",
+      "modifiedCount": "{{count}} parámetro(s) modificado(s)",
+      "noDiffs": "Sin diferencias",
+      "modified": "Modificado",
+      "allBanks": "Todos",
+      "bankButton": "Banco {{bank}}",
+      "bankRowLabel": "BANK {{bank}}",
+      "allCategories": "Todas las categorías",
+      "searchPlaceholder": "Buscar parámetro...",
+      "digitSingle": "Dígito {{digit}}",
+      "digitRange": "Dígitos {{start}}–{{end}}",
+      "verified": "Verificado",
+      "metrology": "Metrología",
+      "caution": "Precaución",
+      "currentScaleValue": "{{value}} — Valor actual de báscula",
+      "beforeValue": "antes: {{value}}",
+      "categories": {
+        "metrology": "Balanza y Capacidad",
+        "printing": "Impresión y Etiquetas",
+        "region": "Moneda, Idioma y Región",
+        "operation": "Operación y Teclado",
+        "system": "Sistema y Periféricos"
+      },
+      "fields": {
+        "b1_capf": {
+          "label": "Marcador capacidad",
+          "description": "La capacidad de la célula de carga de la balanza. (Banco 1, dígito 1 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Definido por el usuario",
+            "1": "1 — 25Lb X 1/8",
+            "2": "2 — 30lb x 0.01",
+            "3": "3 — 50lb x 0.01",
+            "4": "4 — 6Kg X 1G",
+            "5": "5 — 6Kg X 2G",
+            "6": "6 — 6Kg Prom",
+            "7": "7 — 12Kg X 2G",
+            "8": "8 — 15Kg X 5G",
+            "9": "9 — 15Kg Prom",
+            "A": "A — 25Kg X 5G",
+            "B": "B — 30Kg X 5G",
+            "C": "C — 30Kg Prom",
+            "D": "D — 30Lb/15Kg",
+            "E": "E — 60Kg X 20G",
+            "F": "F — 150Kg X 50G",
+            "G": "G — 300Kg X 100G",
+            "H": "H — 6Kg X 1G Baj",
+            "I": "I — 6Kg X 2G Baj",
+            "J": "J — 6Kg Prom baj",
+            "K": "K — 12Kg X 2G Baj",
+            "L": "L — 15Kg X 5G Baj",
+            "M": "M — 15Kg Prom baj",
+            "N": "N — 25Kg X 5G Baj",
+            "O": "O — 30Kg X 5G Baj",
+            "P": "P — 30Kg Prom baj",
+            "Q": "Q — 60Kg X 20G Baj",
+            "R": "R — 150Kg X 50 Baj",
+            "S": "S — 300Kg Baj",
+            "T": "T — 60Kg X 10G Baj"
+          }
+        },
+        "b1_ts": {
+          "label": "Sistema de tara",
+          "description": "Marcador que describe el comportamiento de las taras en una báscula. (Banco 1, dígito 2 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Gratis",
+            "1": "1 — Libre, graduado",
+            "2": "2 — Libre, acumulado, graduado",
+            "3": "3 — Libre, acumulado, graduado, proporcional",
+            "4": "4 — Libre, almacenado",
+            "5": "5 — Libre, graduado, almacenado",
+            "6": "6 — Libre, graduado, acumulado, almacenado",
+            "7": "7 — Libre, graduado, acumulado, proporcional, almacenado"
+          }
+        },
+        "b1_td": {
+          "label": "Visualizar Tara",
+          "description": "Marcador que indica el formato de visualización de tara en una báscula. (Banco 1, dígito 3 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Visualización sin tara",
+            "1": "1 — Visualización de peso negativo",
+            "2": "2 — Visualización sólo de tara separada",
+            "3": "3 — Tara y peso en negativo por separado"
+          }
+        },
+        "b1_mwc": {
+          "label": "Cambio de peso mínimo",
+          "description": "Un indicador que describe el cambio de peso mínimo antes de que la balanza registre un cambio de peso. (Banco 1, dígito 4).",
+          "options": {
+            "0": "0 — División por 1 de cambio de peso mínimo",
+            "1": "1 — División por 4 de cambio de peso mínimo",
+            "2": "2 — División por 10 de cambio de peso mínimo",
+            "3": "3 — División por 20 de cambio de peso mínimo",
+            "4": "4 — Mín. Retorno de peso de báscula a valor menor que el mínimo"
+          }
+        },
+        "b1_bbz": {
+          "label": "Pitido por debajo de cero",
+          "description": "Un indicador que describe si la balanza debe emitir un pitido cuando el peso esté por debajo de cero; por ejemplo, si se ha extraído el platillo de peso mientras la balanza está encendida. (Banco 1, dígito 5).",
+          "options": {
+            "0": "0 — Sin pitido por debajo de cero",
+            "1": "1 — Pitido por debajo de cero"
+          }
+        },
+        "b1_net": {
+          "label": "Asignación de tiempo para la introducción numérica",
+          "description": "Un indicador que describe si la pantalla de la balanza debe pasar a tiempo de espera cuando la unidad prevé una entrada de datos numéricos, pero el operador no efectúa ninguna entrada. \\ (Banco 1, dígito 6).",
+          "options": {
+            "0": "0 — Tiempo límite para no suprimir la indicación automática numérica",
+            "1": "1 — Tiempo límite para suprimir la indicación automática numérica"
+          }
+        },
+        "b1_par": {
+          "label": "Acceso automático PLU",
+          "description": "Un indicador que describe el intervalo de tiempo tras el cual la balanza solicita automáticamente al PLU introducido por el operador. Esta configuración solo entrará en efecto si el operador no pulsa la tecla INTRO, ya que esta acción normalmente hace aparecer al PLU. (Banco 1, dígito 7).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — 0.6 Seg",
+            "2": "2 — 1,0 Seg",
+            "3": "3 — 0,3 Seg",
+            "4": "4 — 0,4 Seg",
+            "5": "5 — 0,5 Seg",
+            "6": "6 — 2,0 Seg",
+            "7": "7 — 3,0 Seg",
+            "8": "8 — 4,0 Seg",
+            "9": "9 — 5,0 Seg"
+          }
+        },
+        "b1_rtp": {
+          "label": "Impresión de impuesto en recibo",
+          "description": "Un indicador que determina cómo se debe imprimir la información de impuestos en el recibo. (Banco 1, dígito 8).",
+          "options": {
+            "0": "0 — Ninguno",
+            "1": "1 — Impuestos totales",
+            "2": "2 — Impuestos individualizados"
+          }
+        },
+        "b1_wft": {
+          "label": "Tipo de filtro para peso",
+          "description": "Marcador que indica qué cantidad de filtro se aplicará a la lectura del peso antes de que éste se presente a la vista del operador de la báscula o el cliente. (Banco 1, dígito 9 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Tiempo de estabilización 0,2 segundos (71.2 Hz)",
+            "1": "1 — Tiempo de estabilización 0,5 segundos (71.2 Hz)",
+            "2": "2 — Tiempo de estabilización 1,0 segundos (71.2 Hz)",
+            "3": "3 — Tiempo de estabilización 1,9 segundos (71.2 Hz)",
+            "4": "4 — Tiempo de estabilización 0,2 segundos (81,2 Hz)",
+            "5": "5 — Tiempo de estabilización 0,5 segundos (81,2 Hz)",
+            "6": "6 — Tiempo de estabilización 1,0 segundos (81,2 Hz)",
+            "7": "7 — Tiempo de estabilización 1,9 segundos (81,2 Hz)"
+          }
+        },
+        "b1_pbsc": {
+          "label": "Control de balanza con base al precio",
+          "description": "Un parámetro que controla el tamaño de la unidad en el que ya se ha fijado el precio de venta para los artículos pesados. (Banco 1, dígito 10).",
+          "options": {
+            "0": "0 — Base de precio individual Lb o Kg",
+            "1": "1 — Base de precio individual cuarto de Lb o 100G",
+            "2": "2 — Base de precio dual Lb o Kg",
+            "3": "3 — Base de precio dual cuarto de Lb o 100G"
+          }
+        },
+        "b1_pm": {
+          "label": "Modo de la impresora",
+          "description": "Un indicador que determina si la impresora debe funcionar en modo de recibo y/o etiqueta. (Banco 1, dígito 11).",
+          "options": {
+            "0": "0 — Sin impresora ajustada",
+            "1": "1 — Impresora sólo de recibos",
+            "2": "2 — Impresora sólo de etiquetas",
+            "3": "3 — Impresora de etiquetas y recibos"
+          }
+        },
+        "b1_dsm": {
+          "label": "Modo predefinido de ventas",
+          "description": "El modo de venta predeterminado de la balanza. (Banco 1, dígito 12).",
+          "options": {
+            "0": "0 — Modo de precio manual, pesaje",
+            "1": "1 — Modo PLU, pesaje",
+            "2": "2 — Modo de precio manual, sin pesaje",
+            "3": "3 — Modo PLU, sin pesaje"
+          }
+        },
+        "b1_afm": {
+          "label": "Modo de función de suma",
+          "description": "Indicador que describe el comportamiento de la función de suma en la balanza. (Banco 1, dígito 13).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Imprimir etiqueta A por transacción + etiqueta total A",
+            "2": "2 — Imprimir sólo la etiqueta total A",
+            "3": "3 — Imprimir sólo el recibo final A",
+            "4": "4 — Imprimir etiqueta A por transacción + recibo final A"
+          }
+        },
+        "b1_dtf": {
+          "label": "Formato de fecha",
+          "description": "Controla la forma en que se imprimen las fechas. Por ejemplo, 13 de diciembre de 1996 se imprime 13 DIC 96 utilizando el formato alfabético, o 13/12/96 utilizando el formato numérico. Banco 1 Dígito, 14 (Banco 1, dígito 14).",
+          "options": {
+            "0": "0 — Alfa con separador &apos;-&apos;",
+            "1": "1 — Numérico con separador &apos;-&apos;",
+            "2": "2 — Alfa con separador &apos;.&apos;",
+            "3": "3 — Numérico con separador &apos;.&apos;"
+          }
+        },
+        "b1_dor": {
+          "label": "Fecha de pedido",
+          "description": "la impresión del orden de la fecha. (Banco 1, dígito 15).",
+          "options": {
+            "0": "0 — Aammdd",
+            "3": "3 — Mmddaa",
+            "5": "5 — Ddmmaa",
+            "6": "6 — aaaammdd",
+            "B": "B — Ddmmaaaa",
+            "C": "C — Mmddaaaa"
+          }
+        },
+        "b1_mtsn": {
+          "label": "Número máximo de secuencia de transacción",
+          "description": "El número de secuencia de la transacción se utiliza en el modo de recibo para crear un ID de recibo único. Este parámetro especifica su valor máximo. (Banco 1, dígito 16).",
+          "options": {
+            "0": "0 — 999999",
+            "1": "1 — 99999",
+            "2": "2 — 9999",
+            "3": "3 — 999",
+            "4": "4 — 99",
+            "5": "5 — 9"
+          }
+        },
+        "b2_pfpf": {
+          "label": "Formato de impresión de campos de precio",
+          "description": "Parámetro que determina el formato de impresión de los campos de precio total y unitario. (Banco 2, dígito 1 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Precio unitario de 6 dígitos, precio total de 6 dígitos, sin ceros a la izquierda",
+            "1": "1 — Precio unitario de 6 dígitos, precio total de 6 dígitos, con ceros a la izquierda",
+            "2": "2 — Precio unitario de 5 dígitos, precio total de 6 dígitos, sin ceros a la izquierda",
+            "3": "3 — Precio unitario de 8 dígitos, precio total de 8 dígitos, sin ceros a la izquierda"
+          }
+        },
+        "b2_tlpr": {
+          "label": "Redondeo del precio en línea de transacción",
+          "description": "El redondeo del precio total para cada línea de transacción del recibo. (Banco 2, dígito 2 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Totales/Redondeo de transacción a 1",
+            "1": "1 — Totales/Redondeo de transacción a 5",
+            "2": "2 — Totales/Redondeo de transacción a 10",
+            "3": "3 — Totales/Redondeo de transacción a 25",
+            "4": "4 — Totales/Redondeo de transacción a 50",
+            "5": "5 — Totales/Transacción - Redondear a 100"
+          }
+        },
+        "b2_dppf": {
+          "label": "Formato de impresión de decimales",
+          "description": "Parámetro que determina la cantidad de lugares decimales utilizados para imprimir campos de precios unitario y de totales. (Banco 2, dígito 3 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — 0 decimales",
+            "1": "1 — 1 decimal",
+            "2": "2 — 2 decimales",
+            "3": "3 — 3 decimales",
+            "4": "4 — Sin espacios para decimales en el precio unitario, 1 en total",
+            "5": "5 — Separadores de miles"
+          }
+        },
+        "b2_dpsy": {
+          "label": "Símbolo del punto decimal",
+          "description": "Marcador que indica la representación de punto decimal que se va a utilizar en la impresión. (Banco 2, dígito 4 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Punto",
+            "1": "1 — Coma",
+            "2": "2 — Coma invertida árabe"
+          }
+        },
+        "b2_csy": {
+          "label": "ID del símbolo de divisa",
+          "description": "Referencia (ID de símbolo de moneda) a la cadena de texto que se imprime junto a los importes. (Banco 2, dígitos 5–6 (solo lectura en MXBusiness)).",
+          "options": {
+            "10": "10 — Lira Italiana L",
+            "11": "11 — Pesos colombiano o Pulas de Botswana P",
+            "12": "12 — Lilangeni Swazilandia E",
+            "13": "13 — Kina Papua Nueva Guinea K",
+            "14": "14 — Loti Lesotho M",
+            "15": "15 — Dalasi gambiano D",
+            "16": "16 — Ringgits malayos Rm",
+            "17": "17 — Lempria hondureña L",
+            "18": "18 — Dólar mexicano N$",
+            "19": "19 — Escudo portugués Esc",
+            "20": "20 — Peseta española Pta",
+            "21": "21 — Rupia indonesia Rp",
+            "22": "22 — Marco finlandés Mk",
+            "23": "23 — Dracma griega",
+            "24": "24 — Rial saudí Sr",
+            "25": "25 — Zloty polaco",
+            "26": "26 — Kopruny Checo",
+            "27": "27 — Corona eslovaca Sk",
+            "28": "28 — Corona danesa Kr",
+            "29": "29 — Dirham de Emiratos Árabes Unidos Dhs",
+            "30": "30 — Won coreano",
+            "31": "31 — Baht tailandés Bt",
+            "32": "32 — Peseta española Pts",
+            "33": "33 — Krooni Estonia Eek",
+            "34": "34 — Lita lituana Lt",
+            "35": "35 — Símbolo del euro €",
+            "36": "36 — Euro sin símbolo",
+            "37": "37 — Real brasileño R$",
+            "38": "38 — Balboa panameño B",
+            "39": "39 — Desconocido C",
+            "40": "40 — Quetzal guatemalteco Q",
+            "41": "41 — Lira turca Tl",
+            "42": "42 — Franco belga Bfr",
+            "43": "43 — Dinar baharaniani Bd",
+            "44": "44 — Libra egipcia Le",
+            "45": "45 — Dinar jordano Jd",
+            "46": "46 — Dinar kuwatí Kd",
+            "47": "47 — Lira libanesa Ll",
+            "48": "48 — Rial omaní Ro",
+            "49": "49 — Rial qatarí Qr",
+            "50": "50 — Rial saudí Sr",
+            "51": "51 — Rial yemení Yr",
+            "52": "52 — Forint húngaro Ft",
+            "53": "53 — Kuna croata Kn",
+            "54": "54 — Lira maltesa Lm",
+            "55": "55 — Chelín keniano Ksh",
+            "56": "56 — Nuevo leu rumano Ron",
+            "57": "57 — Antiguo leu rumano Rol",
+            "58": "58 — Leu rumano antiguo o nuevo Lei",
+            "00": "00 — Definido por el usuario",
+            "01": "01 — Libra esterlina Reino Unido £",
+            "02": "02 — Dólar $",
+            "03": "03 — Rand sudafricano R",
+            "04": "04 — Franco F",
+            "05": "05 — Corona Kr",
+            "06": "06 — Marco alemán Dm",
+            "07": "07 — Chelín austríaco S",
+            "08": "08 — Franco suizo Fr",
+            "09": "09 — Florín holandés F"
+          }
+        },
+        "b2_rtpr": {
+          "label": "Redondeo del precio total del recibo",
+          "description": "El redondeo del precio total para el recibo entero. (Banco 2, dígito 7 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Redondear a 1",
+            "1": "1 — Redondear a 5",
+            "2": "2 — Redondear a 10",
+            "3": "3 — Redondear a 25",
+            "4": "4 — Redondear a 50",
+            "5": "5 — Redondear a 100"
+          }
+        },
+        "b2_sdy": {
+          "label": "Pantalla de subtotal",
+          "description": "Un valor que determina si el subtotal debe aparecer en la pantalla de la balanza o no. (Banco 2, dígito 8).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b2_sdt": {
+          "label": "Tiempo de muestra de subtotal",
+          "description": "La longitud de tiempo antes de que la pantalla de subtotales entre en descanso. (Banco 2, dígito 9).",
+          "options": {
+            "0": "0 — Tiempo límite de subtotal 1 seg",
+            "1": "1 — Tiempo límite de subtotal 2 seg",
+            "2": "2 — Tiempo límite de subtotal 3 seg",
+            "3": "3 — Tiempo límite de subtotal 4 seg",
+            "4": "4 — Tiempo límite de subtotal 5 seg"
+          }
+        },
+        "b2_phm": {
+          "label": "Control del cabezal de impresora",
+          "description": "Un valor que determina si se debe supervisar la resistencia al punto del cabezal de impresión y cómo hacerlo. (Banco 2, dígito 10).",
+          "options": {
+            "0": "0 — Desconexión del monitor de puntos, desconexión del ahorro de puntos",
+            "1": "1 — Activación del monitor de puntos, desactivación del ahorro de puntos, diferencia de 30 minutos",
+            "2": "2 — Activación del monitor de puntos, desactivación del ahorro de puntos, diferencia de 4 horas",
+            "3": "3 — Activación del monitor de puntos, activación del ahorro de puntos, diferencia de 30 minutos",
+            "4": "4 — Activación del monitor de puntos, activación del ahorro de puntos, diferencia de 4 horas"
+          }
+        },
+        "b2_td1": {
+          "label": "Campo de impresión de fecha y hora 1",
+          "description": "Valor que determina si la hora debe imprimirse en el campo de impresión Fecha 1 o no (Banco 2, dígito 11).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b2_lzs": {
+          "label": "Supresión del cero no significativo",
+          "description": "Valor que determina si deben imprimirse los ceros al principio o no. (Banco 2, dígito 12).",
+          "options": {
+            "0": "0 — No suprimir los ceros a la izquierda",
+            "1": "1 — Suprimir los ceros a la izquierda"
+          }
+        },
+        "b2_pbs": {
+          "label": "Cajas impresas",
+          "description": "Valor que determina si los campos de cuadros deben imprimirse en las etiquetas o no. (Banco 2, dígito 13).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b2_osfm": {
+          "label": "Modo de función en “una fase”",
+          "description": "Un valor que determina si la balanza debe permanecer en modo de devolución/reembolso después de haber realizado una operación de devolución/reembolso. (Banco 2, dígito 14).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b2_dws": {
+          "label": "Filtro de la ventana dinámica",
+          "description": "Filtro de la ventana dinámica (Banco 2, dígito 15 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — 1 Div",
+            "2": "2 — 2 Divs",
+            "3": "3 — 3 Divs",
+            "4": "4 — 4 Divs",
+            "5": "5 — 5 Divs"
+          }
+        },
+        "b2_d16": {
+          "label": "Reservado Banco 2 (d16)",
+          "description": "Dígito reservado / sin uso en XS Series (Banco 2, dígito 16)."
+        },
+        "b3_br": {
+          "label": "Variación de equilibrio",
+          "description": "Valor que determina si la báscula debe permitir al operador balancear/volver a cero el peso cuando el peso de la bandeja se encuentra dentro de cierto rango de la capacidad de la báscula. (Banco 3, dígito 1 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — 4%",
+            "1": "1 — 10%"
+          }
+        },
+        "b3_bapu": {
+          "label": "Equilibrado al encender",
+          "description": "Valor que determina si la báscula debe balancearse/equilibrarse al inicio. (Banco 3, dígito 2 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_lsbz": {
+          "label": "Balance automático bajo cero",
+          "description": "Si una báscula está activada, y el peso está por debajo de cero, el sistema de la máquina tiene la capacidad de equilibrarse de forma automática (volver a cero) si el peso es estable y dentro de un cierto rango. Este parámetro activa/desactiva esta función (Banco 3, dígito 3 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_rzt": {
+          "label": "Reducción para estabilización a cero",
+          "description": "Cuando se utiliza una báscula in situ, se va acumulando suciedad en la bandeja y los distintos componentes de pesaje. Por lo tanto, la referencia de peso cero evoluciona con el tiempo. Esta evolución está permitida por ciertas autoridades relevantes de peso y medidas, siempre que se produzca dentro de un rango determinado. Esta configuración determina si la evolución está autorizada o no por una autoridad específica de peso y medidas. (Banco 3, dígito 4 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_rtm": {
+          "label": "Retener modo de tara",
+          "description": "Esta configuración especifica si la balanza debe retener la tara después de cada operación de pesaje. (Banco 3, dígito 5).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_mtc": {
+          "label": "Cancelar tara manual",
+          "description": "Esta configuración determina qué teclas se pueden usar para cancelar un peso de taras. (Banco 3, dígito 6 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Ninguno",
+            "1": "1 — Tecla de tara",
+            "2": "2 — Tecla cero",
+            "3": "3 — Tecla cero y de tara"
+          }
+        },
+        "b3_pino": {
+          "label": "Operación NTEP de bloqueo de precio",
+          "description": "Esta configuración determina cuándo se puede completar una transacción según las taras. (Banco 3, dígito 7 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Bloqueo de precio/tara",
+            "2": "2 — Operación Ntep"
+          }
+        },
+        "b3_fko": {
+          "label": "Opción de fijar tecla",
+          "description": "Este valor determina el comportamiento de la tecla FIJAR. (Banco 3, dígito 8).",
+          "options": {
+            "0": "0 — Precio unitario y tara fija",
+            "1": "1 — Sólo tara fija"
+          }
+        },
+        "b3_ocd": {
+          "label": "Abrir cajón para cero total",
+          "description": "Un valor que determina si una caja registradora conectada a una balanza debe abrir o no cuando el precio total es cero. (Banco 3, dígito 9).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_p1p2": {
+          "label": "Posición de cambio de precio 1 por precio 2",
+          "description": "Valor utilizado para conversión a euros. Este valor determina si, cuando la balanza se ha convertido a euros, los campos Precio 1 y Precio 2 deben cambiar de posición, de manera que el euro (ahora la moneda principal) aparece como el principal precio total, mientras que la moneda antigua; por ejemplo, francos, aparece como información como moneda secundaria. (Banco 3, dígito 10).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_rtcs": {
+          "label": "Símbolo de la divisa del total del recibo",
+          "description": "Esta configuración determina si el símbolo de la moneda debe imprimirse junto al precio total del recibo o no (Banco 3, dígito 11 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_mpw": {
+          "label": "Peso mínimo preenvasado",
+          "description": "El peso mínimo autorizado a registrar cuando la báscula funciona en modo de preenvasados. (Banco 3, dígito 12 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — 1 División",
+            "1": "1 — 20 Divisiones"
+          }
+        },
+        "b3_pat": {
+          "label": "El preenvasado permite taras",
+          "description": "Configuración que determina si se pueden admitir las taras cuando la báscula funciona en modo de preenvasados. (Banco 3, dígito 13 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_tpz": {
+          "label": "Tecla de triple cero",
+          "description": "Valor ue determina si la tecla triple cero debe estar activada o desactivada. (Banco 3, dígito 14).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b3_tsm": {
+          "label": "Sistema impositivo",
+          "description": "Un valor que describe si el precio impreso en etiquetas/recibos incluye o no impuestos. (Banco 3, dígito 15).",
+          "options": {
+            "0": "0 — Inclusivo",
+            "1": "1 — Exclusivo",
+            "2": "2 — Sólo los Pos inclusivos",
+            "3": "3 — Sólo los Pos exclusivos"
+          }
+        },
+        "b3_trid": {
+          "label": "Referencia impositiva en la descripción PLU",
+          "description": "Valor que determina si el número de referencia impositiva debe imprimirse en la descripción del PLU o no. (Banco 3, dígito 16).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b4_lnr": {
+          "label": "Referencia numérica de idioma",
+          "description": "Referencia numérica a la tabla de idiomas de la báscula. (Banco 4, dígitos 1–2).",
+          "options": {
+            "10": "10 — Portugués",
+            "11": "11 — Finés",
+            "12": "12 — Noruego",
+            "13": "13 — Turco",
+            "14": "14 — Griego",
+            "15": "15 — Croata",
+            "16": "16 — Húngaro",
+            "17": "17 — Sueco",
+            "18": "18 — Árabe",
+            "19": "19 — Inglés (EE.UU.)",
+            "20": "20 — Rumano",
+            "21": "21 — Estonio",
+            "22": "22 — Búlgaro",
+            "23": "23 — Ruso",
+            "24": "24 — Ucraniano",
+            "25": "25 — Inglés (AR)",
+            "26": "26 — Hebreo",
+            "00": "00 — Inglés (UK)",
+            "01": "01 — Español",
+            "02": "02 — Rsa",
+            "03": "03 — Francés",
+            "04": "04 — Alemán",
+            "05": "05 — Italiano",
+            "06": "06 — Holandés",
+            "07": "07 — Danés",
+            "08": "08 — Polaco",
+            "09": "09 — Checo"
+          }
+        },
+        "b4_klsm": {
+          "label": "Disposición de tecla - Modo de ventas",
+          "description": "Configuración de la máquina que indica la disposición del teclado cuando se usa en modo Ventas. (Banco 4, dígito 3).",
+          "options": {
+            "6": "6 — Xs"
+          }
+        },
+        "b4_klmm": {
+          "label": "Disposición de tecla - Modo administrador",
+          "description": "Configuración de la máquina que indica la disposición del teclado cuando se usa en modo Administrador. (Banco 4, dígito 4).",
+          "options": {
+            "K": "K — Xs Abcdef",
+            "L": "L — Xs Turco",
+            "M": "M — Xs Griego",
+            "N": "N — Hebreo",
+            "O": "O — Xs Cirílico",
+            "P": "P — Xs Árabe"
+          }
+        },
+        "b4_ras": {
+          "label": "Algoritmo de recibo",
+          "description": "Esta configuración determina qué algoritmo se usa para calcular recibos. (Banco 4, dígito 5 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Sólo cuenta + art. precio, múltiples artículos",
+            "1": "1 — Todos los precios, múltiples artículos",
+            "2": "2 — Sólo cuenta + art. precio, múltiples artículos",
+            "3": "3 — Todos los precios, múltiples artículos",
+            "4": "4 — Igual que en la opción 2"
+          }
+        },
+        "b4_rfs": {
+          "label": "Formatos de recibo",
+          "description": "Esta configuración determina el formato del recibo impreso por la báscula. (Banco 4, dígito 6 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Formato italiano, que incluye el peso de tara",
+            "1": "1 — Línea 1",
+            "2": "2 — Como 1 salvo la línea 3",
+            "3": "3 — Línea de símbolos Línea 1",
+            "4": "4 — Símbolos para cada transacción",
+            "5": "5 — Como 2 salvo el símbolo  'X' && 'artículos', sustitución por  '@' && 'Un'",
+            "6": "6 — Como 5 salvo la zona de descripción, limitada a un ancho inferior",
+            "7": "7 — Múltiples encabezados línea peso-precio"
+          }
+        },
+        "b4_rfc": {
+          "label": "Formato de recibo - condensado",
+          "description": "Valor que determina si el recibo debe imprimirse usando la menor cantidad de papel posible o no. (Banco 4, dígito 7).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b4_cc": {
+          "label": "Cambio de cálculo",
+          "description": "Valor que define si la balanza debe calcular el vuelto que debe entregarse al cliente cuando se realiza una transacción en efectivo. Si esta opción está desactivada, significa que el cliente debe suministrar el cambio correcto. (Banco 4, dígito 8).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b4_dep": {
+          "label": "Acceso directo a preenvasado",
+          "description": "Un valor que define si la clave FIX autoriza la balanza al operador entrar al modo prepack. (Banco 4, dígito 9).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b4_nwms": {
+          "label": "Sistema de medida de peso nominal",
+          "description": "Inicialmente reservada para uso interno de MP (no para el uso directo de integraciones). Banco 4 dígitos 10 Tenga en cuenta que en XM un valor de 0 significa que no está definido (Banco 4, dígito 10 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Kg",
+            "1": "1 — Lb",
+            "2": "2 — G",
+            "3": "3 — Onza",
+            "4": "4 — Oz y Lb/Oz"
+          }
+        },
+        "b4_usatp": {
+          "label": "Leyenda estadounidense del precio total",
+          "description": "Un valor que define si la leyenda de un precio total debe imprimirse cuando la referencia de lenguaje numérico está establecida en 19 =Inglés (EUA). (Banco 4, dígito 11 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Activado"
+          }
+        },
+        "b4_bca": {
+          "label": "Regresar al algoritmo de cálculo",
+          "description": "Esta configuración determina qué algoritmo de retro-cálculo se puede usar para calcular precios unitarios retro-calculados. (Banco 4, dígito 12 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Desactivado",
+            "1": "1 — Uso del peso neto (por 100 g)",
+            "2": "2 — Uso del peso real (danés)",
+            "3": "3 — Uso del peso neto (por Kg)",
+            "4": "4 — Determinado por tipo de producto"
+          }
+        },
+        "b4_cre": {
+          "label": "Referencia del país",
+          "description": "Código de país / región para reglas metrológicas y formatos comerciales. (Banco 4, dígitos 13–14).",
+          "options": {
+            "10": "10 — Portugal",
+            "11": "11 — Finlandia",
+            "12": "12 — Noruega",
+            "13": "13 — Turquía",
+            "14": "14 — Grecia",
+            "15": "15 — Croacia",
+            "16": "16 — Hungría",
+            "17": "17 — Suecia",
+            "18": "18 — Arabia Saudí",
+            "19": "19 — Exportación general",
+            "20": "20 — Indonesia",
+            "21": "21 — Australia",
+            "22": "22 — Nueva Zelanda",
+            "23": "23 — EE.UU.",
+            "24": "24 — Irlanda",
+            "25": "25 — Emiratos Árabes Unidos",
+            "26": "26 — Canadá",
+            "27": "27 — Malasia",
+            "28": "28 — Zimbabwe",
+            "29": "29 — Lituania",
+            "30": "30 — Estonia",
+            "31": "31 — Egipto",
+            "32": "32 — México",
+            "33": "33 — Panamá",
+            "34": "34 — Bélgica",
+            "35": "35 — Suiza",
+            "36": "36 — Austria",
+            "37": "37 — Túnez",
+            "38": "38 — Rumania",
+            "39": "39 — Bulgaria",
+            "40": "40 — Rusia",
+            "41": "41 — Ucrania",
+            "42": "42 — Israel",
+            "00": "00 — UK",
+            "01": "01 — España",
+            "02": "02 — Sudáfrica",
+            "03": "03 — Francia",
+            "04": "04 — Alemania",
+            "05": "05 — Italia",
+            "06": "06 — Holanda",
+            "07": "07 — Dinamarca",
+            "08": "08 — Polonia",
+            "09": "09 — República Checa"
+          }
+        },
+        "b4_fsa": {
+          "label": "Algoritmo del cliente habitual",
+          "description": "El algoritmo utilizado para calcular el precio cuando se vende un artículo mediante la promoción de cliente frecuente. Banco 4 Dígito,15 (Banco 4, dígito 15 (solo lectura en MXBusiness)).",
+          "options": {
+            "0": "0 — Calcular precio a partir del peso impreso",
+            "1": "1 — Calcular precio a partir del peso calculado previamente",
+            "2": "2 — Calcular precio a partir del peso guardado y calculado previamente",
+            "3": "3 — Esquema de precios 3 de cliente habitual"
+          }
+        },
+        "b4_ndt": {
+          "label": "Tipo de pantalla numérica",
+          "description": "El tipo de visualización numérica. (Banco 4, dígito 16).",
+          "options": {
+            "0": "0 — Inglés",
+            "1": "1 — Hindi"
+          }
+        }
+      }
     }
   }
 }

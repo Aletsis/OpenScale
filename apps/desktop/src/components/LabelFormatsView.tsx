@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { invoke } from "@tauri-apps/api/core";
 import { Copy, Download, FileCode2 } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface LabelFieldDto {
   slot: number;
@@ -34,6 +35,7 @@ interface LabelFormatsViewProps {
 }
 
 export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
+  const { t } = useTranslation();
   const xsScales = scales.filter((s) => s.family === "avery_berkel_xs");
   const [host, setHost] = useState<string>(xsScales[0]?.ip_address ?? "192.168.9.113");
   const [pfid, setPfid] = useState("1");
@@ -49,9 +51,9 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
         pfid: Number.parseInt(pfid, 10) || 0,
       });
       setLabel(rec);
-      onStatus(`Read PFID ${rec.pfid} (${rec.fields.length} active fields, 898 B).`);
+      onStatus(t("labels.rawInspector.readDone", { pfid: rec.pfid, count: rec.fields.length }));
     } catch (err) {
-      onStatus(`Read label error: ${String(err)}`);
+      onStatus(t("labels.rawInspector.readError", { error: String(err) }));
     }
   };
 
@@ -69,9 +71,15 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
         port: null,
         record: cloned,
       });
-      onStatus(`Cloned PFID ${label.pfid} -> ${targetHost} PFID ${cloned.pfid}.`);
+      onStatus(
+        t("labels.rawInspector.clonedDone", {
+          from: label.pfid,
+          host: targetHost,
+          to: cloned.pfid,
+        }),
+      );
     } catch (err) {
-      onStatus(`Clone label error: ${String(err)}`);
+      onStatus(t("labels.rawInspector.cloneError", { error: String(err) }));
     }
   };
 
@@ -89,16 +97,16 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
   };
 
   const fieldCols: ColumnDef<LabelFieldDto>[] = [
-    { accessorKey: "slot", header: "Slot" },
-    { accessorKey: "field_type", header: "FT" },
+    { accessorKey: "slot", header: t("labels.rawInspector.colSlot") },
+    { accessorKey: "field_type", header: t("labels.rawInspector.colFt") },
     {
       id: "coords",
-      header: "X1,Y1 → X2,Y2 (0.1mm)",
+      header: t("labels.rawInspector.colCoords"),
       accessorFn: (f) => `${f.x1},${f.y1} → ${f.x2},${f.y2}`,
     },
-    { accessorKey: "orientation", header: "Rot" },
-    { accessorKey: "font", header: "Font" },
-    { accessorKey: "dsr", header: "DSR" },
+    { accessorKey: "orientation", header: t("labels.rawInspector.colRot") },
+    { accessorKey: "font", header: t("labels.rawInspector.colFont") },
+    { accessorKey: "dsr", header: t("labels.rawInspector.colDsr") },
   ];
 
   return (
@@ -109,7 +117,7 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
           type="text"
           value={host}
           onChange={(ev) => setHost(ev.target.value)}
-          placeholder="Source XS IP"
+          placeholder={t("labels.rawInspector.sourceIpPlaceholder")}
           className="w-40 rounded border border-border bg-background px-2 py-1"
         />
         <input
@@ -122,11 +130,11 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
           placeholder="PFID"
         />
         <Button size="sm" onClick={() => void handleRead()}>
-          Read PFID (898 B)
+          {t("labels.rawInspector.readPfid")}
         </Button>
         {label && (
           <Button size="sm" variant="outline" onClick={handleBackupJson}>
-            <Download className="h-3.5 w-3.5" /> Backup JSON
+            <Download className="h-3.5 w-3.5" /> {t("labels.rawInspector.backupJson")}
           </Button>
         )}
       </div>
@@ -136,18 +144,23 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={label.active ? "success" : "default"}>
-                PFID {label.pfid} ({label.active ? "Active" : "Empty"})
+                PFID {label.pfid} (
+                {label.active ? t("labels.active") : t("labels.rawInspector.emptyStatus")})
               </Badge>
-              <span>Name: {label.name || "—"}</span>
-              <span>Width: {(label.width_hundredths_mm / 100).toFixed(1)} mm</span>
-              <span>Fields: {label.fields.length} / 50</span>
+              <span>{t("labels.rawInspector.nameLabel", { name: label.name || "—" })}</span>
+              <span>
+                {t("labels.rawInspector.widthLabel", {
+                  width: (label.width_hundredths_mm / 100).toFixed(1),
+                })}
+              </span>
+              <span>{t("labels.rawInspector.fieldsLabel", { count: label.fields.length })}</span>
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={targetHost}
                 onChange={(ev) => setTargetHost(ev.target.value)}
-                placeholder="Target XS IP"
+                placeholder={t("labels.rawInspector.targetIpPlaceholder")}
                 className="w-36 rounded border border-border bg-background px-2 py-1"
               />
               <input
@@ -159,12 +172,12 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
                 className="w-16 rounded border border-border bg-background px-2 py-1"
               />
               <Button size="sm" variant="secondary" onClick={() => void handleClone()}>
-                <Copy className="h-3.5 w-3.5" /> Clone
+                <Copy className="h-3.5 w-3.5" /> {t("labels.rawInspector.clone")}
               </Button>
             </div>
           </div>
 
-          <DataTable columns={fieldCols} data={label.fields} />
+          <DataTable columns={fieldCols} data={label.fields} emptyMessage={t("common.noData")} />
         </>
       )}
     </div>

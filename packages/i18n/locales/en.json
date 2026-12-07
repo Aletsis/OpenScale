@@ -9,9 +9,12 @@
     "catalog": "PLU Catalog",
     "priceChange": "Price Change",
     "operators": "Operators",
+    "masterTables": "Master Tables",
     "sync": "Synchronization",
     "reports": "Sales & Reports",
     "service": "Service Console",
+    "barcodes": "Barcodes",
+    "labels": "Label Formats",
     "keyboards": "Keyboard Designer",
     "settings": "Settings"
   },
@@ -602,7 +605,155 @@
     "widthMm": "Width (mm)",
     "heightMm": "Height (mm)",
     "orientation": "Orientation",
-    "clickFieldHint": "Click any field on the canvas to edit its mm coordinates, ABML font, rotation, or DSR reference."
+    "clickFieldHint": "Click any field on the canvas to edit its mm coordinates, ABML font, rotation, or DSR reference.",
+    "toolbar": {
+      "undo": "Undo",
+      "redo": "Redo",
+      "zoomOut": "Zoom out",
+      "zoomReset": "Reset zoom to 100%",
+      "zoomIn": "Zoom in",
+      "zoomFit": "Fit to canvas",
+      "toggleGrid": "Show/hide grid",
+      "profileAria": "Scale capability profile",
+      "profileTitle": "Capability profile (XS Series / XM-XTi)",
+      "profileXs": "Profile: XS Series",
+      "profileXti": "Profile: XM / XTi",
+      "convertTitle": "Convert design between scale families with compatibility report",
+      "convert": "Convert",
+      "marginsTitle": "Show non-printable margins for {{profile}} ({{width}} mm)",
+      "margins": "Margins {{profile}}",
+      "tracingTitle": "Load pre-printed label image (tracing) in canvas background",
+      "tracing": "Tracing",
+      "tracingOpacityTitle": "Tracing image opacity",
+      "tracingRemoveTitle": "Remove tracing image",
+      "snapTitle": "Grid snap",
+      "snapFree": "Free",
+      "snap05": "Snap 0.5mm",
+      "snap1": "Snap 1mm",
+      "originYTitle": "Bottom-left origin (native Avery Berkel XS)",
+      "originY": "Origin Y↑ (XS)",
+      "importJsonTitle": "Import label format from JSON backup",
+      "import": "Import",
+      "exportJsonTitle": "Export JSON",
+      "testPrintTitle": "Print scale diagnostic test report (CMD 47)"
+    },
+    "samplePlu": "Sample PLU ($70.00/kg)",
+    "palette": {
+      "categoryAria": "Field category",
+      "allCategories": "All categories ({{count}})",
+      "filterPlaceholder": "Filter field or FT...",
+      "layersTitle": "Layers ({{count}})",
+      "noFields": "No fields in this format.",
+      "offLabel": "Off label",
+      "overlapping": "Overlaps another field",
+      "inDeadspace": "Inside non-printable XS margin"
+    },
+    "canvas": {
+      "aria": "Label design canvas",
+      "cut": "Cut (Ctrl+X)",
+      "copy": "Copy (Ctrl+C)",
+      "paste": "Paste (Ctrl+V)",
+      "alignLeft": "Align left (requires 2+ fields with Shift+Click)",
+      "alignCenterH": "Center horizontally",
+      "alignRight": "Align right",
+      "alignTop": "Align top",
+      "alignCenterV": "Center vertically",
+      "alignBottom": "Align bottom",
+      "matchWidth": "Match width to first selected field",
+      "matchHeight": "Match height to first selected field",
+      "distributeH": "Distribute horizontally (3+ fields)",
+      "distributeV": "Distribute vertically (3+ fields)",
+      "shortcutsHint": "Shift+Click: multi-select • Ctrl+A/C/V",
+      "tracingAlt": "Tracing image",
+      "warnOffLabel": "Field is outside label bounds (off-label)",
+      "warnOverlapping": "Field overlaps another field",
+      "warnDeadspace": "Field is inside non-printable XS margin",
+      "barcodePreviewAria": "Barcode preview",
+      "statusLabel": "Label: {{w}} × {{h}} mm",
+      "statusCursor": "Cursor: {{pos}}",
+      "statusNoSelection": "No selection",
+      "statusMultiSelected": "{{count}} fields selected",
+      "statusZoom": "Zoom: {{pct}}%"
+    },
+    "inspector": {
+      "stationery": "Quick Stationery",
+      "stationeryCustom": "Custom ({{w}} × {{h}} mm)",
+      "bringToFront": "Bring to front",
+      "sendToBack": "Send to back",
+      "duplicateField": "Duplicate field (Ctrl+D)",
+      "deleteField": "Delete field (Del)",
+      "abmlFont": "ABML Font (FF)",
+      "customFont": "{{font}} — Custom (Scale)",
+      "alignment": "Alignment (Style)",
+      "alignLeftOpt": "48 ('0') — Left",
+      "alignCenterOpt": "49 ('1') — Center",
+      "alignRightOpt": "50 ('2') — Right",
+      "alignJustifyOpt": "51 ('3') — Justified",
+      "fieldRotation": "Field rotation",
+      "barcodeFormatLabel": "Barcode Format (BID 0..32)",
+      "barcodeDefault": "0 — By PLU (default)",
+      "barcodeOnScale": "BID #{{bid}} (on scale)",
+      "barcodeFallback": "Format {{bid}}",
+      "storedTextLabel": "Stored Text (DSR 0..99)",
+      "storedTextDefault": "0 — None / default",
+      "storedTextOnScale": "MSG #{{id}} (on scale)",
+      "logoIdLabel": "Logo ID (0..99 or special 251..255)",
+      "nutritionIdLabel": "Nutrition Table ID (DSR 0..99)",
+      "dsrOptionalLabel": "DSR (Optional)"
+    },
+    "convertModal": {
+      "title": "Convert design: {{from}} → {{to}}",
+      "subtitle": "Field and dimension compatibility report before applying",
+      "preserved": "Preserved: {{count}}",
+      "mapped": "Mapped: {{count}}",
+      "adjusted": "Adjusted: {{count}}",
+      "dropped": "Dropped: {{count}}",
+      "fullyCompatible": "100% compatible conversion: all fields and dimensions are preserved unchanged.",
+      "colElement": "Element",
+      "colProperty": "Property",
+      "colOriginal": "Original",
+      "colNew": "New",
+      "downloadReport": "Download HTML report",
+      "applyConversion": "Apply conversion"
+    },
+    "messages": {
+      "converted": "Design converted to {{target}} ({{preserved}} preserved, {{mapped}} mapped, {{dropped}} dropped).",
+      "tracingLoaded": "Tracing image loaded: {{name}}",
+      "maxSlots": "Limit reached: maximum {{max}} field slots per XS label.",
+      "copiedFields": "Copied {{count}} field(s) to clipboard.",
+      "pastedFields": "Pasted {{count}} field(s).",
+      "loadedSinglePfid": "Loaded PFID {{pfid}} from {{target}} ({{count}} fields).",
+      "loadPfidError": "Load PFID error: {{error}}",
+      "cannotSend": "Cannot send label: {{error}}",
+      "testPrintSent": "Test print command sent to {{host}}.",
+      "testPrintSentWithResult": "Test print command sent to {{host}} ({{result}}).",
+      "testPrintError": "Test print error: {{error}}",
+      "exportedJson": "Exported label-pfid-{{pfid}}.json.",
+      "invalidJsonStructure": "JSON file does not have a valid LabelFormatModel structure.",
+      "importedJson": "Imported {{name}} (PFID {{pfid}}, {{count}} fields).",
+      "importJsonError": "Error importing JSON: {{error}}"
+    },
+    "rawInspector": {
+      "sourceIpPlaceholder": "Source XS IP",
+      "targetIpPlaceholder": "Target XS IP",
+      "readPfid": "Read PFID (898 B)",
+      "backupJson": "Backup JSON",
+      "emptyStatus": "Empty",
+      "nameLabel": "Name: {{name}}",
+      "widthLabel": "Width: {{width}} mm",
+      "fieldsLabel": "Fields: {{count}} / 50",
+      "clone": "Clone",
+      "colSlot": "Slot",
+      "colFt": "FT",
+      "colCoords": "X1,Y1 → X2,Y2 (0.1mm)",
+      "colRot": "Rot",
+      "colFont": "Font",
+      "colDsr": "DSR",
+      "readDone": "Read PFID {{pfid}} ({{count}} active fields, 898 B).",
+      "readError": "Read label error: {{error}}",
+      "clonedDone": "Cloned PFID {{from}} -> {{host}} PFID {{to}}.",
+      "cloneError": "Clone label error: {{error}}"
+    }
   },
   "keyboards": {
     "title": "Keyboard Designer",
@@ -611,7 +762,32 @@
     "import": "Import",
     "convert": "Convert",
     "print": "Print",
-    "validate": "Validate"
+    "validate": "Validate",
+    "sendToScales": "Send to Scales",
+    "sendDialog": {
+      "title": "Send Keyboard Design to Scales",
+      "modeBranch": "Branch",
+      "modeDepartment": "Department",
+      "modeBranchDepartment": "Branch + Dept.",
+      "modeIndividual": "Individual",
+      "selectBranch": "Select branch",
+      "selectDepartment": "Select department",
+      "searchScale": "Search scale by name or IP...",
+      "selectOnline": "Online only",
+      "selectAll": "All",
+      "selectNone": "None",
+      "includeUnassigned": "Clear unassigned keys on the scale",
+      "targetScalesTitle": "Target Scales ({{count}})",
+      "noMatchingScales": "No scales match the selected target criteria.",
+      "noBranches": "No branches registered.",
+      "noDepartments": "No departments registered.",
+      "sending": "Sending keyboard...",
+      "sendNow": "Send to {{count}} scale(s)",
+      "resultSummary": "Deploy complete: {{succeeded}} succeeded, {{failed}} failed.",
+      "keysSentCount": "{{count}} keys sent",
+      "offlineBadge": "Offline",
+      "onlineBadge": "Online"
+    }
   },
   "updates": {
     "checkNow": "Check for updates",
@@ -822,6 +998,1773 @@
       "noXsScales": "No XS scales assigned to this branch.",
       "syncSuccess": "Operators sent to {{scales}} XS scale(s) ({{updated}} record(s) updated).",
       "syncPartialError": "Push completed with errors: {{updated}} updated, {{failed}} failed."
+    }
+  },
+  "masterTables": {
+    "tabs": {
+      "departments": "Departments",
+      "tares": "Tares",
+      "taxes": "Taxes",
+      "texts": "Texts",
+      "barcodes": "Barcodes"
+    },
+    "selectScale": "Select scale...",
+    "syncToScale": "Sync to Scale",
+    "idPlaceholder": "ID",
+    "namePlaceholder": "Name / Title",
+    "extraPlaceholder": {
+      "tares": "Weight (g)",
+      "taxes": "Rate % (e.g. 16.00)",
+      "texts": "Legend text",
+      "barcodes": "Template (e.g. 2NNAAAAWWWWWC)"
+    },
+    "defaultNames": {
+      "tare": "Tare {{id}}",
+      "tax": "Tax {{id}}",
+      "text": "Message {{id}}",
+      "barcode": "Barcode {{id}}"
+    },
+    "columns": {
+      "did": "DID",
+      "cid": "CID",
+      "bid": "BID",
+      "taxId": "Tax ID",
+      "id": "ID",
+      "name": "Name",
+      "weightGrams": "Weight (g)",
+      "rate": "Rate (%)",
+      "title": "Title",
+      "content": "Content",
+      "definition": "Definition"
+    },
+    "messages": {
+      "synced": "Synced {{count}} master table record(s) to scale.",
+      "syncError": "Master table sync error: {{error}}",
+      "invalidId": "Invalid numeric ID.",
+      "saved": "Saved {{tab}} #{{id}}."
+    }
+  },
+  "reports": {
+    "selectScale": "Select scale...",
+    "defaultScaleName": "Scale",
+    "periodCurrent": "Period 0 (Current)",
+    "periodPrevious": "Period 1 (Previous)",
+    "captureSnapshot": "Capture Snapshot",
+    "stats": {
+      "grossTotal": "Gross Total",
+      "counterSales": "Counter Sales",
+      "prepackSales": "Pre-Pack Sales",
+      "transactions": "Transactions"
+    },
+    "topPlusTitle": "Top PLUs by Sales",
+    "columns": {
+      "didPlu": "DID:PLU",
+      "tx": "Tx",
+      "counter": "Counter",
+      "prepack": "Pre-Pack",
+      "quantity": "Qty (g/pcs)"
+    },
+    "snapshotHistory": "Snapshot History (SQLite)",
+    "messages": {
+      "captured": "Captured sales snapshot ({{count}} PLUs, period {{period}}).",
+      "captureError": "Sales capture error: {{error}}",
+      "parseError": "Could not parse snapshot payload."
+    }
+  },
+  "service": {
+    "hostSelectAria": "Select XS scale",
+    "hostPlaceholder": "XS IP (e.g. 192.168.9.113)",
+    "portsBadge": "Port 28822 + 3001",
+    "weight": {
+      "title": "Live Weight & Hardware",
+      "stopLive": "Stop Live",
+      "startLive": "Start Live",
+      "read": "Read",
+      "balanceZero": "Balance / Zero",
+      "testPrint": "Test Print",
+      "cashDrawer": "Cash Drawer",
+      "reboot": "Reboot"
+    },
+    "lcd": {
+      "title": "LCD Mirror (320×128) & Remote Key",
+      "stopMirror": "Stop Mirror",
+      "liveMirror": "Live Mirror",
+      "capture": "Capture",
+      "scanCodePlaceholder": "ScanCode",
+      "keyModeAria": "Key mode",
+      "modeTap": "Tap (Down+Up)",
+      "modeDown": "Down (1)",
+      "modeUp": "Up (0)",
+      "sendKeystroke": "Send Keystroke"
+    },
+    "banks748": {
+      "title": "#748 Scale Settings (CMD 62/63)",
+      "read": "Read #748",
+      "write": "Write #748"
+    },
+    "machineParams": {
+      "title": "MACHINE_PARAMETERS (CMD 24 — 80 B Safe Editor)",
+      "read": "Read Params",
+      "write": "Write Params"
+    },
+    "networkParams": {
+      "title": "NETWORK_PARAMETERS (CMD 86 / 71 / 126 — Network Parameters)",
+      "read": "Read Network Params",
+      "write": "Write Network Params"
+    },
+    "diagLogs": {
+      "title": "Diagnostic Logs (CMD 52)"
+    },
+    "messages": {
+      "serviceError": "Service error: {{error}}",
+      "balanceResult": "Balance: {{result}}",
+      "testPrintSent": "Test report sent to printer.",
+      "testPrintSentWithResult": "Test report sent to printer ({{result}}).",
+      "cashDrawerSent": "Cash drawer pulse sent.",
+      "rebootSent": "Reboot command sent to scale.",
+      "invalidScanCode": "ScanCode must be an integer between 0 and 255.",
+      "keystrokeSent": "Sent keystroke {{code}} ({{mode}}).",
+      "keystrokeSentWithResult": "Sent keystroke {{code}} ({{mode}}): {{result}}",
+      "banks748Loaded": "Loaded #748 Scale Settings.",
+      "banks748Saved": "Saved #748 Scale Settings.",
+      "machineParamsLoaded": "Loaded 80-byte MACHINE_PARAMETERS.",
+      "machineParamsSaved": "Wrote 80-byte MACHINE_PARAMETERS safely.",
+      "networkParamsLoaded": "Loaded NETWORK_PARAMETERS (CMD 86/71/126).",
+      "networkParamsSaved": "Wrote NETWORK_PARAMETERS (CMD 86/71/126) safely.",
+      "diagLogsLoaded": "Loaded {{count}} {{kind}} log frame(s)."
+    }
+  },
+  "barcodes": {
+    "pageTitle": "Barcode Format Editor & Viewer (BID 1..32)",
+    "defaultFormatName": "Operator (ID) + PLU + Weight (EAN-13)",
+    "newFormatName": "Barcode #{{bid}} (Payroll + PLU + Weight)",
+    "fallbackName": "Barcode {{bid}}",
+    "toolbar": {
+      "readScaleAria": "Reference scale to read from",
+      "localOnly": "Local catalog only",
+      "readFromScale": "Read from scale",
+      "newBid": "New BID",
+      "saveLocal": "Save local"
+    },
+    "presetsSection": "Ready-to-use templates",
+    "presets": {
+      "xs_plu_weight_opname_code128": {
+        "name": "XS: PLU + Weight + Operator Name (Code 128)",
+        "description": "Native XS format: 2 + AAAAAA (PLU) + WWWWW (weight) + %%+3.2%% (Name/Payroll)"
+      },
+      "operator_plu_weight_ean13": {
+        "name": "Operator (ID) + PLU + Weight (EAN-13 · 13 digits)",
+        "description": "2 + NN (operator ID 01–99) + AAAA (PLU) + WWWWW (weight) + C"
+      },
+      "ean13_plu_weight": {
+        "name": "EAN-13 6-digit PLU + Weight (13 digits)",
+        "description": "2 + AAAAAA (6-digit PLU/item) + WWWWW (weight) + C"
+      },
+      "ean13_price": {
+        "name": "Standard EAN-13 Price (13 digits)",
+        "description": "02 + AAAA (PLU) + V (check) + PPPPP (price) + C"
+      }
+    },
+    "list": {
+      "title": "Formats (BID 1..32)",
+      "sourceScale": "Scale",
+      "sourceLocal": "Local",
+      "empty": "No formats loaded. Read from a scale or create a new one."
+    },
+    "fields": {
+      "bid": "Format (BID)",
+      "name": "Descriptive name",
+      "symbology": "Barcode type"
+    },
+    "builder": {
+      "title": "Barcode structure",
+      "digitsBadge": "{{count}} digits",
+      "addLabel": "Add:",
+      "empty": "Add fields above or pick a ready-to-use template to get started.",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "removeBlock": "Remove block",
+      "valueLabel": "Value:",
+      "xsCodeLabel": "XS code:",
+      "letterLabel": "Letter:",
+      "digitsLabel": "Digits:",
+      "validPrefix": "Valid format for",
+      "validSuffix": "({{count}} digits)."
+    },
+    "blockKinds": {
+      "fixed": "Fixed prefix",
+      "op_name": "Operator Name (Payroll)",
+      "N": "Operator (ID 1–99)",
+      "A": "Item / PLU",
+      "W": "Weight (g)",
+      "P": "Total Price",
+      "U": "Unit Price",
+      "Q": "Quantity / Pcs",
+      "V": "Internal check",
+      "C": "EAN Checksum",
+      "custom": "Custom"
+    },
+    "quickAdd": {
+      "prefix": "Prefix",
+      "plu": "PLU",
+      "weight": "Weight",
+      "price": "Price",
+      "opPayroll": "Operator Payroll",
+      "opId": "Operator ID",
+      "checksum": "Checksum"
+    },
+    "tokenLabels": {
+      "prefix": "Prefix",
+      "opPayroll": "Operator Payroll",
+      "opId": "Operator ID",
+      "plu": "PLU",
+      "weight": "Weight",
+      "price": "Total Price",
+      "checksum": "Checksum",
+      "fallback": "Token {{token}}"
+    },
+    "advanced": {
+      "toggle": "Advanced options (raw BFD, category & price divisor)",
+      "category": "Print category (BMC)",
+      "categories": {
+        "0": "Label",
+        "1": "Receipt",
+        "2": "Stub",
+        "3": "Promo Voucher"
+      },
+      "priceDivisor": "Price divisor (BPD)",
+      "bpd1": "1 (cents)",
+      "bpd10": "10 (tenths)",
+      "bpd100": "100 (whole units)",
+      "simpleFormat": "Simple format (sent to XS scale)",
+      "mxDefinition": "Barcode definition (MXBusiness syntax)",
+      "syncHintPrefix": "Editing either field keeps both synchronized automatically (just like MXBusiness). The XS scale always receives the",
+      "syncHintStrong": "Simple format",
+      "syncHintSuffix": "compatible with its firmware."
+    },
+    "preview": {
+      "title": "Live Viewer ({{symbology}})",
+      "operatorAria": "Sample operator",
+      "manualPayroll": "Manual payroll…",
+      "payrollAria": "Sample payroll number",
+      "samplePlu": "Sample PLU ($70.00/kg)",
+      "weightLabel": "Weight (kg):",
+      "svgAria": "Barcode {{code}}"
+    },
+    "deploy": {
+      "title": "Configure on XS Scales",
+      "branchFilterAria": "Filter scales by branch",
+      "allXsScales": "All XS scales ({{count}})",
+      "branchXsCount": "{{name}} ({{count}} XS)",
+      "selectAll": "All",
+      "selectNone": "None",
+      "empty": "No XS series scales registered in this selection.",
+      "setDefaultPrefix": "Use",
+      "setDefaultSuffix": "as default label barcode",
+      "deployButton": "Configure on {{count}} scale(s)",
+      "reportTitle": "Deployment result (BID {{bid}})",
+      "succeededBadge": "{{count}} succeeded",
+      "failedBadge": "{{count}} failed",
+      "bidWritten": "BID written"
+    },
+    "messages": {
+      "presetLoaded": "Template \"{{name}}\" loaded into builder.",
+      "readSuccess": "Read {{count}} barcode format(s) from scale.",
+      "readError": "Error reading barcode formats: {{error}}",
+      "savedLocal": "Format BID {{bid}} saved to local catalog.",
+      "saveError": "Error saving BID: {{error}}",
+      "selectScaleRequired": "Select at least one XS scale to configure.",
+      "deployResult": "BID {{bid}} configured on {{succeeded}}/{{total}} scale(s){{failedPart}}.",
+      "deployFailedPart": " ({{failed}} failed)",
+      "deployError": "Error configuring barcode: {{error}}"
+    }
+  },
+  "settings": {
+    "pageTitle": "Global Scale & Application Settings",
+    "tabs": {
+      "machine": "Parameters (CMD 24)",
+      "network": "Network Params (CMD 86)",
+      "banks": "Banks #748",
+      "app": "Application"
+    },
+    "saveApp": "Save Application",
+    "saveTemplate": "Save Template",
+    "scopeBar": {
+      "levelLabel": "Template level:",
+      "global": "Global",
+      "byBranch": "By Branch",
+      "byBranchDept": "By Branch + Dept.",
+      "byDept": "By Department",
+      "inheritBlockTitle": "Reset this tab's overrides to inherit from the parent level",
+      "inheritBlock": "Inherit this block",
+      "deleteTemplateTitle": "Delete this template completely so all blocks inherit",
+      "deleteTemplate": "Delete template",
+      "branchLabel": "Branch:",
+      "departmentLabel": "Department:",
+      "overrideCountSuffix": " · {{count}} override(s)",
+      "ownCount": "{{count}} own",
+      "own": "Own",
+      "inherited": "Inherited",
+      "net86": "Net 86:"
+    },
+    "scopes": {
+      "globalTitle": "Global Template",
+      "globalHint": "Baseline for all branches, departments, and scales that do not define their own overrides.",
+      "branchTitle": "Branch Template: [{{code}}] {{name}}",
+      "branchTitleFallback": "Branch Template",
+      "branchHint": "Inherits from Global. Only parameters modified here are saved as branch-specific.",
+      "branchDeptTitle": "Template: [{{code}}] {{branch}} → DID {{did}} {{dept}}",
+      "branchDeptTitleFallback": "Branch + Department Template",
+      "branchDeptHint": "Inherits from Global → Branch. Only fields modified here apply to this department in this branch.",
+      "deptTitle": "Department Template (Global): DID {{did}} — {{name}}",
+      "deptTitleFallback": "Department Template",
+      "deptHint": "Inherits from Global and overrides Branch on any scale assigned to this department."
+    },
+    "machine": {
+      "title": "Scale Default Parameters (MACHINE_PARAMETERS · CMD 24)",
+      "cascade": "Inheritance cascade: Global → Branch → {{deptLevel}} → Individual.",
+      "deptBranchLevel": "Branch + Department",
+      "deptGlobalLevel": "Department"
+    },
+    "network": {
+      "title": "Default Network Parameters (SYS · CMD 86 / 71 / 126)",
+      "cascade": "Independent per-block inheritance cascade: Global → Branch → {{deptLevel}} → Individual."
+    },
+    "banks": {
+      "statusPrefix": "Banks #748 status in this template:",
+      "customized": "Customized in this template",
+      "inheritedFrom": "Inherited ({{source}})",
+      "revertButton": "Revert to inherit #748"
+    },
+    "app": {
+      "healthInterval": "Network health monitor interval (sec)",
+      "currencySymbol": "Currency symbol",
+      "deptTemplateScope": "Department template scope",
+      "deptScopeGlobal": "Global (shared across branches)",
+      "deptScopeBranch": "Per branch (Branch + Department)",
+      "blockSyncOnConflict": "Block auto-sync on IP/Serial identity conflict",
+      "installTitle": "Installation & Version Status",
+      "installKinds": {
+        "fresh_install": "Clean fresh install",
+        "legacy_upgrade": "Upgrade from legacy version",
+        "upgrade": "Upgrade",
+        "reinstall_or_repair": "Reinstall / Repair",
+        "downgrade": "Older version (Downgrade)"
+      },
+      "previousVersion": "Previous version detected:",
+      "none": "None",
+      "manifest": "Manifest:",
+      "logsTitle": "Log Files & Diagnostics",
+      "logsDescription": "Logs are automatically segmented by module (Backend, Scales, Database, and Frontend) with daily rotation.",
+      "logsDir": "Logs folder: {{dir}}",
+      "openFolder": "Open folder",
+      "downloadLog": "Download log",
+      "refresh": "Refresh",
+      "allModules": "All modules",
+      "channels": {
+        "backend": "Backend",
+        "scales": "Scales",
+        "database": "Database",
+        "frontend": "Frontend",
+        "legacy": "General (legacy)"
+      },
+      "noLogFiles": "No log files",
+      "currentTag": "• current",
+      "allLevels": "All",
+      "linesCount": "Showing {{returned}} / {{total}} lines",
+      "noLogEntries": "No log entries for the selected filter."
+    },
+    "tracker": {
+      "title": "Template Tracking & Push to XS Scales",
+      "description": "See which effective template each scale uses per block (CMD 24, Network CMD 86, and Banks #748) and push the resolved configuration respecting the full cascade.",
+      "totalXs": "Total XS: {{count}}",
+      "branchBadge": "Branch: {{count}}",
+      "deptBadge": "Department: {{count}}",
+      "indivBadge": "Individual: {{count}}",
+      "globalOnlyBadge": "Global only: {{count}}",
+      "filterBranchAria": "Filter tracking by branch",
+      "allBranches": "All branches",
+      "noBranch": "No branch",
+      "filterDeptAria": "Filter tracking by department",
+      "allDepts": "All departments",
+      "noDept": "No department",
+      "filterSourceAria": "Filter tracking by template source",
+      "anySource": "Any source",
+      "globalOnly": "Global only",
+      "usesBranch": "Uses Branch",
+      "usesDept": "Uses Department",
+      "usesScale": "Uses Individual",
+      "selectVisible": "Select visible ({{count}})",
+      "clearSelection": "Clear",
+      "empty": "No XS scales match the selected filters.",
+      "colScale": "Scale",
+      "colBranch": "Branch",
+      "colDept": "Department",
+      "colCmd24": "CMD 24",
+      "colNet86": "Network (CMD 86)",
+      "colBanks748": "Banks #748",
+      "openScaleConfigTitle": "Open individual configuration for {{name}}",
+      "configureScaleAria": "Configure {{name}}",
+      "pushParams": "Send Parameters (CMD 24 + Network)",
+      "pushAll": "Send All (+ Banks #748)"
+    },
+    "messages": {
+      "appSaved": "Application settings saved successfully.",
+      "selectScopeFirst": "Select a branch or department before saving.",
+      "templateSaved": "{{title}} saved successfully.",
+      "saveError": "Error saving settings: {{error}}",
+      "templateDeleted": "{{title}} deleted (reverted to inherit).",
+      "deleteError": "Error deleting template: {{error}}",
+      "readLogsError": "Error reading logs: {{error}}",
+      "openLogsDirError": "Could not open logs folder: {{error}}",
+      "logExported": "Log exported: {{file}}",
+      "exportLogError": "Error exporting log: {{error}}",
+      "selectScaleRequired": "Select at least one XS scale to apply the configuration.",
+      "appliedToScales": "Resolved configuration applied to {{ok}}/{{total}} XS scale(s){{failedPart}}.",
+      "appliedFailedPart": " ({{failed}} failed)"
+    }
+  },
+  "scaleEditors": {
+    "common": {
+      "backupJson": "JSON Backup",
+      "noMatches": "No parameters found matching “{{query}}”.",
+      "paramCount_one": "{{count}} parameter",
+      "paramCount_other": "{{count}} parameters",
+      "enabledYes": "Enabled (Yes)",
+      "disabledNo": "Disabled (No)",
+      "currentValue": "{{value}} — Current value",
+      "custom": "Custom",
+      "global": "Global",
+      "resetToGlobal": "Reset to Global value",
+      "profileTag": "Profile",
+      "profileTooltip": "Saved in OpenScale local profile (not included in CMD 24 frame)",
+      "profileCodeTooltip": "Profile parameter / MXBusiness reference"
+    },
+    "machine": {
+      "searchPlaceholder": "Search parameter or code (e.g. PTM, BIDLD)...",
+      "deps": {
+        "duplicateLabelCount": "Inactive while Duplicate Label (DL) is disabled.",
+        "headerMediaId": "Using logo table (HLSC=1). Change HLSC to 0 to apply this ID.",
+        "footerMediaId": "Using logo table (FLSC=1). Change FLSC to 0 to apply this ID."
+      },
+      "tabs": {
+        "general": "General",
+        "labelling_receipt": "Labelling & Receipt",
+        "keyboard": "Keyboard",
+        "advanced": "Advanced"
+      },
+      "groups": {
+        "general_general": "General",
+        "general_usage": "Machine Usage",
+        "general_advertising": "Advertising",
+        "lr_general": "General",
+        "lr_labelling": "Labelling",
+        "lr_receipt": "Receipt",
+        "lr_headers_footers": "Headers & Footers",
+        "kb_general": "General",
+        "adv_advanced": "Advanced"
+      },
+      "fields": {
+        "department_id": {
+          "label": "Department ID",
+          "description": "Default department associated with the scale (0–99)."
+        },
+        "default_barcode_id": {
+          "label": "Barcode Format ID (Default Label)",
+          "description": "Default barcode format for labels (0–32)."
+        },
+        "forced_tare": {
+          "label": "Forced Tare",
+          "description": "Controls whether tare is mandatory and how it behaves when weighing.",
+          "options": {
+            "0": "No restrictions",
+            "1": "A tare must always be selected",
+            "2": "Manual tare cannot be overwritten by PLU tare"
+          }
+        },
+        "drawer_alarm": {
+          "label": "Cash Drawer Alarm",
+          "description": "Triggers an audible alarm when the cash drawer is left open."
+        },
+        "default_operator_id": {
+          "label": "Default Operator ID",
+          "description": "Default operator ID when signing onto the scale (0–99)."
+        },
+        "checkout_mode": {
+          "label": "Checkout Mode",
+          "description": "Enables operating the scale as a checkout register.",
+          "options": {
+            "0": "No",
+            "1": "Yes",
+            "2": "Yes, without cash float"
+          }
+        },
+        "pos_mode": {
+          "label": "PoS Mode",
+          "description": "Enables Point of Sale (PoS) integration mode."
+        },
+        "self_service_mode": {
+          "label": "Self-Service Mode",
+          "description": "Enables customer self-service operating mode."
+        },
+        "advert_id": {
+          "label": "Advert ID",
+          "description": "Default advertising message identifier (0–99)."
+        },
+        "print_mode": {
+          "label": "Print Mode",
+          "description": "Controls how and when labels are printed on the scale.",
+          "options": {
+            "0": "On demand / Counter",
+            "1": "Immediate",
+            "2": "Pre-pack"
+          }
+        },
+        "bag_label_print_control": {
+          "label": "Bag Label Print Control",
+          "description": "Enables or disables printing of bag labels."
+        },
+        "duplicate_label": {
+          "label": "Duplicate Label",
+          "description": "Prints additional copies of each issued label."
+        },
+        "duplicate_label_count": {
+          "label": "Duplicate Label Count",
+          "description": "Number of duplicate labels to print when enabled (0–9)."
+        },
+        "one_shot_label_mode": {
+          "label": "One-Shot Label Mode",
+          "description": "Automatically returns to receipt mode after printing a single label."
+        },
+        "counter_label_type": {
+          "label": "Label Type (Counter Service Mode)",
+          "description": "Defines whether die-cut (separate) labels or continuous paper is used.",
+          "options": {
+            "0": "Separate",
+            "1": "Continuous"
+          }
+        },
+        "default_label_p1": {
+          "label": "Print Format ID (Default Label Printer 1)",
+          "description": "Default label format for printer 1 (0–99)."
+        },
+        "default_label_p2": {
+          "label": "Print Format ID (Default Label Printer 2)",
+          "description": "Default label format for printer 2 (0–99)."
+        },
+        "passport_label_format_id": {
+          "label": "Print Format ID (Passport Label)",
+          "description": "Label format used for passport/traceability labels (0–99)."
+        },
+        "reprice_label_format_id": {
+          "label": "Print Format ID (Reprice)",
+          "description": "Label format used for reprice re-labelling (0–99)."
+        },
+        "duplicate_receipt": {
+          "label": "Duplicate Receipt",
+          "description": "Prints a duplicate copy of the receipt at the end of a sale."
+        },
+        "receipt_barcode_printing": {
+          "label": "Receipt Barcode Printing",
+          "description": "Determines whether a barcode is printed at the end of receipts.",
+          "options": {
+            "0": "Do not print barcode on receipts",
+            "1": "Yes, print barcode on receipts",
+            "2": "Yes, only on subtotal receipts"
+          }
+        },
+        "single_item_receipt": {
+          "label": "Single Item Receipt",
+          "description": "Allows issuing a receipt automatically for single-item transactions."
+        },
+        "talon_barcode_printing": {
+          "label": "Stub Barcode Printing",
+          "description": "Prints a barcode on the receipt stub."
+        },
+        "talon_printing": {
+          "label": "Stub Printing",
+          "description": "Enables printing an additional stub on receipts."
+        },
+        "footer_media_id": {
+          "label": "Media ID (Machine Footer)",
+          "description": "Footer logo ID when logo source control uses the machine ID (0–99)."
+        },
+        "header_media_id": {
+          "label": "Media ID (Machine Header)",
+          "description": "Header logo ID when logo source control uses the machine ID (0–99)."
+        },
+        "header_logo_source_control": {
+          "label": "Header Logo Source Control",
+          "description": "Selects whether the header logo comes from machine parameters or the logo table.",
+          "options": {
+            "0": "Use logo ID in machine parameters",
+            "1": "Use logo marked as header in logo table"
+          }
+        },
+        "footer_logo_source_control": {
+          "label": "Footer Logo Source Control",
+          "description": "Selects whether the footer logo comes from machine parameters or the logo table.",
+          "options": {
+            "0": "Use logo ID in machine parameters",
+            "1": "Use logo marked as footer in logo table"
+          }
+        },
+        "keyboard_design_dedicated_id": {
+          "label": "Keyboard Design ID (Dedicated Keys)",
+          "description": "Reference ID for the dedicated-keys keyboard layout."
+        },
+        "keyboard_design_tk_id": {
+          "label": "Keyboard Design ID (TK)",
+          "description": "Reference ID for the tactile-keys (TK) keyboard layout."
+        },
+        "self_service_keyboard_config": {
+          "label": "Self-Service Mode Keyboard Config",
+          "description": "Defines which keypads remain active in self-service mode.",
+          "options": {
+            "0": "TK only",
+            "1": "TK and standard"
+          }
+        },
+        "tear_bar_fitted": {
+          "label": "Tear Bar Fitted",
+          "description": "Indicates whether the printer has a manual tear bar installed."
+        },
+        "drawer_alarm_delay": {
+          "label": "Cash Drawer Alarm Delay",
+          "description": "Wait time in seconds before triggering the open drawer alarm (0–60)."
+        },
+        "network_error_alarm": {
+          "label": "Network Error Alarm",
+          "description": "Sounds an alert when the scale detects a network communication error."
+        },
+        "reprice_total_control": {
+          "label": "Reprice Total Control",
+          "description": "Defines whether reprice operations accumulate into sales totals."
+        },
+        "reprice_weight_entry_control": {
+          "label": "Reprice Weight Entry Control",
+          "description": "Determines whether weight for repricing is entered manually or weighed.",
+          "options": {
+            "0": "Manual entry",
+            "1": "Weighed on scale"
+          }
+        },
+        "reprice_barcode_format_id": {
+          "label": "Barcode Format ID (Reprice)",
+          "description": "Barcode format applied to reprice labels (0–32)."
+        },
+        "passport_barcode_type": {
+          "label": "Passport Barcode Type",
+          "description": "Barcode symbology used on passport labels.",
+          "options": {
+            "0": "Code 128",
+            "1": "PDF417",
+            "2": "Databar Expanded"
+          }
+        },
+        "display_logo_type": {
+          "label": "Display Logo Type",
+          "description": "Content shown on the customer display when idle.",
+          "options": {
+            "0": "Default logo",
+            "1": "User logo",
+            "2": "Sales message"
+          }
+        },
+        "display_media_id": {
+          "label": "Media ID (Display)",
+          "description": "ID of the logo or media displayed on the scale screen (0–99)."
+        },
+        "euro_label_printing": {
+          "label": "Euro Label Printing",
+          "description": "Controls printing of Euro-converted prices on labels.",
+          "options": {
+            "0": "None",
+            "1": "Unit and total prices",
+            "2": "Total price only"
+          }
+        },
+        "euro_receipt_printing": {
+          "label": "Euro Receipt Printing",
+          "description": "Prints equivalent Euro amounts on receipts."
+        },
+        "receipt_left_margin_offset": {
+          "label": "Receipt Left Margin Offset",
+          "description": "Left margin offset when printing receipts (0–99)."
+        },
+        "receipt_barcode_height": {
+          "label": "Receipt Barcode Height",
+          "description": "Height of the barcode printed on receipts (5–20 mm)."
+        },
+        "euro_warning_printing": {
+          "label": "Euro Notice Printing",
+          "description": "Prints the Euro conversion informational notice."
+        },
+        "label_print_speed": {
+          "label": "Label Print Speed",
+          "description": "Thermal motor speed when printing labels (30–100%)."
+        },
+        "print_key_setup": {
+          "label": "Print Key Setup",
+          "description": "Key assigned to trigger printing.",
+          "options": {
+            "0": "Total key",
+            "1": "Subtotal key"
+          }
+        },
+        "symbol_printing": {
+          "label": "Symbol Printing",
+          "description": "Enables printing of configured graphic symbols."
+        },
+        "label_detect": {
+          "label": "Label Detect",
+          "description": "Enables the optical label-taken sensor before printing the next label."
+        },
+        "print_format_type_p2": {
+          "label": "Print Format Type (Printer 2)",
+          "description": "Label format type used by printer 2.",
+          "options": {
+            "0": "Fixed (predefined)",
+            "1": "Free (programmable)"
+          }
+        },
+        "print_format_type_p1": {
+          "label": "Print Format Type (Printer 1)",
+          "description": "Label format type used by printer 1.",
+          "options": {
+            "0": "Fixed (predefined)",
+            "1": "Free (programmable)"
+          }
+        },
+        "printer2_print_speed": {
+          "label": "Printer 2 Print Speed",
+          "description": "Thermal motor speed for printer 2 (30–100%)."
+        },
+        "printer2_operation_mode": {
+          "label": "Printer 2 Operation Mode",
+          "description": "Defines which document types the second printer outputs.",
+          "options": {
+            "0": "Disabled",
+            "1": "Receipt and report",
+            "2": "Label",
+            "3": "Receipt, report, and label"
+          }
+        },
+        "receipt_print_speed": {
+          "label": "Receipt Print Speed",
+          "description": "Thermal motor speed when printing receipts (30–140%)."
+        },
+        "label_taken_message_control": {
+          "label": "Label Taken Message Control",
+          "description": "Controls whether the 'Remove label' prompt is shown when label detect is active.",
+          "options": {
+            "0": "Message enabled",
+            "1": "Message disabled"
+          }
+        },
+        "machine_message_id": {
+          "label": "Message ID (Machine Message)",
+          "description": "Sales message ID associated with the machine (0–99)."
+        },
+        "key_layout_sales_mode": {
+          "label": "Key Layout — Sales Mode",
+          "description": "Physical keyboard layout during sales operation.",
+          "options": {
+            "0": "M European price key",
+            "1": "M European double key",
+            "2": "M US",
+            "3": "M2 European price key",
+            "4": "M2 European double key",
+            "5": "M2 US"
+          }
+        },
+        "key_layout_manager_mode": {
+          "label": "Key Layout — Manager Mode",
+          "description": "Physical keyboard layout in manager mode.",
+          "options": {
+            "0": "M series QWERTY",
+            "1": "M series ABCDEF",
+            "2": "M series Greek",
+            "3": "M series Turkish",
+            "4": "M series Arabic",
+            "5": "M2 series QWERTY",
+            "6": "M2 series ABCDEF",
+            "7": "M2 series Greek",
+            "8": "M2 series Turkish",
+            "9": "M2 series Arabic",
+            "10": "M2 series Cyrillic"
+          }
+        },
+        "payment_mode_keyboard": {
+          "label": "Keyboard ID (Payment Mode)",
+          "description": "Active keyboard ID in payment mode (0–999999)."
+        },
+        "label_operation_keyboard": {
+          "label": "Label Operation Keyboard",
+          "description": "Keyboard ID used during label operations (0–999999)."
+        },
+        "prepack_operation_keyboard": {
+          "label": "Pre-pack Operation Keyboard",
+          "description": "Keyboard ID used in pre-pack mode (0–999999)."
+        },
+        "receipt_operation_keyboard": {
+          "label": "Receipt Operation Keyboard",
+          "description": "Keyboard ID used in receipt mode (0–999999)."
+        },
+        "subtotal_mode_keyboard": {
+          "label": "Subtotal Mode Keyboard",
+          "description": "Keyboard ID used in subtotal mode (0–999999)."
+        },
+        "eft_system_id": {
+          "label": "EFT System ID",
+          "description": "Connected EFT (Electronic Funds Transfer) terminal/system ID (0–10)."
+        },
+        "keyboard_design_user_functions_id": {
+          "label": "Keyboard Design ID (User Functions)",
+          "description": "Reference ID for the user functions keyboard layout."
+        },
+        "machine_message_category_id": {
+          "label": "Message Category ID (Machine Message)",
+          "description": "Message table category used for the machine message.",
+          "options": {
+            "14": "14 — Sales message"
+          }
+        }
+      }
+    },
+    "network": {
+      "searchPlaceholder": "Search parameter or code (e.g. MMT, TFL, SRH)...",
+      "textPlaceholder": "Header text for totals reports...",
+      "deps": {
+        "promoLabelFormatId": "Using PLU format (PPFC=0). Change PPFC to 1 to apply this promotional ID.",
+        "promoBarcodeFormatId": "Using PLU barcode (PBC=0). Change PBC to 1 to apply this promotional ID."
+      },
+      "tabs": {
+        "general": "General",
+        "receipt": "Receipt",
+        "reporting": "Reports",
+        "advanced": "Advanced"
+      },
+      "groups": {
+        "gen_general": "General",
+        "gen_promo": "Promotion Settings",
+        "gen_transactions": "Transactions",
+        "rec_general": "General",
+        "rep_general": "General",
+        "rep_reporting": "Reports",
+        "adv_advanced": "Advanced"
+      },
+      "fields": {
+        "account_entry": {
+          "label": "Account Entry",
+          "description": "Controls whether any account name can be entered or only accounts registered in the accounts table.",
+          "options": {
+            "0": "0 — Free",
+            "1": "1 — Validated"
+          }
+        },
+        "customer_numbers_control": {
+          "label": "Customer Numbers Control",
+          "description": "Controls whether customer numbers are auto-generated by the scale or entered manually.",
+          "options": {
+            "0": "0 — Auto-generate",
+            "1": "1 — Manual entry"
+          }
+        },
+        "max_manual_tare": {
+          "label": "Maximum Manual Tare",
+          "description": "Maximum manual tare weight allowed on the scale (0–995000)."
+        },
+        "operator_inactivity_timeout": {
+          "label": "Operator Inactivity Timeout",
+          "description": "Minutes of inactivity before automatically signing off the operator (0 = disabled, max 60 min)."
+        },
+        "prepack_item_lock": {
+          "label": "Pre-pack Item Lock",
+          "description": "Controls whether a dedicated PLU key can select a new item while operating in pre-pack mode."
+        },
+        "promo_label_format_id": {
+          "label": "Print Format ID (Promotional Price Label)",
+          "description": "Label format ID (0–103) used when an item is on promotion and PPFC is enabled."
+        },
+        "promo_print_format_control": {
+          "label": "Promotion Print Format Control",
+          "description": "Determines whether a promotional item uses the promotional print format or the item's own format.",
+          "options": {
+            "0": "0 — Use item print format ID",
+            "1": "1 — Use promotional print format ID"
+          }
+        },
+        "promo_barcode_format_id": {
+          "label": "Barcode Format ID (Promotional Price Barcode)",
+          "description": "Barcode format ID (1–32) used when an item is on promotion and PBC is enabled."
+        },
+        "promo_barcode_control": {
+          "label": "Promotional Barcode Control",
+          "description": "Determines whether a promotional item uses the promotional barcode or the item's barcode.",
+          "options": {
+            "0": "0 — Use item barcode",
+            "1": "1 — Use promotional barcode"
+          }
+        },
+        "audit_mode_config": {
+          "label": "Audit Mode Configuration",
+          "description": "Controls whether the scale's audit function (transaction logging) is enabled or disabled.",
+          "options": {
+            "0": "0 — Enabled",
+            "1": "1 — Disabled"
+          }
+        },
+        "item_transaction_lock": {
+          "label": "Item Transaction Lock",
+          "description": "When enabled, once an item is selected the transaction must be completed or cancelled by a supervisor."
+        },
+        "transaction_buffer_config": {
+          "label": "Transaction Buffer Configuration",
+          "description": "Controls how the scale manages the transaction buffer memory.",
+          "options": {
+            "0": "0 — Circular",
+            "1": "1 — Linear",
+            "2": "2 — Linear with override"
+          }
+        },
+        "transaction_filter": {
+          "label": "Transaction Filter",
+          "description": "Controls which transaction types are stored by the scale during operation.",
+          "options": {
+            "0": "0 — No filter",
+            "1": "1 — Receipt",
+            "2": "2 — Label",
+            "3": "3 — Label and receipt",
+            "4": "4 — Sales",
+            "5": "5 — Stock",
+            "6": "6 — Stock and sales",
+            "7": "7 — Account",
+            "8": "8 — Retail account",
+            "9": "9 — Pack run",
+            "10": "10 — Subtotal receipts"
+          }
+        },
+        "last_subtotal_display": {
+          "label": "Last Subtotal Display",
+          "description": "Indicates whether the operator can re-display the last subtotal after printing its receipt."
+        },
+        "summary_receipts": {
+          "label": "Summary Receipts",
+          "description": "Controls whether a normal receipt, a summarized subtotal without detail, or a detailed receipt is printed.",
+          "options": {
+            "0": "0 — No summary",
+            "1": "1 — Summary subtotal",
+            "2": "2 — Detailed receipt"
+          }
+        },
+        "total_weight_printing_on_receipt": {
+          "label": "Total Weight Printing on Receipt",
+          "description": "Indicates whether the transaction's total weight should be printed on receipts."
+        },
+        "scale_report_header": {
+          "label": "Scale Report Header",
+          "description": "Header text printed on grand totals reports generated by the scale (max 200 characters)."
+        },
+        "report_config_two_periods": {
+          "label": "Two-Period Report Config",
+          "description": "Indicates whether the totals system records accumulators for one or two periods.",
+          "options": {
+            "0": "0 — One period",
+            "1": "1 — Two periods"
+          }
+        },
+        "report_config_detail_cash": {
+          "label": "Detailed Cash Report Config",
+          "description": "Indicates whether the cash report includes a detailed breakdown."
+        },
+        "report_config_full_cashing_up": {
+          "label": "Full Cashing-Up Report Config",
+          "description": "Indicates whether a full cash-up / reconciliation is required.",
+          "options": {
+            "0": "0 — No",
+            "1": "1 — Yes",
+            "2": "2 — Auto"
+          }
+        },
+        "report_config_item_totals": {
+          "label": "Item Totals Report Config",
+          "description": "Indicates whether the scale stores per-item / PLU total accumulators."
+        },
+        "report_config_pack_run_totals": {
+          "label": "Pack Run Totals Report Config",
+          "description": "Indicates whether the scale stores totals per pack run."
+        },
+        "sales_amount_on_scale_total_reports": {
+          "label": "Sales Amount on Scale Total Reports",
+          "description": "Indicates whether scale totals reports should show or hide the sales amount.",
+          "options": {
+            "0": "0 — Print sales amount",
+            "1": "1 — Hide sales amount"
+          }
+        },
+        "operator_role_id": {
+          "label": "Operator Role ID",
+          "description": "Default operator security level / role (0–9). An operator can run functions whose level is less than or equal to their role."
+        }
+      }
+    },
+    "banks": {
+      "matrixTitle": "#748 Banks Matrix (v{{version}})",
+      "modifiedCount": "{{count}} parameter(s) modified",
+      "noDiffs": "No differences",
+      "modified": "Modified",
+      "allBanks": "All",
+      "bankButton": "Bank {{bank}}",
+      "bankRowLabel": "BANK {{bank}}",
+      "allCategories": "All categories",
+      "searchPlaceholder": "Search parameter...",
+      "digitSingle": "Digit {{digit}}",
+      "digitRange": "Digits {{start}}–{{end}}",
+      "verified": "Verified",
+      "metrology": "Metrology",
+      "caution": "Caution",
+      "currentScaleValue": "{{value}} — Current scale value",
+      "beforeValue": "before: {{value}}",
+      "categories": {
+        "metrology": "Scale & Capacity",
+        "printing": "Printing & Labels",
+        "region": "Currency, Language & Region",
+        "operation": "Operation & Keypad",
+        "system": "System & Peripherals"
+      },
+      "fields": {
+        "b1_capf": {
+          "label": "Capacity Flag",
+          "description": "Load cell capacity of the scale. (Bank 1, digit 1 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — User defined",
+            "1": "1 — 25 lb × 1/8",
+            "2": "2 — 30 lb × 0.01",
+            "3": "3 — 50 lb × 0.01",
+            "4": "4 — 6 kg × 1 g",
+            "5": "5 — 6 kg × 2 g",
+            "6": "6 — 6 kg Dual",
+            "7": "7 — 12 kg × 2 g",
+            "8": "8 — 15 kg × 5 g",
+            "9": "9 — 15 kg Dual",
+            "A": "A — 25 kg × 5 g",
+            "B": "B — 30 kg × 5 g",
+            "C": "C — 30 kg Dual",
+            "D": "D — 30 lb / 15 kg",
+            "E": "E — 60 kg × 20 g",
+            "F": "F — 150 kg × 50 g",
+            "G": "G — 300 kg × 100 g",
+            "H": "H — 6 kg × 1 g Low",
+            "I": "I — 6 kg × 2 g Low",
+            "J": "J — 6 kg Dual Low",
+            "K": "K — 12 kg × 2 g Low",
+            "L": "L — 15 kg × 5 g Low",
+            "M": "M — 15 kg Dual Low",
+            "N": "N — 25 kg × 5 g Low",
+            "O": "O — 30 kg × 5 g Low",
+            "P": "P — 30 kg Dual Low",
+            "Q": "Q — 60 kg × 20 g Low",
+            "R": "R — 150 kg × 50 Low",
+            "S": "S — 300 kg Low",
+            "T": "T — 60 kg × 10 g Low"
+          }
+        },
+        "b1_ts": {
+          "label": "Tare System",
+          "description": "Flag describing tare behavior on the scale. (Bank 1, digit 2 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Free",
+            "1": "1 — Free, graduated",
+            "2": "2 — Free, cumulative, graduated",
+            "3": "3 — Free, cumulative, graduated, proportional",
+            "4": "4 — Free, stored",
+            "5": "5 — Free, graduated, stored",
+            "6": "6 — Free, graduated, cumulative, stored",
+            "7": "7 — Free, graduated, cumulative, proportional, stored"
+          }
+        },
+        "b1_td": {
+          "label": "Tare Display",
+          "description": "Flag indicating the tare display format on the scale. (Bank 1, digit 3 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — No tare display",
+            "1": "1 — Negative weight display",
+            "2": "2 — Separate tare display only",
+            "3": "3 — Separate tare and negative weight"
+          }
+        },
+        "b1_mwc": {
+          "label": "Minimum Weight Change",
+          "description": "Minimum weight change required before the scale registers a new weight change. (Bank 1, digit 4).",
+          "options": {
+            "0": "0 — 1 division minimum weight change",
+            "1": "1 — 4 divisions minimum weight change",
+            "2": "2 — 10 divisions minimum weight change",
+            "3": "3 — 20 divisions minimum weight change",
+            "4": "4 — Return below minimum weight"
+          }
+        },
+        "b1_bbz": {
+          "label": "Beep Below Zero",
+          "description": "Controls whether the scale beeps when weight falls below zero (e.g. weigh pan removed while powered on). (Bank 1, digit 5).",
+          "options": {
+            "0": "0 — No beep below zero",
+            "1": "1 — Beep below zero"
+          }
+        },
+        "b1_net": {
+          "label": "Numeric Entry Timeout",
+          "description": "Controls whether the scale display times out when expecting numeric input and the operator enters nothing. (Bank 1, digit 6).",
+          "options": {
+            "0": "0 — Do not clear numeric entry on timeout",
+            "1": "1 — Clear numeric entry on timeout"
+          }
+        },
+        "b1_par": {
+          "label": "PLU Auto-Recall",
+          "description": "Timeout after which the scale automatically recalls the entered PLU if Enter is not pressed. (Bank 1, digit 7).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — 0.6 sec",
+            "2": "2 — 1.0 sec",
+            "3": "3 — 0.3 sec",
+            "4": "4 — 0.4 sec",
+            "5": "5 — 0.5 sec",
+            "6": "6 — 2.0 sec",
+            "7": "7 — 3.0 sec",
+            "8": "8 — 4.0 sec",
+            "9": "9 — 5.0 sec"
+          }
+        },
+        "b1_rtp": {
+          "label": "Receipt Tax Printing",
+          "description": "Determines how tax information is printed on receipts. (Bank 1, digit 8).",
+          "options": {
+            "0": "0 — None",
+            "1": "1 — Total taxes",
+            "2": "2 — Itemized taxes"
+          }
+        },
+        "b1_wft": {
+          "label": "Weight Filter Type",
+          "description": "Amount of filtering applied to weight readings before displaying them. (Bank 1, digit 9 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Settling time 0.2 s (71.2 Hz)",
+            "1": "1 — Settling time 0.5 s (71.2 Hz)",
+            "2": "2 — Settling time 1.0 s (71.2 Hz)",
+            "3": "3 — Settling time 1.9 s (71.2 Hz)",
+            "4": "4 — Settling time 0.2 s (81.2 Hz)",
+            "5": "5 — Settling time 0.5 s (81.2 Hz)",
+            "6": "6 — Settling time 1.0 s (81.2 Hz)",
+            "7": "7 — Settling time 1.9 s (81.2 Hz)"
+          }
+        },
+        "b1_pbsc": {
+          "label": "Price Base Scale Control",
+          "description": "Controls the unit size used for pricing weighed items. (Bank 1, digit 10).",
+          "options": {
+            "0": "0 — Single price base lb or kg",
+            "1": "1 — Single price base 1/4 lb or 100 g",
+            "2": "2 — Dual price base lb or kg",
+            "3": "3 — Dual price base 1/4 lb or 100 g"
+          }
+        },
+        "b1_pm": {
+          "label": "Printer Mode",
+          "description": "Determines whether the printer operates in receipt and/or label mode. (Bank 1, digit 11).",
+          "options": {
+            "0": "0 — No printer fitted",
+            "1": "1 — Receipt printer only",
+            "2": "2 — Label printer only",
+            "3": "3 — Label and receipt printer"
+          }
+        },
+        "b1_dsm": {
+          "label": "Default Sales Mode",
+          "description": "Default selling mode of the scale. (Bank 1, digit 12).",
+          "options": {
+            "0": "0 — Manual price mode, weighing",
+            "1": "1 — PLU mode, weighing",
+            "2": "2 — Manual price mode, non-weighing",
+            "3": "3 — PLU mode, non-weighing"
+          }
+        },
+        "b1_afm": {
+          "label": "Add Function Mode",
+          "description": "Describes the behavior of the Add/accumulate function on the scale. (Bank 1, digit 13).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Print label per transaction + total label",
+            "2": "2 — Print total label only",
+            "3": "3 — Print final receipt only",
+            "4": "4 — Print label per transaction + final receipt"
+          }
+        },
+        "b1_dtf": {
+          "label": "Date Format",
+          "description": "Controls how dates are printed (alphabetic month vs. numeric and separator). (Bank 1, digit 14).",
+          "options": {
+            "0": "0 — Alpha with '-' separator",
+            "1": "1 — Numeric with '-' separator",
+            "2": "2 — Alpha with '.' separator",
+            "3": "3 — Numeric with '.' separator"
+          }
+        },
+        "b1_dor": {
+          "label": "Date Order",
+          "description": "Order of year, month, and day when printing dates. (Bank 1, digit 15).",
+          "options": {
+            "0": "0 — YYMMDD",
+            "3": "3 — MMDDYY",
+            "5": "5 — DDMMYY",
+            "6": "6 — YYYYMMDD",
+            "B": "B — DDMMYYYY",
+            "C": "C — MMDDYYYY"
+          }
+        },
+        "b1_mtsn": {
+          "label": "Max Transaction Sequence Number",
+          "description": "Maximum value for the transaction sequence number used to create unique receipt IDs. (Bank 1, digit 16).",
+          "options": {
+            "0": "0 — 999999",
+            "1": "1 — 99999",
+            "2": "2 — 9999",
+            "3": "3 — 999",
+            "4": "4 — 99",
+            "5": "5 — 9"
+          }
+        },
+        "b2_pfpf": {
+          "label": "Price Fields Print Format",
+          "description": "Determines digit length and leading zeros for unit and total price fields. (Bank 2, digit 1 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — 6-digit unit price, 6-digit total price, no leading zeros",
+            "1": "1 — 6-digit unit price, 6-digit total price, with leading zeros",
+            "2": "2 — 5-digit unit price, 6-digit total price, no leading zeros",
+            "3": "3 — 8-digit unit price, 8-digit total price, no leading zeros"
+          }
+        },
+        "b2_tlpr": {
+          "label": "Transaction Line Price Rounding",
+          "description": "Total price rounding applied to each receipt transaction line. (Bank 2, digit 2 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Round to 1",
+            "1": "1 — Round to 5",
+            "2": "2 — Round to 10",
+            "3": "3 — Round to 25",
+            "4": "4 — Round to 50",
+            "5": "5 — Round to 100"
+          }
+        },
+        "b2_dppf": {
+          "label": "Decimal Places Print Format",
+          "description": "Number of decimal places printed for unit and total price fields. (Bank 2, digit 3 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — 0 decimals",
+            "1": "1 — 1 decimal",
+            "2": "2 — 2 decimals",
+            "3": "3 — 3 decimals",
+            "4": "4 — 0 decimals in unit price, 1 in total",
+            "5": "5 — Thousands separators"
+          }
+        },
+        "b2_dpsy": {
+          "label": "Decimal Point Symbol",
+          "description": "Decimal point character used when printing prices. (Bank 2, digit 4 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Dot (.)",
+            "1": "1 — Comma (,)",
+            "2": "2 — Arabic inverted comma"
+          }
+        },
+        "b2_csy": {
+          "label": "Currency Symbol ID",
+          "description": "Reference ID for the currency symbol printed alongside amounts. (Bank 2, digits 5–6 — read-only in MXBusiness).",
+          "options": {
+            "10": "10 — Italian Lira L",
+            "11": "11 — Colombian Peso / Botswana Pula P",
+            "12": "12 — Swazi Lilangeni E",
+            "13": "13 — Papua New Guinea Kina K",
+            "14": "14 — Lesotho Loti M",
+            "15": "15 — Gambian Dalasi D",
+            "16": "16 — Malaysian Ringgit Rm",
+            "17": "17 — Honduran Lempira L",
+            "18": "18 — Mexican Peso N$",
+            "19": "19 — Portuguese Escudo Esc",
+            "20": "20 — Spanish Peseta Pta",
+            "21": "21 — Indonesian Rupiah Rp",
+            "22": "22 — Finnish Markka Mk",
+            "23": "23 — Greek Drachma",
+            "24": "24 — Saudi Riyal Sr",
+            "25": "25 — Polish Zloty",
+            "26": "26 — Czech Koruna",
+            "27": "27 — Slovak Koruna Sk",
+            "28": "28 — Danish Krone Kr",
+            "29": "29 — UAE Dirham Dhs",
+            "30": "30 — Korean Won",
+            "31": "31 — Thai Baht Bt",
+            "32": "32 — Spanish Peseta Pts",
+            "33": "33 — Estonian Kroon Eek",
+            "34": "34 — Lithuanian Litas Lt",
+            "35": "35 — Euro symbol €",
+            "36": "36 — Euro without symbol",
+            "37": "37 — Brazilian Real R$",
+            "38": "38 — Panamanian Balboa B",
+            "39": "39 — Unknown C",
+            "40": "40 — Guatemalan Quetzal Q",
+            "41": "41 — Turkish Lira Tl",
+            "42": "42 — Belgian Franc Bfr",
+            "43": "43 — Bahraini Dinar Bd",
+            "44": "44 — Egyptian Pound Le",
+            "45": "45 — Jordanian Dinar Jd",
+            "46": "46 — Kuwaiti Dinar Kd",
+            "47": "47 — Lebanese Pound Ll",
+            "48": "48 — Omani Rial Ro",
+            "49": "49 — Qatari Riyal Qr",
+            "50": "50 — Saudi Riyal Sr",
+            "51": "51 — Yemeni Rial Yr",
+            "52": "52 — Hungarian Forint Ft",
+            "53": "53 — Croatian Kuna Kn",
+            "54": "54 — Maltese Lira Lm",
+            "55": "55 — Kenyan Shilling Ksh",
+            "56": "56 — New Romanian Leu Ron",
+            "57": "57 — Old Romanian Leu Rol",
+            "58": "58 — Romanian Leu Lei",
+            "00": "00 — User defined",
+            "01": "01 — UK Pound Sterling £",
+            "02": "02 — Dollar $",
+            "03": "03 — South African Rand R",
+            "04": "04 — Franc F",
+            "05": "05 — Krone Kr",
+            "06": "06 — German Mark Dm",
+            "07": "07 — Austrian Schilling S",
+            "08": "08 — Swiss Franc Fr",
+            "09": "09 — Dutch Guilder F"
+          }
+        },
+        "b2_rtpr": {
+          "label": "Receipt Total Price Rounding",
+          "description": "Total price rounding applied to the entire receipt. (Bank 2, digit 7 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Round to 1",
+            "1": "1 — Round to 5",
+            "2": "2 — Round to 10",
+            "3": "3 — Round to 25",
+            "4": "4 — Round to 50",
+            "5": "5 — Round to 100"
+          }
+        },
+        "b2_sdy": {
+          "label": "Subtotal Display",
+          "description": "Determines whether the subtotal is shown on the scale display. (Bank 2, digit 8).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b2_sdt": {
+          "label": "Subtotal Display Time",
+          "description": "Duration before the subtotal display times out. (Bank 2, digit 9).",
+          "options": {
+            "0": "0 — Subtotal timeout 1 sec",
+            "1": "1 — Subtotal timeout 2 sec",
+            "2": "2 — Subtotal timeout 3 sec",
+            "3": "3 — Subtotal timeout 4 sec",
+            "4": "4 — Subtotal timeout 5 sec"
+          }
+        },
+        "b2_phm": {
+          "label": "Printhead Monitor",
+          "description": "Determines whether and how printhead dot resistance is monitored. (Bank 2, digit 10).",
+          "options": {
+            "0": "0 — Dot monitor off, dot saver off",
+            "1": "1 — Dot monitor on, dot saver off, 30 min interval",
+            "2": "2 — Dot monitor on, dot saver off, 4 hour interval",
+            "3": "3 — Dot monitor on, dot saver on, 30 min interval",
+            "4": "4 — Dot monitor on, dot saver on, 4 hour interval"
+          }
+        },
+        "b2_td1": {
+          "label": "Date & Time Print Field 1",
+          "description": "Determines whether the time is printed in the Date 1 print field. (Bank 2, digit 11).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b2_lzs": {
+          "label": "Leading Zero Suppression",
+          "description": "Determines whether leading zeros are suppressed when printing. (Bank 2, digit 12).",
+          "options": {
+            "0": "0 — Do not suppress leading zeros",
+            "1": "1 — Suppress leading zeros"
+          }
+        },
+        "b2_pbs": {
+          "label": "Printed Boxes",
+          "description": "Determines whether box fields are printed on labels. (Bank 2, digit 13).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b2_osfm": {
+          "label": "One-Shot Function Mode",
+          "description": "Determines whether the scale stays in refund/return mode after performing one refund operation. (Bank 2, digit 14).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b2_dws": {
+          "label": "Dynamic Window Filter",
+          "description": "Dynamic window filter setting. (Bank 2, digit 15 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — 1 Div",
+            "2": "2 — 2 Divs",
+            "3": "3 — 3 Divs",
+            "4": "4 — 4 Divs",
+            "5": "5 — 5 Divs"
+          }
+        },
+        "b2_d16": {
+          "label": "Reserved Bank 2 (d16)",
+          "description": "Reserved / unused digit on XS Series. (Bank 2, digit 16)."
+        },
+        "b3_br": {
+          "label": "Balance Range",
+          "description": "Range within scale capacity where the operator can zero/balance the pan. (Bank 3, digit 1 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — 4%",
+            "1": "1 — 10%"
+          }
+        },
+        "b3_bapu": {
+          "label": "Balance at Power-Up",
+          "description": "Determines whether the scale auto-balances on startup. (Bank 3, digit 2 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_lsbz": {
+          "label": "Auto-Balance Below Zero",
+          "description": "Enables automatic zeroing when weight is stable and slightly below zero. (Bank 3, digit 3 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_rzt": {
+          "label": "Zero Tracking Reduction",
+          "description": "Controls whether gradual zero-reference tracking is permitted by weights & measures rules. (Bank 3, digit 4 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_rtm": {
+          "label": "Retain Tare Mode",
+          "description": "Specifies whether the scale retains tare after each weighing operation. (Bank 3, digit 5).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_mtc": {
+          "label": "Manual Tare Cancel",
+          "description": "Determines which keys can cancel a manual tare weight. (Bank 3, digit 6 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — None",
+            "1": "1 — Tare key",
+            "2": "2 — Zero key",
+            "3": "3 — Zero and Tare keys"
+          }
+        },
+        "b3_pino": {
+          "label": "Price Lock / NTEP Operation",
+          "description": "Determines when a transaction can be completed based on tare rules. (Bank 3, digit 7 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Price/tare lock",
+            "2": "2 — NTEP operation"
+          }
+        },
+        "b3_fko": {
+          "label": "Fix Key Option",
+          "description": "Determines the behavior of the FIX key. (Bank 3, digit 8).",
+          "options": {
+            "0": "0 — Fix unit price and tare",
+            "1": "1 — Fix tare only"
+          }
+        },
+        "b3_ocd": {
+          "label": "Open Cash Drawer on Zero Total",
+          "description": "Determines whether a connected cash drawer opens when the total price is zero. (Bank 3, digit 9).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_p1p2": {
+          "label": "Swap Price 1 / Price 2 Position",
+          "description": "Used for Euro conversion: swaps Price 1 and Price 2 display positions so the primary currency appears first. (Bank 3, digit 10).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_rtcs": {
+          "label": "Receipt Total Currency Symbol",
+          "description": "Determines whether the currency symbol is printed next to the receipt total. (Bank 3, digit 11 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_mpw": {
+          "label": "Minimum Pre-pack Weight",
+          "description": "Minimum weight allowed when operating in pre-pack mode. (Bank 3, digit 12 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — 1 Division",
+            "1": "1 — 20 Divisions"
+          }
+        },
+        "b3_pat": {
+          "label": "Pre-pack Allows Tares",
+          "description": "Determines whether tares are permitted in pre-pack mode. (Bank 3, digit 13 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_tpz": {
+          "label": "Triple Zero Key",
+          "description": "Determines whether the triple-zero (000) key is enabled. (Bank 3, digit 14).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b3_tsm": {
+          "label": "Tax System Mode",
+          "description": "Describes whether prices printed on labels/receipts are tax-inclusive or tax-exclusive. (Bank 3, digit 15).",
+          "options": {
+            "0": "0 — Inclusive",
+            "1": "1 — Exclusive",
+            "2": "2 — PoS inclusive only",
+            "3": "3 — PoS exclusive only"
+          }
+        },
+        "b3_trid": {
+          "label": "Tax Reference in PLU Description",
+          "description": "Determines whether the tax reference number is printed in the PLU description. (Bank 3, digit 16).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b4_lnr": {
+          "label": "Language Number Reference",
+          "description": "Numeric reference to the scale's built-in language table. (Bank 4, digits 1–2).",
+          "options": {
+            "10": "10 — Portuguese",
+            "11": "11 — Finnish",
+            "12": "12 — Norwegian",
+            "13": "13 — Turkish",
+            "14": "14 — Greek",
+            "15": "15 — Croatian",
+            "16": "16 — Hungarian",
+            "17": "17 — Swedish",
+            "18": "18 — Arabic",
+            "19": "19 — English (US)",
+            "20": "20 — Romanian",
+            "21": "21 — Estonian",
+            "22": "22 — Bulgarian",
+            "23": "23 — Russian",
+            "24": "24 — Ukrainian",
+            "25": "25 — English (AR)",
+            "26": "26 — Hebrew",
+            "00": "00 — English (UK)",
+            "01": "01 — Spanish",
+            "02": "02 — South Africa",
+            "03": "03 — French",
+            "04": "04 — German",
+            "05": "05 — Italian",
+            "06": "06 — Dutch",
+            "07": "07 — Danish",
+            "08": "08 — Polish",
+            "09": "09 — Czech"
+          }
+        },
+        "b4_klsm": {
+          "label": "Key Layout — Sales Mode",
+          "description": "Machine setting indicating the keyboard layout in Sales mode. (Bank 4, digit 3).",
+          "options": {
+            "6": "6 — XS"
+          }
+        },
+        "b4_klmm": {
+          "label": "Key Layout — Manager Mode",
+          "description": "Machine setting indicating the keyboard layout in Manager mode. (Bank 4, digit 4).",
+          "options": {
+            "K": "K — XS ABCDEF",
+            "L": "L — XS Turkish",
+            "M": "M — XS Greek",
+            "N": "N — Hebrew",
+            "O": "O — XS Cyrillic",
+            "P": "P — XS Arabic"
+          }
+        },
+        "b4_ras": {
+          "label": "Receipt Algorithm",
+          "description": "Determines which algorithm is used to calculate receipts. (Bank 4, digit 5 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Count + price items only, multiple items",
+            "1": "1 — All prices, multiple items",
+            "2": "2 — Count + price items only, multiple items",
+            "3": "3 — All prices, multiple items",
+            "4": "4 — Same as option 2"
+          }
+        },
+        "b4_rfs": {
+          "label": "Receipt Formats",
+          "description": "Determines the format of receipts printed by the scale. (Bank 4, digit 6 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Italian format, including tare weight",
+            "1": "1 — 1-line",
+            "2": "2 — Like 1 except 3-line",
+            "3": "3 — 1-line symbol line",
+            "4": "4 — Symbols for each transaction",
+            "5": "5 — Like 2 replacing 'X' & 'items' with '@' & 'Un'",
+            "6": "6 — Like 5 with narrower description area",
+            "7": "7 — Multiple weight-price line headers"
+          }
+        },
+        "b4_rfc": {
+          "label": "Receipt Format — Condensed",
+          "description": "Determines whether receipts are printed using as little paper as possible. (Bank 4, digit 7).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b4_cc": {
+          "label": "Change Calculation",
+          "description": "Defines whether the scale calculates change due on cash transactions. (Bank 4, digit 8).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b4_dep": {
+          "label": "Direct Entry to Pre-pack",
+          "description": "Defines whether the FIX key allows the operator to enter pre-pack mode directly. (Bank 4, digit 9).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b4_nwms": {
+          "label": "Nominal Weight Measurement System",
+          "description": "Nominal weight unit system (on XM, 0 means undefined). (Bank 4, digit 10 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — kg",
+            "1": "1 — lb",
+            "2": "2 — g",
+            "3": "3 — oz",
+            "4": "4 — oz & lb/oz"
+          }
+        },
+        "b4_usatp": {
+          "label": "USA Total Price Legend",
+          "description": "Defines whether a total price legend is printed when language reference is 19 = English (US). (Bank 4, digit 11 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Enabled"
+          }
+        },
+        "b4_bca": {
+          "label": "Back-Calculation Algorithm",
+          "description": "Determines which back-calculation algorithm is used for unit prices. (Bank 4, digit 12 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Disabled",
+            "1": "1 — Use net weight (per 100 g)",
+            "2": "2 — Use actual weight (Danish)",
+            "3": "3 — Use net weight (per kg)",
+            "4": "4 — Determined by product type"
+          }
+        },
+        "b4_cre": {
+          "label": "Country Reference",
+          "description": "Country / region code for metrological rules and commercial formats. (Bank 4, digits 13–14).",
+          "options": {
+            "10": "10 — Portugal",
+            "11": "11 — Finland",
+            "12": "12 — Norway",
+            "13": "13 — Turkey",
+            "14": "14 — Greece",
+            "15": "15 — Croatia",
+            "16": "16 — Hungary",
+            "17": "17 — Sweden",
+            "18": "18 — Saudi Arabia",
+            "19": "19 — General Export",
+            "20": "20 — Indonesia",
+            "21": "21 — Australia",
+            "22": "22 — New Zealand",
+            "23": "23 — USA",
+            "24": "24 — Ireland",
+            "25": "25 — United Arab Emirates",
+            "26": "26 — Canada",
+            "27": "27 — Malaysia",
+            "28": "28 — Zimbabwe",
+            "29": "29 — Lithuania",
+            "30": "30 — Estonia",
+            "31": "31 — Egypt",
+            "32": "32 — Mexico",
+            "33": "33 — Panama",
+            "34": "34 — Belgium",
+            "35": "35 — Switzerland",
+            "36": "36 — Austria",
+            "37": "37 — Tunisia",
+            "38": "38 — Romania",
+            "39": "39 — Bulgaria",
+            "40": "40 — Russia",
+            "41": "41 — Ukraine",
+            "42": "42 — Israel",
+            "00": "00 — UK",
+            "01": "01 — Spain",
+            "02": "02 — South Africa",
+            "03": "03 — France",
+            "04": "04 — Germany",
+            "05": "05 — Italy",
+            "06": "06 — Netherlands",
+            "07": "07 — Denmark",
+            "08": "08 — Poland",
+            "09": "09 — Czech Republic"
+          }
+        },
+        "b4_fsa": {
+          "label": "Frequent Shopper Algorithm",
+          "description": "Algorithm used to calculate price when selling an item under a frequent shopper promotion. (Bank 4, digit 15 — read-only in MXBusiness).",
+          "options": {
+            "0": "0 — Calculate price from printed weight",
+            "1": "1 — Calculate price from pre-calculated weight",
+            "2": "2 — Calculate price from saved pre-calculated weight",
+            "3": "3 — Frequent shopper pricing scheme 3"
+          }
+        },
+        "b4_ndt": {
+          "label": "Numeric Display Type",
+          "description": "Numeric display numeral style. (Bank 4, digit 16).",
+          "options": {
+            "0": "0 — Western (English)",
+            "1": "1 — Hindi"
+          }
+        }
+      }
     }
   }
 }

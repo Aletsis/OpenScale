@@ -1889,7 +1889,7 @@ export function App() {
             onClick={() => setActiveTab("masterTables")}
           >
             <Layers className="h-4 w-4" />
-            Master Tables
+            {t("nav.masterTables")}
           </Button>
           <Button
             variant={activeTab === "reports" ? "default" : "ghost"}
@@ -1913,7 +1913,7 @@ export function App() {
             onClick={() => setActiveTab("barcodes")}
           >
             <Barcode className="h-4 w-4" />
-            Códigos de Barras
+            {t("nav.barcodes")}
           </Button>
           <Button
             variant={activeTab === "labels" ? "default" : "ghost"}
@@ -1921,7 +1921,7 @@ export function App() {
             onClick={() => setActiveTab("labels")}
           >
             <FileCode2 className="h-4 w-4" />
-            Label Formats
+            {t("nav.labels")}
           </Button>
           <Button
             variant={activeTab === "keyboards" ? "default" : "ghost"}
@@ -2069,7 +2069,7 @@ export function App() {
 
           {activeTab === "masterTables" && (
             <>
-              <h2 className="text-xl font-semibold tracking-tight">Master Tables</h2>
+              <h2 className="text-xl font-semibold tracking-tight">{t("nav.masterTables")}</h2>
               <MasterTablesView
                 scales={scales}
                 onStatus={(message) => toast({ variant: "info", message })}
@@ -2099,9 +2099,7 @@ export function App() {
 
           {activeTab === "barcodes" && (
             <>
-              <h2 className="text-xl font-semibold tracking-tight">
-                Editor y Visor de Códigos de Barras (BID 1..32)
-              </h2>
+              <h2 className="text-xl font-semibold tracking-tight">{t("barcodes.pageTitle")}</h2>
               <BarcodeEditorView
                 branches={branches}
                 scales={scales}
@@ -2143,9 +2141,7 @@ export function App() {
 
           {activeTab === "settings" && (
             <>
-              <h2 className="text-xl font-semibold tracking-tight">
-                Configuración Global de Básculas y Aplicación
-              </h2>
+              <h2 className="text-xl font-semibold tracking-tight">{t("settings.pageTitle")}</h2>
               <ScaleSettingsView
                 scales={scales}
                 branches={branches}

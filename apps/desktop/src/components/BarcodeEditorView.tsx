@@ -46,6 +46,7 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
@@ -57,60 +58,34 @@ const DEFAULT_OPERATOR_DEF: XsBarcodeFormatDef = {
   template: "2NNAAAAWWWWWC",
 };
 
-const BLOCK_KIND_OPTIONS: Array<{ value: BarcodeBlockKind; label: string; color: string }> = [
-  { value: "fixed", label: "Prefijo fijo", color: "#475569" },
-  { value: "op_name", label: "Nombre Operador (Nómina)", color: "#9333ea" },
-  ...BARCODE_TEMPLATE_TOKENS.map((t) => ({
-    value: t.token as BarcodeBlockKind,
-    label: t.label,
-    color: t.color,
+const BLOCK_KIND_OPTIONS: Array<{ value: BarcodeBlockKind; color: string }> = [
+  { value: "fixed", color: "#475569" },
+  { value: "op_name", color: "#9333ea" },
+  ...BARCODE_TEMPLATE_TOKENS.map((tok) => ({
+    value: tok.token as BarcodeBlockKind,
+    color: tok.color,
   })),
-  { value: "custom", label: "Personalizado", color: "#64748b" },
+  { value: "custom", color: "#64748b" },
 ];
 
 const QUICK_ADD_BLOCKS: Array<{
-  label: string;
+  labelKey: "prefix" | "plu" | "weight" | "price" | "opPayroll" | "opId" | "checksum";
   kind: BarcodeBlockKind;
   token: string;
   length: number;
   color: string;
 }> = [
-  { label: "Prefijo", kind: "fixed", token: "2", length: 1, color: "#475569" },
-  { label: "PLU", kind: "A", token: "A", length: 6, color: "#2563eb" },
-  { label: "Peso", kind: "W", token: "W", length: 5, color: "#059669" },
-  { label: "Precio", kind: "P", token: "P", length: 5, color: "#d97706" },
-  { label: "Nómina Operador", kind: "op_name", token: "%%+3.2%%", length: 4, color: "#9333ea" },
-  { label: "ID Operador", kind: "N", token: "N", length: 2, color: "#7c3aed" },
-  { label: "Checksum", kind: "C", token: "C", length: 1, color: "#dc2626" },
+  { labelKey: "prefix", kind: "fixed", token: "2", length: 1, color: "#475569" },
+  { labelKey: "plu", kind: "A", token: "A", length: 6, color: "#2563eb" },
+  { labelKey: "weight", kind: "W", token: "W", length: 5, color: "#059669" },
+  { labelKey: "price", kind: "P", token: "P", length: 5, color: "#d97706" },
+  { labelKey: "opPayroll", kind: "op_name", token: "%%+3.2%%", length: 4, color: "#9333ea" },
+  { labelKey: "opId", kind: "N", token: "N", length: 2, color: "#7c3aed" },
+  { labelKey: "checksum", kind: "C", token: "C", length: 1, color: "#dc2626" },
 ];
 
 function blockColor(kind: BarcodeBlockKind): string {
   return BLOCK_KIND_OPTIONS.find((opt) => opt.value === kind)?.color ?? "#64748b";
-}
-
-function tokenLabel(token: string): string {
-  if (/^\d+$/.test(token)) {
-    return "Prefijo";
-  }
-  if (token === "OP.NOM") {
-    return "Nómina Operador";
-  }
-  if (token === "OP.ID") {
-    return "ID Operador";
-  }
-  if (token === "PLU") {
-    return "PLU";
-  }
-  if (token === "PESO") {
-    return "Peso";
-  }
-  if (token === "PRECIO") {
-    return "Precio Total";
-  }
-  if (token === "CHK") {
-    return "Checksum";
-  }
-  return BARCODE_TEMPLATE_TOKENS.find((t) => t.token === token)?.label ?? `Token ${token}`;
 }
 
 interface BarcodeEditorViewProps {
@@ -121,8 +96,38 @@ interface BarcodeEditorViewProps {
 }
 
 export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeEditorViewProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const xsScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xs"), [scales]);
+
+  const tokenLabel = (token: string): string => {
+    if (/^\d+$/.test(token)) {
+      return t("barcodes.tokenLabels.prefix");
+    }
+    if (token === "OP.NOM") {
+      return t("barcodes.tokenLabels.opPayroll");
+    }
+    if (token === "OP.ID") {
+      return t("barcodes.tokenLabels.opId");
+    }
+    if (token === "PLU") {
+      return t("barcodes.tokenLabels.plu");
+    }
+    if (token === "PESO") {
+      return t("barcodes.tokenLabels.weight");
+    }
+    if (token === "PRECIO") {
+      return t("barcodes.tokenLabels.price");
+    }
+    if (token === "CHK") {
+      return t("barcodes.tokenLabels.checksum");
+    }
+    const known = BARCODE_TEMPLATE_TOKENS.find((tok) => tok.token === token);
+    if (known) {
+      return t(`barcodes.blockKinds.${known.token}`);
+    }
+    return t("barcodes.tokenLabels.fallback", { token });
+  };
 
   // Reference scale for reading existing BIDs
   const [readScaleId, setReadScaleId] = useState<string>(xsScales[0]?.id ?? "");
@@ -133,7 +138,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   // Editor state (defaults to 2NNAAAAWWWWWC in EAN-13)
   const [bid, setBid] = useState<number>(1);
-  const [name, setName] = useState<string>("Operador (ID) + PLU + Peso (EAN-13)");
+  const [name, setName] = useState<string>(() => t("barcodes.defaultFormatName"));
   const [def, setDef] = useState<XsBarcodeFormatDef>(DEFAULT_OPERATOR_DEF);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
@@ -332,12 +337,13 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
   };
 
   const applyPreset = (preset: BarcodePreset) => {
+    const presetName = t(`barcodes.presets.${preset.id}.name`, { defaultValue: preset.name });
     setDef({
       ...preset.def,
       mx_definition: xsTemplateToMxDefinition(preset.def.template),
     });
-    setName(preset.name);
-    onStatus(`Plantilla "${preset.name}" cargada en el constructor.`);
+    setName(presetName);
+    onStatus(t("barcodes.messages.presetLoaded", { name: presetName }));
   };
 
   const selectFormat = (fmt: BarcodeFormat) => {
@@ -358,7 +364,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     }
     setEditingId(null);
     setBid(nextBid);
-    setName(`Código #${nextBid} (Nómina + PLU + Peso)`);
+    setName(t("barcodes.newFormatName", { bid: nextBid }));
     setDef(DEFAULT_OPERATOR_DEF);
   };
 
@@ -375,9 +381,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
       if (items[0]) {
         selectFormat(items[0]);
       }
-      onStatus(`Se leyeron ${items.length} formato(s) de código de barras de la báscula.`);
+      onStatus(t("barcodes.messages.readSuccess", { count: items.length }));
     } catch (err) {
-      onStatus(`Error al leer códigos de barras: ${String(err)}`);
+      onStatus(t("barcodes.messages.readError", { error: String(err) }));
     } finally {
       setIsLoadingScale(false);
     }
@@ -393,7 +399,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     return {
       id: editingId ?? crypto.randomUUID(),
       bid: Math.max(1, Math.min(32, bid)),
-      name: name.trim() || `Barcode ${bid}`,
+      name: name.trim() || t("barcodes.fallbackName", { bid }),
       definition_json: JSON.stringify(fullDef),
       meta: {
         store_id: DEFAULT_STORE_ID,
@@ -411,9 +417,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
       await invoke("upsert_barcode_format", { fmt: payload });
       await queryClient.invalidateQueries({ queryKey: ["barcode_formats"] });
       setEditingId(payload.id);
-      onStatus(`Formato BID ${payload.bid} guardado en catálogo local.`);
+      onStatus(t("barcodes.messages.savedLocal", { bid: payload.bid }));
     } catch (err) {
-      onStatus(`Error al guardar BID: ${String(err)}`);
+      onStatus(t("barcodes.messages.saveError", { error: String(err) }));
     } finally {
       setIsSaving(false);
     }
@@ -427,7 +433,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   const handleDeployToScales = async () => {
     if (selectedScaleIds.length === 0) {
-      onStatus("Selecciona al menos una báscula XS para configurar.");
+      onStatus(t("barcodes.messages.selectScaleRequired"));
       return;
     }
     setIsDeploying(true);
@@ -454,12 +460,18 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
         });
       }
       onStatus(
-        `BID ${report.bid} configurado en ${report.succeeded}/${report.total_scales} báscula(s)${
-          report.failed > 0 ? ` (${report.failed} con error)` : ""
-        }.`,
+        t("barcodes.messages.deployResult", {
+          bid: report.bid,
+          succeeded: report.succeeded,
+          total: report.total_scales,
+          failedPart:
+            report.failed > 0
+              ? t("barcodes.messages.deployFailedPart", { failed: report.failed })
+              : "",
+        }),
       );
     } catch (err) {
-      onStatus(`Error al configurar código de barras: ${String(err)}`);
+      onStatus(t("barcodes.messages.deployError", { error: String(err) }));
     } finally {
       setIsDeploying(false);
     }
@@ -475,9 +487,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
             value={readScaleId}
             onChange={(ev) => setReadScaleId(ev.target.value)}
             className="rounded border border-border bg-background px-2 py-1 text-sm"
-            aria-label="Báscula de referencia para lectura"
+            aria-label={t("barcodes.toolbar.readScaleAria")}
           >
-            <option value="">Solo catálogo local</option>
+            <option value="">{t("barcodes.toolbar.localOnly")}</option>
             {xsScales.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.ip_address})
@@ -495,10 +507,10 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            Leer de báscula
+            {t("barcodes.toolbar.readFromScale")}
           </Button>
           <Button size="sm" variant="outline" onClick={handleNew}>
-            <Plus className="h-3.5 w-3.5" /> Nuevo BID
+            <Plus className="h-3.5 w-3.5" /> {t("barcodes.toolbar.newBid")}
           </Button>
         </div>
 
@@ -509,7 +521,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
             disabled={isSaving || isDeploying}
             onClick={() => void handleSaveLocal()}
           >
-            <Save className="h-3.5 w-3.5" /> Guardar local
+            <Save className="h-3.5 w-3.5" /> {t("barcodes.toolbar.saveLocal")}
           </Button>
         </div>
       </div>
@@ -517,7 +529,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
       {/* Quick Presets */}
       <div className="space-y-2 rounded-md border border-border bg-card p-3">
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          <Sparkles className="h-3.5 w-3.5 text-primary" /> Plantillas listas para usar
+          <Sparkles className="h-3.5 w-3.5 text-primary" /> {t("barcodes.presetsSection")}
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {BARCODE_PRESETS.map((preset) => {
@@ -533,9 +545,13 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                     : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
                 }`}
               >
-                <span className="text-xs font-semibold text-foreground">{preset.name}</span>
+                <span className="text-xs font-semibold text-foreground">
+                  {t(`barcodes.presets.${preset.id}.name`, { defaultValue: preset.name })}
+                </span>
                 <span className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                  {preset.description}
+                  {t(`barcodes.presets.${preset.id}.description`, {
+                    defaultValue: preset.description,
+                  })}
                 </span>
               </button>
             );
@@ -548,16 +564,18 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
         <div className="space-y-2 rounded-md border border-border bg-card p-3 lg:col-span-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Formatos (BID 1..32)
+              {t("barcodes.list.title")}
             </h3>
             <Badge variant={scaleFormats !== null ? "success" : "default"}>
-              {scaleFormats !== null ? "Báscula" : "Local"}
+              {scaleFormats !== null
+                ? t("barcodes.list.sourceScale")
+                : t("barcodes.list.sourceLocal")}
             </Badge>
           </div>
           <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-1">
             {displayedFormats.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
-                Sin formatos cargados. Lee de una báscula o crea uno nuevo.
+                {t("barcodes.list.empty")}
               </p>
             ) : (
               displayedFormats.map((fmt) => {
@@ -600,7 +618,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
           <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">Formato (BID)</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("barcodes.fields.bid")}
+                </span>
                 <input
                   type="number"
                   min={1}
@@ -614,7 +634,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
               </label>
               <label className="flex flex-col gap-1 sm:col-span-3">
                 <span className="text-xs font-medium text-muted-foreground">
-                  Nombre descriptivo
+                  {t("barcodes.fields.name")}
                 </span>
                 <input
                   type="text"
@@ -624,7 +644,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-xs font-medium text-muted-foreground">Tipo de código</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("barcodes.fields.symbology")}
+                </span>
                 <select
                   value={def.bt}
                   onChange={(ev) => setDef({ ...def, bt: Number(ev.target.value) })}
@@ -644,17 +666,19 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Estructura del código
+                    {t("barcodes.builder.title")}
                   </span>
                   <Badge variant={resolved.warnings.length > 0 ? "warning" : "success"}>
-                    {resolved.code.length} dígitos
+                    {t("barcodes.builder.digitsBadge", { count: resolved.code.length })}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-1 text-[11px] text-muted-foreground">Agregar:</span>
+                  <span className="mr-1 text-[11px] text-muted-foreground">
+                    {t("barcodes.builder.addLabel")}
+                  </span>
                   {QUICK_ADD_BLOCKS.map((item) => (
                     <button
-                      key={item.label}
+                      key={item.labelKey}
                       type="button"
                       onClick={() => handleQuickAddBlock(item)}
                       className="flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium transition-colors hover:border-primary hover:bg-primary/5"
@@ -663,7 +687,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                         className="inline-block h-2 w-2 rounded-full"
                         style={{ backgroundColor: item.color }}
                       />
-                      <span>+ {item.label}</span>
+                      <span>+ {t(`barcodes.quickAdd.${item.labelKey}`)}</span>
                     </button>
                   ))}
                 </div>
@@ -671,7 +695,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
               {blocks.length === 0 ? (
                 <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                  Agrega campos arriba o elige una plantilla lista para comenzar.
+                  {t("barcodes.builder.empty")}
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
@@ -694,7 +718,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                           >
                             {BLOCK_KIND_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
-                                {opt.label}
+                                {t(`barcodes.blockKinds.${opt.value}`)}
                               </option>
                             ))}
                           </select>
@@ -704,7 +728,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                               disabled={idx === 0}
                               onClick={() => handleMoveBlock(idx, -1)}
                               className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
-                              title="Mover a la izquierda"
+                              title={t("barcodes.builder.moveLeft")}
+                              aria-label={t("barcodes.builder.moveLeft")}
                             >
                               <ArrowLeft className="h-3 w-3" />
                             </button>
@@ -713,7 +738,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                               disabled={idx === blocks.length - 1}
                               onClick={() => handleMoveBlock(idx, 1)}
                               className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
-                              title="Mover a la derecha"
+                              title={t("barcodes.builder.moveRight")}
+                              aria-label={t("barcodes.builder.moveRight")}
                             >
                               <ArrowRight className="h-3 w-3" />
                             </button>
@@ -721,7 +747,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                               type="button"
                               onClick={() => handleRemoveBlock(idx)}
                               className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                              title="Eliminar bloque"
+                              title={t("barcodes.builder.removeBlock")}
+                              aria-label={t("barcodes.builder.removeBlock")}
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -731,7 +758,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                         <div className="flex items-center gap-1.5 text-xs">
                           {blk.kind === "fixed" ? (
                             <label className="flex items-center gap-1">
-                              <span className="text-[11px] text-muted-foreground">Valor:</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {t("barcodes.builder.valueLabel")}
+                              </span>
                               <input
                                 type="text"
                                 value={blk.token}
@@ -742,7 +771,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                             </label>
                           ) : blk.kind === "op_name" ? (
                             <label className="flex items-center gap-1.5">
-                              <span className="text-[11px] text-muted-foreground">Código XS:</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {t("barcodes.builder.xsCodeLabel")}
+                              </span>
                               <select
                                 value={blk.token}
                                 onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
@@ -763,7 +794,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                             <>
                               {blk.kind === "custom" && (
                                 <label className="flex items-center gap-1">
-                                  <span className="text-[11px] text-muted-foreground">Letra:</span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {t("barcodes.builder.letterLabel")}
+                                  </span>
                                   <input
                                     type="text"
                                     maxLength={1}
@@ -774,7 +807,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                                 </label>
                               )}
                               <label className="flex items-center gap-1">
-                                <span className="text-[11px] text-muted-foreground">Dígitos:</span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t("barcodes.builder.digitsLabel")}
+                                </span>
                                 <input
                                   type="number"
                                   min={1}
@@ -814,8 +849,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    Formato válido para <strong>{resolved.symbology}</strong> (
-                    {resolved.code.length} dígitos).
+                    {t("barcodes.builder.validPrefix")} <strong>{resolved.symbology}</strong>{" "}
+                    {t("barcodes.builder.validSuffix", { count: resolved.code.length })}
                   </span>
                 </div>
               )}
@@ -833,7 +868,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                     <ChevronRight className="h-3.5 w-3.5" />
                   )}
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>Opciones avanzadas (BFD directo, categoría y divisor)</span>
+                  <span>{t("barcodes.advanced.toggle")}</span>
                   <span className="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
                     {def.template}
                   </span>
@@ -844,7 +879,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-muted-foreground">
-                          Categoría de impresión (BMC)
+                          {t("barcodes.advanced.category")}
                         </span>
                         <select
                           value={def.bmc}
@@ -853,23 +888,25 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                         >
                           {BARCODE_CATEGORIES.map((c) => (
                             <option key={c.value} value={c.value}>
-                              {c.label}
+                              {t(`barcodes.advanced.categories.${c.value}`, {
+                                defaultValue: c.label,
+                              })}
                             </option>
                           ))}
                         </select>
                       </label>
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-muted-foreground">
-                          Divisor de precio (BPD)
+                          {t("barcodes.advanced.priceDivisor")}
                         </span>
                         <select
                           value={def.bpd}
                           onChange={(ev) => setDef({ ...def, bpd: Number(ev.target.value) })}
                           className="rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
                         >
-                          <option value={1}>1 (centavos)</option>
-                          <option value={10}>10 (décimas)</option>
-                          <option value={100}>100 (enteros)</option>
+                          <option value={1}>{t("barcodes.advanced.bpd1")}</option>
+                          <option value={10}>{t("barcodes.advanced.bpd10")}</option>
+                          <option value={100}>{t("barcodes.advanced.bpd100")}</option>
                         </select>
                       </label>
                     </div>
@@ -877,7 +914,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                     <div className="space-y-3">
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-muted-foreground">
-                          Formato sencillo (enviado a la báscula XS)
+                          {t("barcodes.advanced.simpleFormat")}
                         </span>
                         <input
                           type="text"
@@ -900,7 +937,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
                       <label className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-muted-foreground">
-                          Definición de código de barras (sintaxis MXBusiness)
+                          {t("barcodes.advanced.mxDefinition")}
                         </span>
                         <input
                           type="text"
@@ -921,9 +958,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                       <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                         <span>
-                          Al editar cualquiera de los dos campos se sincronizan automáticamente
-                          (como en MXBusiness). A la báscula XS siempre se envía el{" "}
-                          <strong>Formato sencillo</strong> compatible con su firmware.
+                          {t("barcodes.advanced.syncHintPrefix")}{" "}
+                          <strong>{t("barcodes.advanced.syncHintStrong")}</strong>{" "}
+                          {t("barcodes.advanced.syncHintSuffix")}
                         </span>
                       </div>
                     </div>
@@ -937,7 +974,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
           <div className="space-y-3 rounded-md border border-border bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold uppercase tracking-wide text-muted-foreground">
-                Visor en Vivo ({resolved.symbology})
+                {t("barcodes.preview.title", { symbology: resolved.symbology })}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {/* Operator Preview Selector */}
@@ -954,9 +991,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                       }
                     }}
                     className="max-w-[200px] rounded border border-border bg-background px-2 py-1 text-xs"
-                    aria-label="Operador de prueba"
+                    aria-label={t("barcodes.preview.operatorAria")}
                   >
-                    <option value="">Nómina manual…</option>
+                    <option value="">{t("barcodes.preview.manualPayroll")}</option>
                     {configuredOperators.map((op) => (
                       <option key={op.id} value={String(op.operator_id)}>
                         Op #{op.operator_id} · {op.payroll_number}
@@ -971,7 +1008,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                       onChange={(ev) => setSamplePayroll(ev.target.value)}
                       placeholder="0847"
                       className="w-20 rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-                      aria-label="Número de nómina de prueba"
+                      aria-label={t("barcodes.preview.payrollAria")}
                     />
                   )}
                 </div>
@@ -982,7 +1019,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                   onChange={(ev) => setPreviewPluId(ev.target.value)}
                   className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
                 >
-                  {plus.length === 0 && <option value="">PLU ejemplo ($70.00/kg)</option>}
+                  {plus.length === 0 && <option value="">{t("barcodes.preview.samplePlu")}</option>}
                   {plus.slice(0, 100).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)})
@@ -992,7 +1029,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
                 {/* Weight Input */}
                 <label className="flex items-center gap-1">
-                  <span className="text-muted-foreground">Peso (kg):</span>
+                  <span className="text-muted-foreground">{t("barcodes.preview.weightLabel")}</span>
                   <input
                     type="number"
                     step="0.05"
@@ -1013,7 +1050,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 className="h-28 w-full max-w-lg"
                 preserveAspectRatio="none"
                 role="img"
-                aria-label={`Código de barras ${resolved.code}`}
+                aria-label={t("barcodes.preview.svgAria", { code: resolved.code })}
               >
                 {svgLayout.bars.map((bar) => (
                   <rect key={bar.x} x={bar.x} y={0} width={bar.width} height={44} fill="#0f172a" />
@@ -1053,7 +1090,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-primary" />
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Configurar en Básculas XS
+                  {t("barcodes.deploy.title")}
                 </h3>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1061,14 +1098,16 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                   value={selectedBranchId}
                   onChange={(ev) => setSelectedBranchId(ev.target.value)}
                   className="rounded border border-border bg-background px-2.5 py-1 text-xs"
-                  aria-label="Filtrar básculas por sucursal"
+                  aria-label={t("barcodes.deploy.branchFilterAria")}
                 >
-                  <option value="all">Todas las básculas XS ({xsScales.length})</option>
+                  <option value="all">
+                    {t("barcodes.deploy.allXsScales", { count: xsScales.length })}
+                  </option>
                   {branches.map((b) => {
                     const count = xsScales.filter((s) => s.branch_id === b.id).length;
                     return (
                       <option key={b.id} value={b.id}>
-                        {b.name} ({count} XS)
+                        {t("barcodes.deploy.branchXsCount", { name: b.name, count })}
                       </option>
                     );
                   })}
@@ -1078,7 +1117,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                   onClick={() => setSelectedScaleIds(branchScales.map((s) => s.id))}
                   className="cursor-pointer text-xs text-primary hover:underline"
                 >
-                  Todas
+                  {t("barcodes.deploy.selectAll")}
                 </button>
                 <span className="text-xs text-muted-foreground">·</span>
                 <button
@@ -1086,14 +1125,14 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                   onClick={() => setSelectedScaleIds([])}
                   className="cursor-pointer text-xs text-muted-foreground hover:underline"
                 >
-                  Ninguna
+                  {t("barcodes.deploy.selectNone")}
                 </button>
               </div>
             </div>
 
             {branchScales.length === 0 ? (
               <p className="rounded border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
-                No hay básculas serie XS registradas en esta selección.
+                {t("barcodes.deploy.empty")}
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1135,8 +1174,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                   className="h-3.5 w-3.5 accent-primary"
                 />
                 <span>
-                  Usar <strong className="font-mono">BID {bid}</strong> como código de barras
-                  predeterminado en etiquetas
+                  {t("barcodes.deploy.setDefaultPrefix")}{" "}
+                  <strong className="font-mono">BID {bid}</strong>{" "}
+                  {t("barcodes.deploy.setDefaultSuffix")}
                 </span>
               </label>
 
@@ -1150,7 +1190,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                Configurar en {selectedScaleIds.length} báscula(s)
+                {t("barcodes.deploy.deployButton", { count: selectedScaleIds.length })}
               </Button>
             </div>
 
@@ -1158,12 +1198,16 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
               <div className="space-y-1.5 rounded-md border border-border bg-background p-3 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">
-                    Resultado de despliegue (BID {deployReport.bid})
+                    {t("barcodes.deploy.reportTitle", { bid: deployReport.bid })}
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <Badge variant="success">{deployReport.succeeded} exitosas</Badge>
+                    <Badge variant="success">
+                      {t("barcodes.deploy.succeededBadge", { count: deployReport.succeeded })}
+                    </Badge>
                     {deployReport.failed > 0 && (
-                      <Badge variant="danger">{deployReport.failed} con error</Badge>
+                      <Badge variant="danger">
+                        {t("barcodes.deploy.failedBadge", { count: deployReport.failed })}
+                      </Badge>
                     )}
                   </div>
                 </div>
@@ -1175,7 +1219,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                     >
                       <span className="font-medium">{r.scale_name}</span>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {r.format_written && <Badge variant="success">BID escrito</Badge>}
+                        {r.format_written && (
+                          <Badge variant="success">{t("barcodes.deploy.bidWritten")}</Badge>
+                        )}
                         {r.default_bid_updated && (
                           <Badge variant="default">BIDLD={deployReport.bid}</Badge>
                         )}

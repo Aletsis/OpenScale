@@ -441,7 +441,12 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     setSelectedSlots([]);
     const targetName = SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName;
     onStatus(
-      `Diseño convertido a ${targetName} (${pendingConversion.report.preservedCount} conservados, ${pendingConversion.report.mappedCount} mapeados, ${pendingConversion.report.droppedCount} omitidos).`,
+      t("labels.messages.converted", {
+        target: targetName,
+        preserved: pendingConversion.report.preservedCount,
+        mapped: pendingConversion.report.mappedCount,
+        dropped: pendingConversion.report.droppedCount,
+      }),
     );
     setPendingConversion(null);
   };
@@ -472,7 +477,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     }
     const nextUrl = URL.createObjectURL(file);
     setTracingImageUrl(nextUrl);
-    onStatus(`Imagen de calco cargada: ${file.name}`);
+    onStatus(t("labels.messages.tracingLoaded", { name: file.name }));
     ev.target.value = "";
   };
 
@@ -532,7 +537,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const handleDuplicateField = (field: LabelFieldModel) => {
     const nextSlot = findNextFreeSlot(label.fields);
     if (nextSlot === null) {
-      onStatus(`Límite alcanzado: máximo ${LABEL_MAX_SLOTS} campos por etiqueta XS.`);
+      onStatus(t("labels.messages.maxSlots", { max: LABEL_MAX_SLOTS }));
       return;
     }
     const maxX = mmToTenths(widthMm);
@@ -563,7 +568,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const handleAddField = (meta: (typeof LABEL_FIELD_TYPES)[number]) => {
     const nextSlot = findNextFreeSlot(label.fields);
     if (nextSlot === null) {
-      onStatus(`Limit reached: maximum ${LABEL_MAX_SLOTS} field slots per XS label.`);
+      onStatus(t("labels.messages.maxSlots", { max: LABEL_MAX_SLOTS }));
       return;
     }
     const wMm = Math.min(meta.defaultWidthMm ?? 24, widthMm - 4);
@@ -617,7 +622,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     const copied = label.fields.filter((f) => selSet.has(f.slot)).map((f) => ({ ...f }));
     if (copied.length > 0) {
       setClipboardFields(copied);
-      onStatus(`Copiado(s) ${copied.length} campo(s) al portapapeles.`);
+      onStatus(t("labels.messages.copiedFields", { count: copied.length }));
     }
   };
 
@@ -641,7 +646,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     for (const src of clipboardFields) {
       const nextSlot = findNextFreeSlot(nextFields);
       if (nextSlot === null) {
-        onStatus(`Límite alcanzado: máximo ${LABEL_MAX_SLOTS} campos por etiqueta XS.`);
+        onStatus(t("labels.messages.maxSlots", { max: LABEL_MAX_SLOTS }));
         break;
       }
       const xMin = Math.min(src.x1, src.x2);
@@ -669,7 +674,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     if (pastedSlots.length > 0) {
       updateLabel((prev) => ({ ...prev, active: true, fields: nextFields }));
       setSelectedSlots(pastedSlots);
-      onStatus(`Pegado(s) ${pastedSlots.length} campo(s).`);
+      onStatus(t("labels.messages.pastedFields", { count: pastedSlots.length }));
     }
   };
 
@@ -741,15 +746,21 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         pfid: label.pfid,
       });
       selectFormatIntoEditor(rec);
-      onStatus(`Loaded PFID ${rec.pfid} from ${activeTargetLabel} (${rec.fields.length} fields).`);
+      onStatus(
+        t("labels.messages.loadedSinglePfid", {
+          pfid: rec.pfid,
+          target: activeTargetLabel,
+          count: rec.fields.length,
+        }),
+      );
     } catch (err) {
-      onStatus(`Load PFID error: ${String(err)}`);
+      onStatus(t("labels.messages.loadPfidError", { error: String(err) }));
     }
   };
 
   const handleSendToScale = async () => {
     if (!validation.valid) {
-      onStatus(`Cannot send label: ${validation.errors[0]}`);
+      onStatus(t("labels.messages.cannotSend", { error: validation.errors[0] }));
       return;
     }
     setIsSaving(true);
@@ -817,11 +828,11 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       });
       onStatus(
         res
-          ? `Test print command sent to ${activeHost} (${res}).`
-          : `Test print command sent to ${activeHost}.`,
+          ? t("labels.messages.testPrintSentWithResult", { host: activeHost, result: res })
+          : t("labels.messages.testPrintSent", { host: activeHost }),
       );
     } catch (err) {
-      onStatus(`Test print error: ${String(err)}`);
+      onStatus(t("labels.messages.testPrintError", { error: String(err) }));
     }
   };
 
@@ -836,7 +847,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onStatus(`Exportado label-pfid-${label.pfid}.json.`);
+    onStatus(t("labels.messages.exportedJson", { pfid: label.pfid }));
   };
 
   const handleImportJson = async (ev: React.ChangeEvent<HTMLInputElement>) => {
@@ -849,7 +860,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       const text = await file.text();
       const parsed = JSON.parse(text) as Partial<LabelFormatModel>;
       if (typeof parsed.pfid !== "number" || !Array.isArray(parsed.fields)) {
-        throw new Error("Archivo JSON sin estructura válida de LabelFormatModel.");
+        throw new Error(t("labels.messages.invalidJsonStructure"));
       }
       const imported: LabelFormatModel = {
         pfid: Math.max(0, Math.min(99, Math.round(parsed.pfid))),
@@ -865,9 +876,15 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       };
       selectFormatIntoEditor(imported);
       setIsDirty(true);
-      onStatus(`Importado ${file.name} (PFID ${imported.pfid}, ${imported.fields.length} campos).`);
+      onStatus(
+        t("labels.messages.importedJson", {
+          name: file.name,
+          pfid: imported.pfid,
+          count: imported.fields.length,
+        }),
+      );
     } catch (err) {
-      onStatus(`Error al importar JSON: ${String(err)}`);
+      onStatus(t("labels.messages.importJsonError", { error: String(err) }));
     }
   };
 
@@ -1197,7 +1214,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             variant="outline"
             disabled={undoStack.length === 0}
             onClick={handleUndo}
-            title="Deshacer"
+            title={t("labels.toolbar.undo")}
           >
             <Undo2 className="h-3.5 w-3.5" />
           </Button>
@@ -1206,7 +1223,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             variant="outline"
             disabled={redoStack.length === 0}
             onClick={handleRedo}
-            title="Rehacer"
+            title={t("labels.toolbar.redo")}
           >
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
@@ -1215,14 +1232,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             size="icon"
             variant="outline"
             onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}
-            title="Alejar"
+            title={t("labels.toolbar.zoomOut")}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </Button>
           <button
             type="button"
             onClick={() => setZoom(1.0)}
-            title="Restablecer zoom a 100%"
+            title={t("labels.toolbar.zoomReset")}
             className="w-11 cursor-pointer rounded px-1 py-0.5 text-center font-mono text-xs tabular-nums hover:bg-muted"
           >
             {Math.round(zoom * 100)}%
@@ -1231,23 +1248,28 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             size="icon"
             variant="outline"
             onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(1))))}
-            title="Acercar"
+            title={t("labels.toolbar.zoomIn")}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </Button>
-          <Button size="icon" variant="outline" onClick={handleZoomFit} title="Ajustar al lienzo">
+          <Button
+            size="icon"
+            variant="outline"
+            onClick={handleZoomFit}
+            title={t("labels.toolbar.zoomFit")}
+          >
             <Maximize2 className="h-3.5 w-3.5" />
           </Button>
           <Button
             size="icon"
             variant={showGrid ? "secondary" : "outline"}
             onClick={() => setShowGrid((g) => !g)}
-            title="Mostrar/ocultar cuadrícula"
+            title={t("labels.toolbar.toggleGrid")}
           >
             <Grid3X3 className="h-3.5 w-3.5" />
           </Button>
           <select
-            aria-label="Perfil de capacidades de báscula"
+            aria-label={t("labels.toolbar.profileAria")}
             value={profileId}
             onChange={(ev) => {
               const nextId = ev.target.value as ScaleCapabilityId;
@@ -1261,28 +1283,32 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 setSelectedCategory("all");
               }
             }}
-            title="Perfil de capacidades (XS Series / XM-XTi)"
+            title={t("labels.toolbar.profileTitle")}
             className="rounded border border-border bg-background px-2 py-1 text-xs font-medium"
           >
-            <option value="avery_berkel_xs">Perfil: XS Series</option>
-            <option value="avery_berkel_xti">Perfil: XM / XTi</option>
+            <option value="avery_berkel_xs">{t("labels.toolbar.profileXs")}</option>
+            <option value="avery_berkel_xti">{t("labels.toolbar.profileXti")}</option>
           </select>
           <Button
             size="sm"
             variant="outline"
             onClick={handleOpenConvertModal}
-            title="Convertir diseño entre familias de básculas con reporte de compatibilidad"
+            title={t("labels.toolbar.convertTitle")}
           >
-            <ArrowRightLeft className="h-3.5 w-3.5" /> Convertir
+            <ArrowRightLeft className="h-3.5 w-3.5" /> {t("labels.toolbar.convert")}
           </Button>
 
           <Button
             size="sm"
             variant={showDeadspace ? "secondary" : "outline"}
             onClick={() => setShowDeadspace((d) => !d)}
-            title={`Mostrar márgenes no imprimibles de ${activeProfile.shortName} (${activeProfile.printer.printheadWidthMm} mm)`}
+            title={t("labels.toolbar.marginsTitle", {
+              profile: activeProfile.shortName,
+              width: activeProfile.printer.printheadWidthMm,
+            })}
           >
-            <ShieldAlert className="h-3.5 w-3.5" /> Márgenes {activeProfile.shortName}
+            <ShieldAlert className="h-3.5 w-3.5" />{" "}
+            {t("labels.toolbar.margins", { profile: activeProfile.shortName })}
           </Button>
           <input
             ref={tracingInputRef}
@@ -1295,9 +1321,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             size="sm"
             variant={tracingImageUrl ? "secondary" : "outline"}
             onClick={() => tracingInputRef.current?.click()}
-            title="Cargar imagen de etiqueta preimpresa (calco) en el fondo del lienzo"
+            title={t("labels.toolbar.tracingTitle")}
           >
-            <ImagePlus className="h-3.5 w-3.5" /> Calco
+            <ImagePlus className="h-3.5 w-3.5" /> {t("labels.toolbar.tracing")}
           </Button>
           {tracingImageUrl && (
             <div className="flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]">
@@ -1308,13 +1334,13 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 step={0.05}
                 value={tracingOpacity}
                 onChange={(ev) => setTracingOpacity(Number(ev.target.value))}
-                title="Opacidad de imagen de calco"
+                title={t("labels.toolbar.tracingOpacityTitle")}
                 className="w-14 accent-primary"
               />
               <button
                 type="button"
                 onClick={() => setTracingImageUrl(null)}
-                title="Quitar imagen de calco"
+                title={t("labels.toolbar.tracingRemoveTitle")}
                 className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-3 w-3" />
@@ -1324,16 +1350,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           <select
             value={snapMm}
             onChange={(ev) => setSnapMm(Number(ev.target.value))}
-            title="Ajuste (snap)"
+            title={t("labels.toolbar.snapTitle")}
             className="rounded border border-border bg-background px-1.5 py-1 text-xs"
           >
-            <option value={0}>Libre</option>
-            <option value={0.5}>Snap 0.5mm</option>
-            <option value={1}>Snap 1mm</option>
+            <option value={0}>{t("labels.toolbar.snapFree")}</option>
+            <option value={0.5}>{t("labels.toolbar.snap05")}</option>
+            <option value={1}>{t("labels.toolbar.snap1")}</option>
           </select>
           <label
             className="flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 text-xs"
-            title="Origen inferior-izquierdo (nativo de básculas Avery Berkel XS)"
+            title={t("labels.toolbar.originYTitle")}
           >
             <input
               type="checkbox"
@@ -1341,7 +1367,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               onChange={(ev) => setInvertYAxis(ev.target.checked)}
               className="h-3 w-3 accent-primary"
             />
-            <span>Origen Y↑ (XS)</span>
+            <span>{t("labels.toolbar.originY")}</span>
           </label>
         </div>
 
@@ -1362,11 +1388,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             size="sm"
             variant="outline"
             onClick={() => jsonImportInputRef.current?.click()}
-            title="Importar formato de etiqueta desde respaldo JSON"
+            title={t("labels.toolbar.importJsonTitle")}
           >
-            <FileUp className="h-3.5 w-3.5" /> Importar
+            <FileUp className="h-3.5 w-3.5" /> {t("labels.toolbar.import")}
           </Button>
-          <Button size="sm" variant="outline" onClick={handleExportJson} title="Exportar JSON">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleExportJson}
+            title={t("labels.toolbar.exportJsonTitle")}
+          >
             <Download className="h-3.5 w-3.5" /> JSON
           </Button>
           <Button
@@ -1384,7 +1415,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           <Button
             size="sm"
             variant="secondary"
-            title="Print scale diagnostic test report (CMD 47)"
+            title={t("labels.toolbar.testPrintTitle")}
             onClick={() => void handleTestPrint()}
           >
             <Printer className="h-3.5 w-3.5" /> {t("labels.testPrint")}
@@ -1495,7 +1526,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           onChange={(ev) => setPreviewPluId(ev.target.value)}
           className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
         >
-          {plus.length === 0 && <option value="">Sample PLU ($70.00/kg)</option>}
+          {plus.length === 0 && <option value="">{t("labels.samplePlu")}</option>}
           {plus.slice(0, 100).map((p) => (
             <option key={p.id} value={p.id}>
               {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)})
@@ -1542,7 +1573,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             </div>
             <div className="mb-2 space-y-1.5">
               <select
-                aria-label="Categoría de campo"
+                aria-label={t("labels.palette.categoryAria")}
                 value={selectedCategory}
                 onChange={(ev) =>
                   setSelectedCategory(ev.target.value as LabelFieldCategory | "all")
@@ -1550,7 +1581,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
               >
                 <option value="all">
-                  Todas las categorías ({activeProfile.fieldTypes.length})
+                  {t("labels.palette.allCategories", { count: activeProfile.fieldTypes.length })}
                 </option>
                 {activeProfile.categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -1567,7 +1598,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   type="search"
                   value={fieldSearch}
                   onChange={(ev) => setFieldSearch(ev.target.value)}
-                  placeholder="Filtrar campo o FT..."
+                  placeholder={t("labels.palette.filterPlaceholder")}
                   className="w-full rounded border border-border bg-background py-1 pr-2 pl-6 text-xs"
                 />
               </div>
@@ -1592,11 +1623,11 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
           <div className="border-t border-border pt-3">
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Capas ({label.fields.length})
+              {t("labels.palette.layersTitle", { count: label.fields.length })}
             </h3>
             <div className="max-h-56 space-y-1 overflow-y-auto pr-1 text-xs">
               {label.fields.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">Sin campos en este formato.</p>
+                <p className="text-[11px] text-muted-foreground">{t("labels.palette.noFields")}</p>
               ) : (
                 label.fields.map((f) => {
                   const meta =
@@ -1627,7 +1658,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         {offLabel && (
                           <span
                             className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
-                            title="Fuera de la etiqueta"
+                            title={t("labels.palette.offLabel")}
                           />
                         )}
                         {!offLabel && (inDeadspace || overlapping) && (
@@ -1635,8 +1666,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                             className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
                             title={
                               overlapping
-                                ? "Se solapa con otro campo"
-                                : "Dentro del margen no imprimible XS"
+                                ? t("labels.palette.overlapping")
+                                : t("labels.palette.inDeadspace")
                             }
                           />
                         )}
@@ -1659,7 +1690,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         <div
           ref={canvasContainerRef}
           role="application"
-          aria-label="Label design canvas"
+          aria-label={t("labels.canvas.aria")}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Interactive canvas handles keyboard shortcuts and arrow-key positioning
           tabIndex={0}
           onKeyDown={onCanvasKeyDown}
@@ -1674,7 +1705,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length === 0}
                 onClick={handleCutSelected}
-                title="Cortar (Ctrl+X)"
+                title={t("labels.canvas.cut")}
               >
                 <Scissors className="h-3.5 w-3.5" />
               </Button>
@@ -1684,7 +1715,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length === 0}
                 onClick={handleCopySelected}
-                title="Copiar (Ctrl+C)"
+                title={t("labels.canvas.copy")}
               >
                 <Copy className="h-3.5 w-3.5" />
               </Button>
@@ -1694,7 +1725,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={clipboardFields.length === 0}
                 onClick={handlePasteFields}
-                title="Pegar (Ctrl+V)"
+                title={t("labels.canvas.paste")}
               >
                 <ClipboardPaste className="h-3.5 w-3.5" />
               </Button>
@@ -1707,7 +1738,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("left")}
-                title="Alinear a la izquierda (requiere 2+ campos con Shift+Click)"
+                title={t("labels.canvas.alignLeft")}
               >
                 <AlignStartVertical className="h-3.5 w-3.5" />
               </Button>
@@ -1717,7 +1748,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("center-h")}
-                title="Centrar horizontalmente"
+                title={t("labels.canvas.alignCenterH")}
               >
                 <AlignCenterVertical className="h-3.5 w-3.5" />
               </Button>
@@ -1727,7 +1758,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("right")}
-                title="Alinear a la derecha"
+                title={t("labels.canvas.alignRight")}
               >
                 <AlignEndVertical className="h-3.5 w-3.5" />
               </Button>
@@ -1737,7 +1768,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("top")}
-                title="Alinear arriba"
+                title={t("labels.canvas.alignTop")}
               >
                 <AlignStartHorizontal className="h-3.5 w-3.5" />
               </Button>
@@ -1747,7 +1778,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("center-v")}
-                title="Centrar verticalmente"
+                title={t("labels.canvas.alignCenterV")}
               >
                 <AlignCenterHorizontal className="h-3.5 w-3.5" />
               </Button>
@@ -1757,7 +1788,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleAlign("bottom")}
-                title="Alinear abajo"
+                title={t("labels.canvas.alignBottom")}
               >
                 <AlignEndHorizontal className="h-3.5 w-3.5" />
               </Button>
@@ -1770,7 +1801,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleMatchSize("width")}
-                title="Igualar ancho al primer campo seleccionado"
+                title={t("labels.canvas.matchWidth")}
               >
                 <MoveHorizontal className="h-3.5 w-3.5" />
               </Button>
@@ -1780,7 +1811,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 2}
                 onClick={() => handleMatchSize("height")}
-                title="Igualar alto al primer campo seleccionado"
+                title={t("labels.canvas.matchHeight")}
               >
                 <MoveVertical className="h-3.5 w-3.5" />
               </Button>
@@ -1790,7 +1821,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 3}
                 onClick={() => handleDistribute("horizontal")}
-                title="Distribuir horizontalmente (3+ campos)"
+                title={t("labels.canvas.distributeH")}
               >
                 <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
               </Button>
@@ -1800,13 +1831,13 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="h-6 w-6"
                 disabled={selectedSlots.length < 3}
                 onClick={() => handleDistribute("vertical")}
-                title="Distribuir verticalmente (3+ campos)"
+                title={t("labels.canvas.distributeV")}
               >
                 <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
               </Button>
             </div>
             <span className="text-[10px] text-muted-foreground">
-              Shift+Click: multiselección • Ctrl+A/C/V
+              {t("labels.canvas.shortcutsHint")}
             </span>
           </div>
 
@@ -1872,7 +1903,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 {tracingImageUrl && (
                   <img
                     src={tracingImageUrl}
-                    alt="Imagen de calco"
+                    alt={t("labels.canvas.tracingAlt")}
                     className="pointer-events-none absolute inset-0 h-full w-full object-fill select-none"
                     style={{ opacity: tracingOpacity }}
                   />
@@ -1946,11 +1977,11 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     showDeadspace && isFieldInDeadspace(field, widthMm, heightMm, profileId);
                   const overlapping = overlappingSlots.has(field.slot);
                   const fieldWarningTitle = offLabel
-                    ? "Campo fuera de la etiqueta (off-label)"
+                    ? t("labels.canvas.warnOffLabel")
                     : overlapping
-                      ? "Campo solapado con otro campo"
+                      ? t("labels.canvas.warnOverlapping")
                       : inDeadspace
-                        ? "Campo dentro del margen no imprimible XS"
+                        ? t("labels.canvas.warnDeadspace")
                         : undefined;
                   const text = resolveFieldPreviewText(
                     field,
@@ -2052,7 +2083,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                         <div className="flex h-full w-full flex-col items-center justify-between overflow-hidden px-0.5 py-0.5">
                           <svg
                             role="img"
-                            aria-label="Barcode preview"
+                            aria-label={t("labels.canvas.barcodePreviewAria")}
                             viewBox={`0 0 ${barcodeSvg.totalModules} 30`}
                             className="h-3/4 w-full"
                             preserveAspectRatio="none"
@@ -2137,21 +2168,26 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/90 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
             <div className="flex flex-wrap items-center gap-3">
               <span>
-                Etiqueta: {widthMm.toFixed(1)} × {heightMm.toFixed(1)} mm
+                {t("labels.canvas.statusLabel", {
+                  w: widthMm.toFixed(1),
+                  h: heightMm.toFixed(1),
+                })}
               </span>
               <span>
-                Cursor: {cursorMm ? `${cursorMm.x.toFixed(1)}, ${cursorMm.y.toFixed(1)} mm` : "—"}
+                {t("labels.canvas.statusCursor", {
+                  pos: cursorMm ? `${cursorMm.x.toFixed(1)}, ${cursorMm.y.toFixed(1)} mm` : "—",
+                })}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <span>
                 {selectedSlots.length === 0
-                  ? "Sin selección"
+                  ? t("labels.canvas.statusNoSelection")
                   : selectedSlots.length === 1
                     ? `#${selectedSlot} ${selectedFieldMeta?.label ?? ""}`
-                    : `${selectedSlots.length} campos seleccionados`}
+                    : t("labels.canvas.statusMultiSelected", { count: selectedSlots.length })}
               </span>
-              <span>Zoom: {Math.round(zoom * 100)}%</span>
+              <span>{t("labels.canvas.statusZoom", { pct: Math.round(zoom * 100) })}</span>
             </div>
           </div>
         </div>
@@ -2173,7 +2209,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span>Papelería rápida (Stationery)</span>
+              <span>{t("labels.inspector.stationery")}</span>
               <select
                 value={
                   STATIONERY_PRESETS.find(
@@ -2196,7 +2232,10 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 className="rounded border border-border bg-background px-2 py-1"
               >
                 <option value="">
-                  Personalizado ({widthMm.toFixed(0)} × {heightMm.toFixed(0)} mm)
+                  {t("labels.inspector.stationeryCustom", {
+                    w: widthMm.toFixed(0),
+                    h: heightMm.toFixed(0),
+                  })}
                 </option>
                 {STATIONERY_PRESETS.map((preset) => (
                   <option key={preset.id} value={preset.id}>
@@ -2274,7 +2313,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     size="icon"
                     variant="ghost"
                     className="h-7 w-7"
-                    title="Traer al frente"
+                    title={t("labels.inspector.bringToFront")}
                     onClick={() => handleReorderLayer(selectedField.slot, "front")}
                   >
                     <ArrowUpToLine className="h-3.5 w-3.5" />
@@ -2283,7 +2322,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     size="icon"
                     variant="ghost"
                     className="h-7 w-7"
-                    title="Enviar atrás"
+                    title={t("labels.inspector.sendToBack")}
                     onClick={() => handleReorderLayer(selectedField.slot, "back")}
                   >
                     <ArrowDownToLine className="h-3.5 w-3.5" />
@@ -2292,7 +2331,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     size="icon"
                     variant="ghost"
                     className="h-7 w-7"
-                    title="Duplicar campo (Ctrl+D)"
+                    title={t("labels.inspector.duplicateField")}
                     onClick={() => handleDuplicateField(selectedField)}
                   >
                     <Copy className="h-3.5 w-3.5" />
@@ -2301,7 +2340,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     size="icon"
                     variant="ghost"
                     className="h-7 w-7"
-                    title="Eliminar campo (Supr)"
+                    title={t("labels.inspector.deleteField")}
                     onClick={() => handleDeleteField(selectedField.slot)}
                   >
                     <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -2361,7 +2400,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               </div>
 
               <label className="flex flex-col gap-1">
-                <span>ABML Font (FF)</span>
+                <span>{t("labels.inspector.abmlFont")}</span>
                 <select
                   value={selectedField.font}
                   onChange={(ev) => updateField(selectedField.slot, { font: ev.target.value })}
@@ -2369,7 +2408,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 >
                   {hasCustomFont && (
                     <option value={selectedField.font}>
-                      {selectedField.font} — Custom (Scale)
+                      {t("labels.inspector.customFont", { font: selectedField.font })}
                     </option>
                   )}
                   {ABML_FONTS.map((f) => (
@@ -2381,7 +2420,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               </label>
 
               <label className="flex flex-col gap-1">
-                <span>Alineación (Style)</span>
+                <span>{t("labels.inspector.alignment")}</span>
                 <select
                   value={selectedField.style}
                   onChange={(ev) =>
@@ -2389,16 +2428,16 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   }
                   className="rounded border border-border bg-background px-2 py-1"
                 >
-                  <option value={48}>48 (&apos;0&apos;) — Izquierda</option>
-                  <option value={49}>49 (&apos;1&apos;) — Centrado</option>
-                  <option value={50}>50 (&apos;2&apos;) — Derecha</option>
-                  <option value={51}>51 (&apos;3&apos;) — Justificado</option>
+                  <option value={48}>{t("labels.inspector.alignLeftOpt")}</option>
+                  <option value={49}>{t("labels.inspector.alignCenterOpt")}</option>
+                  <option value={50}>{t("labels.inspector.alignRightOpt")}</option>
+                  <option value={51}>{t("labels.inspector.alignJustifyOpt")}</option>
                 </select>
               </label>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span>Rotación del campo</span>
+                  <span>{t("labels.inspector.fieldRotation")}</span>
                   <Button
                     size="sm"
                     variant="outline"
@@ -2414,7 +2453,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
                 {selectedFieldMeta?.dsrTable === "bcode" ? (
                   <label className="flex flex-col gap-1">
-                    <span>Formato de Código de Barras (BID 0..32)</span>
+                    <span>{t("labels.inspector.barcodeFormatLabel")}</span>
                     <select
                       value={selectedField.dsr}
                       onChange={(ev) =>
@@ -2424,23 +2463,24 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                       }
                       className="rounded border border-border bg-background px-2 py-1"
                     >
-                      <option value={0}>0 — Según PLU (por defecto)</option>
+                      <option value={0}>{t("labels.inspector.barcodeDefault")}</option>
                       {selectedField.dsr > 0 &&
                         !barcodeFormats.some((b) => b.bid === selectedField.dsr) && (
                           <option value={selectedField.dsr}>
-                            BID #{selectedField.dsr} (en báscula)
+                            {t("labels.inspector.barcodeOnScale", { bid: selectedField.dsr })}
                           </option>
                         )}
                       {barcodeFormats.map((b) => (
                         <option key={b.id} value={b.bid}>
-                          BID #{b.bid} — {b.name || `Formato ${b.bid}`}
+                          BID #{b.bid} —{" "}
+                          {b.name || t("labels.inspector.barcodeFallback", { bid: b.bid })}
                         </option>
                       ))}
                     </select>
                   </label>
                 ) : selectedFieldMeta?.dsrTable === "msg" ? (
                   <label className="flex flex-col gap-1">
-                    <span>Texto Almacenado (DSR 0..99)</span>
+                    <span>{t("labels.inspector.storedTextLabel")}</span>
                     <select
                       value={selectedField.dsr}
                       onChange={(ev) =>
@@ -2450,11 +2490,11 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                       }
                       className="rounded border border-border bg-background px-2 py-1"
                     >
-                      <option value={0}>0 — Ninguno / por defecto</option>
+                      <option value={0}>{t("labels.inspector.storedTextDefault")}</option>
                       {selectedField.dsr > 0 &&
                         !storedTexts.some((st) => st.text_id === selectedField.dsr) && (
                           <option value={selectedField.dsr}>
-                            MSG #{selectedField.dsr} (en báscula)
+                            {t("labels.inspector.storedTextOnScale", { id: selectedField.dsr })}
                           </option>
                         )}
                       {storedTexts.map((st) => (
@@ -2466,7 +2506,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   </label>
                 ) : selectedFieldMeta?.dsrTable === "media" ? (
                   <label className="flex flex-col gap-1">
-                    <span>Logo ID (0..99 o especial 251..255)</span>
+                    <span>{t("labels.inspector.logoIdLabel")}</span>
                     <input
                       type="number"
                       min={0}
@@ -2485,7 +2525,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   </label>
                 ) : selectedFieldMeta?.dsrTable === "nutr" ? (
                   <label className="flex flex-col gap-1">
-                    <span>Tabla Nutrimental ID (DSR 0..99)</span>
+                    <span>{t("labels.inspector.nutritionIdLabel")}</span>
                     <input
                       type="number"
                       min={0}
@@ -2501,7 +2541,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                   </label>
                 ) : (
                   <label className="flex flex-col gap-1 text-muted-foreground">
-                    <span>DSR (Opcional)</span>
+                    <span>{t("labels.inspector.dsrOptionalLabel")}</span>
                     <input
                       type="number"
                       min={0}
@@ -2531,19 +2571,18 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <div>
                 <h3 className="text-sm font-semibold">
-                  Convertir diseño:{" "}
-                  {SCALE_CAPABILITY_PROFILES[pendingConversion.report.fromProfile].shortName} →{" "}
-                  {SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName}
+                  {t("labels.convertModal.title", {
+                    from: SCALE_CAPABILITY_PROFILES[pendingConversion.report.fromProfile].shortName,
+                    to: SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName,
+                  })}
                 </h3>
-                <p className="text-xs text-muted-foreground">
-                  Reporte de compatibilidad de campos y dimensiones antes de aplicar
-                </p>
+                <p className="text-xs text-muted-foreground">{t("labels.convertModal.subtitle")}</p>
               </div>
               <Button
                 size="icon"
                 variant="ghost"
                 onClick={() => setPendingConversion(null)}
-                title="Cerrar"
+                title={t("common.close")}
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -2551,29 +2590,36 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
             <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
               <Badge variant="success">
-                Conservados: {pendingConversion.report.preservedCount}
+                {t("labels.convertModal.preserved", {
+                  count: pendingConversion.report.preservedCount,
+                })}
               </Badge>
-              <Badge variant="default">Mapeados: {pendingConversion.report.mappedCount}</Badge>
-              <Badge variant="warning">Ajustados: {pendingConversion.report.adjustedCount}</Badge>
+              <Badge variant="default">
+                {t("labels.convertModal.mapped", { count: pendingConversion.report.mappedCount })}
+              </Badge>
+              <Badge variant="warning">
+                {t("labels.convertModal.adjusted", {
+                  count: pendingConversion.report.adjustedCount,
+                })}
+              </Badge>
               <Badge variant={pendingConversion.report.droppedCount > 0 ? "danger" : "default"}>
-                Omitidos: {pendingConversion.report.droppedCount}
+                {t("labels.convertModal.dropped", { count: pendingConversion.report.droppedCount })}
               </Badge>
             </div>
 
             <div className="flex-1 overflow-auto p-4">
               {pendingConversion.report.entries.length === 0 ? (
                 <p className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                  Conversión 100% compatible: todos los campos y dimensiones se preservan sin
-                  cambios.
+                  {t("labels.convertModal.fullyCompatible")}
                 </p>
               ) : (
                 <table className="w-full border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-border text-left text-muted-foreground">
-                      <th className="py-1.5 pr-2">Elemento</th>
-                      <th className="py-1.5 pr-2">Propiedad</th>
-                      <th className="py-1.5 pr-2">Original</th>
-                      <th className="py-1.5">Nuevo</th>
+                      <th className="py-1.5 pr-2">{t("labels.convertModal.colElement")}</th>
+                      <th className="py-1.5 pr-2">{t("labels.convertModal.colProperty")}</th>
+                      <th className="py-1.5 pr-2">{t("labels.convertModal.colOriginal")}</th>
+                      <th className="py-1.5">{t("labels.convertModal.colNew")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2605,14 +2651,15 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
             <div className="flex items-center justify-between border-t border-border px-4 py-3">
               <Button size="sm" variant="outline" onClick={handleDownloadConversionReport}>
-                <Download className="h-3.5 w-3.5" /> Descargar reporte HTML
+                <Download className="h-3.5 w-3.5" /> {t("labels.convertModal.downloadReport")}
               </Button>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setPendingConversion(null)}>
-                  Cancelar
+                  {t("common.cancel")}
                 </Button>
                 <Button size="sm" onClick={handleApplyConversion}>
-                  <ArrowRightLeft className="h-3.5 w-3.5" /> Aplicar conversión
+                  <ArrowRightLeft className="h-3.5 w-3.5" />{" "}
+                  {t("labels.convertModal.applyConversion")}
                 </Button>
               </div>
             </div>

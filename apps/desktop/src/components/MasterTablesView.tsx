@@ -12,6 +12,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
@@ -32,6 +33,7 @@ function makeMeta() {
 }
 
 export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<SubTab>("departments");
   const [selectedScaleId, setSelectedScaleId] = useState<string>(scales[0]?.id ?? "");
@@ -64,14 +66,14 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
 
   const syncMutation = useMutation({
     mutationFn: (scaleId: string) => invoke<number>("sync_master_tables", { scaleId }),
-    onSuccess: (count) => onStatus(`Synced ${count} master table record(s) to scale.`),
-    onError: (err) => onStatus(`Master table sync error: ${String(err)}`),
+    onSuccess: (count) => onStatus(t("masterTables.messages.synced", { count })),
+    onError: (err) => onStatus(t("masterTables.messages.syncError", { error: String(err) })),
   });
 
   const handleSave = async () => {
     const numId = Number.parseInt(idInput, 10);
     if (!Number.isFinite(numId) || numId < 0) {
-      onStatus("Invalid numeric ID.");
+      onStatus(t("masterTables.messages.invalidId"));
       return;
     }
 
@@ -85,7 +87,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
         tare: {
           id: crypto.randomUUID(),
           cid: numId,
-          name: nameInput.trim() || `Tare ${numId}`,
+          name: nameInput.trim() || t("masterTables.defaultNames.tare", { id: numId }),
           weight_grams: Math.max(0, Number.parseInt(extraInput, 10) || 0),
           meta: makeMeta(),
         },
@@ -97,7 +99,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
         tax: {
           id: crypto.randomUUID(),
           tax_id: numId,
-          name: nameInput.trim() || `Tax ${numId}`,
+          name: nameInput.trim() || t("masterTables.defaultNames.tax", { id: numId }),
           rate_basis_points: Math.max(0, Math.round(pct * 100)),
           meta: makeMeta(),
         },
@@ -108,7 +110,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
         text: {
           id: crypto.randomUUID(),
           text_id: numId,
-          title: nameInput.trim() || `Message ${numId}`,
+          title: nameInput.trim() || t("masterTables.defaultNames.text", { id: numId }),
           content: extraInput.trim(),
           meta: makeMeta(),
         },
@@ -119,7 +121,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
         fmt: {
           id: crypto.randomUUID(),
           bid: numId,
-          name: nameInput.trim() || `Barcode ${numId}`,
+          name: nameInput.trim() || t("masterTables.defaultNames.barcode", { id: numId }),
           definition_json: JSON.stringify({
             bmc: 0,
             bt: 3,
@@ -135,47 +137,49 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
 
     setNameInput("");
     setExtraInput("");
-    onStatus(`Saved ${subTab} #${numId}.`);
+    onStatus(
+      t("masterTables.messages.saved", { tab: t(`masterTables.tabs.${subTab}`), id: numId }),
+    );
   };
 
   const deptCols: ColumnDef<Department>[] = [
-    { accessorKey: "did", header: "DID" },
-    { accessorKey: "name", header: "Name" },
+    { accessorKey: "did", header: t("masterTables.columns.did") },
+    { accessorKey: "name", header: t("masterTables.columns.name") },
   ];
   const tareCols: ColumnDef<Tare>[] = [
-    { accessorKey: "cid", header: "CID" },
-    { accessorKey: "name", header: "Name" },
-    { accessorKey: "weight_grams", header: "Weight (g)" },
+    { accessorKey: "cid", header: t("masterTables.columns.cid") },
+    { accessorKey: "name", header: t("masterTables.columns.name") },
+    { accessorKey: "weight_grams", header: t("masterTables.columns.weightGrams") },
   ];
   const taxCols: ColumnDef<TaxRate>[] = [
-    { accessorKey: "tax_id", header: "Tax ID" },
-    { accessorKey: "name", header: "Name" },
+    { accessorKey: "tax_id", header: t("masterTables.columns.taxId") },
+    { accessorKey: "name", header: t("masterTables.columns.name") },
     {
       id: "rate",
-      header: "Rate (%)",
+      header: t("masterTables.columns.rate"),
       accessorFn: (row) => `${(row.rate_basis_points / 100).toFixed(2)}%`,
     },
   ];
   const textCols: ColumnDef<StoredText>[] = [
-    { accessorKey: "text_id", header: "ID" },
-    { accessorKey: "title", header: "Title" },
-    { accessorKey: "content", header: "Content" },
+    { accessorKey: "text_id", header: t("masterTables.columns.id") },
+    { accessorKey: "title", header: t("masterTables.columns.title") },
+    { accessorKey: "content", header: t("masterTables.columns.content") },
   ];
   const barcodeCols: ColumnDef<BarcodeFormat>[] = [
-    { accessorKey: "bid", header: "BID" },
-    { accessorKey: "name", header: "Name" },
-    { accessorKey: "definition_json", header: "Definition" },
+    { accessorKey: "bid", header: t("masterTables.columns.bid") },
+    { accessorKey: "name", header: t("masterTables.columns.name") },
+    { accessorKey: "definition_json", header: t("masterTables.columns.definition") },
   ];
 
   const extraPlaceholder =
     subTab === "tares"
-      ? "Weight (g)"
+      ? t("masterTables.extraPlaceholder.tares")
       : subTab === "taxes"
-        ? "Rate % (e.g. 16.00)"
+        ? t("masterTables.extraPlaceholder.taxes")
         : subTab === "texts"
-          ? "Legend text"
+          ? t("masterTables.extraPlaceholder.texts")
           : subTab === "barcodes"
-            ? "Template (e.g. 2NNAAAAWWWWWC)"
+            ? t("masterTables.extraPlaceholder.barcodes")
             : "";
 
   return (
@@ -189,18 +193,19 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
               variant={subTab === tab ? "default" : "outline"}
               onClick={() => setSubTab(tab)}
             >
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {t(`masterTables.tabs.${tab}`)}
             </Button>
           ))}
         </div>
 
         <div className="flex items-center gap-2">
           <select
+            aria-label={t("masterTables.selectScale")}
             value={selectedScaleId}
             onChange={(ev) => setSelectedScaleId(ev.target.value)}
             className="rounded-md border border-border bg-card px-2 py-1 text-sm"
           >
-            <option value="">Select scale...</option>
+            <option value="">{t("masterTables.selectScale")}</option>
             {scales.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.ip_address})
@@ -213,7 +218,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
             onClick={() => syncMutation.mutate(selectedScaleId)}
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Sync to Scale
+            {t("masterTables.syncToScale")}
           </Button>
         </div>
       </div>
@@ -223,14 +228,14 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
           type="number"
           value={idInput}
           onChange={(ev) => setIdInput(ev.target.value)}
-          placeholder="ID"
+          placeholder={t("masterTables.idPlaceholder")}
           className="w-20 rounded-md border border-border bg-background px-2 py-1"
         />
         <input
           type="text"
           value={nameInput}
           onChange={(ev) => setNameInput(ev.target.value)}
-          placeholder="Name / Title"
+          placeholder={t("masterTables.namePlaceholder")}
           className="min-w-44 flex-1 rounded-md border border-border bg-background px-2 py-1"
         />
         {subTab !== "departments" && (
@@ -243,15 +248,45 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
           />
         )}
         <Button size="sm" onClick={() => void handleSave()}>
-          Save
+          {t("common.save")}
         </Button>
       </div>
 
-      {subTab === "departments" && <DataTable columns={deptCols} data={deptsQuery.data ?? []} />}
-      {subTab === "tares" && <DataTable columns={tareCols} data={taresQuery.data ?? []} />}
-      {subTab === "taxes" && <DataTable columns={taxCols} data={taxesQuery.data ?? []} />}
-      {subTab === "texts" && <DataTable columns={textCols} data={textsQuery.data ?? []} />}
-      {subTab === "barcodes" && <DataTable columns={barcodeCols} data={barcodesQuery.data ?? []} />}
+      {subTab === "departments" && (
+        <DataTable
+          columns={deptCols}
+          data={deptsQuery.data ?? []}
+          emptyMessage={t("common.noData")}
+        />
+      )}
+      {subTab === "tares" && (
+        <DataTable
+          columns={tareCols}
+          data={taresQuery.data ?? []}
+          emptyMessage={t("common.noData")}
+        />
+      )}
+      {subTab === "taxes" && (
+        <DataTable
+          columns={taxCols}
+          data={taxesQuery.data ?? []}
+          emptyMessage={t("common.noData")}
+        />
+      )}
+      {subTab === "texts" && (
+        <DataTable
+          columns={textCols}
+          data={textsQuery.data ?? []}
+          emptyMessage={t("common.noData")}
+        />
+      )}
+      {subTab === "barcodes" && (
+        <DataTable
+          columns={barcodeCols}
+          data={barcodesQuery.data ?? []}
+          emptyMessage={t("common.noData")}
+        />
+      )}
     </div>
   );
 }

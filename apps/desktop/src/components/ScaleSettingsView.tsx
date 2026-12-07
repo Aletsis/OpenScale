@@ -47,6 +47,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
@@ -74,23 +75,6 @@ interface LogInfoDto {
   files: LogFileEntryDto[];
 }
 
-function formatLogChannelLabel(channel: string): string {
-  switch (channel) {
-    case "backend":
-      return "Backend";
-    case "scales":
-      return "Básculas";
-    case "database":
-      return "Base de datos";
-    case "frontend":
-      return "Frontend";
-    case "legacy":
-      return "General (anterior)";
-    default:
-      return channel;
-  }
-}
-
 interface LogReadResultDto {
   file_name: string;
   file_path: string;
@@ -103,21 +87,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatInstallKindLabel(kind: InstallKind): string {
-  switch (kind) {
-    case "fresh_install":
-      return "Nueva instalación limpia";
-    case "legacy_upgrade":
-      return "Actualización desde versión anterior";
-    case "upgrade":
-      return "Actualización";
-    case "reinstall_or_repair":
-      return "Reinstalación / Reparación";
-    case "downgrade":
-      return "Versión anterior (Downgrade)";
-  }
 }
 
 function installKindBadgeVariant(kind: InstallKind): "default" | "success" | "warning" {
@@ -152,7 +121,14 @@ export function ScaleSettingsView({
   onOpenScaleConfig,
   onProfilesChanged,
 }: ScaleSettingsViewProps) {
+  const { t } = useTranslation();
   const [subTab, setSubTab] = useState<"machine" | "network" | "banks" | "app">("machine");
+
+  const formatLogChannelLabel = (channel: string): string =>
+    t(`settings.app.channels.${channel}`, { defaultValue: channel });
+
+  const formatInstallKindLabel = (kind: InstallKind): string =>
+    t(`settings.app.installKinds.${kind}`);
 
   // All stored profiles for avery_berkel_xs
   const [profiles, setProfiles] = useState<ScaleConfigProfile[]>([]);
@@ -263,9 +239,8 @@ export function ScaleSettingsView({
         scope: "global",
         targetId: "global",
         ready: true,
-        title: "Plantilla Global",
-        inheritHint:
-          "Base para todas las sucursales, departamentos y básculas que no definan ajustes propios.",
+        title: t("settings.scopes.globalTitle"),
+        inheritHint: t("settings.scopes.globalHint"),
       };
     }
     if (templateLevel === "branch") {
@@ -275,10 +250,9 @@ export function ScaleSettingsView({
         targetId: selectedBranchId,
         ready: Boolean(selectedBranchId),
         title: branch
-          ? `Plantilla de Sucursal: [${branch.code}] ${branch.name}`
-          : "Plantilla de Sucursal",
-        inheritHint:
-          "Hereda de Global. Solo los parámetros modificados aquí se guardan como propios de esta sucursal.",
+          ? t("settings.scopes.branchTitle", { code: branch.code, name: branch.name })
+          : t("settings.scopes.branchTitleFallback"),
+        inheritHint: t("settings.scopes.branchHint"),
       };
     }
     const dept = departments.find((d) => d.id === selectedDepartmentId);
@@ -293,10 +267,14 @@ export function ScaleSettingsView({
         ready: Boolean(selectedBranchId && selectedDepartmentId),
         title:
           branch && dept
-            ? `Plantilla: [${branch.code}] ${branch.name} → DID ${dept.did} ${dept.name}`
-            : "Plantilla de Departamento por Sucursal",
-        inheritHint:
-          "Hereda de Global → Sucursal. Solo los campos modificados aquí aplican a este departamento en esta sucursal.",
+            ? t("settings.scopes.branchDeptTitle", {
+                code: branch.code,
+                branch: branch.name,
+                did: dept.did,
+                dept: dept.name,
+              })
+            : t("settings.scopes.branchDeptTitleFallback"),
+        inheritHint: t("settings.scopes.branchDeptHint"),
       };
     }
     return {
@@ -304,10 +282,9 @@ export function ScaleSettingsView({
       targetId: selectedDepartmentId,
       ready: Boolean(selectedDepartmentId),
       title: dept
-        ? `Plantilla de Departamento (Global): DID ${dept.did} — ${dept.name}`
-        : "Plantilla de Departamento",
-      inheritHint:
-        "Hereda de Global y aplica encima de Sucursal en cualquier báscula asignada a este departamento.",
+        ? t("settings.scopes.deptTitle", { did: dept.did, name: dept.name })
+        : t("settings.scopes.deptTitleFallback"),
+      inheritHint: t("settings.scopes.deptHint"),
     };
   }, [
     templateLevel,
@@ -316,6 +293,7 @@ export function ScaleSettingsView({
     departmentTemplateScope,
     branches,
     departments,
+    t,
   ]);
 
   // Parent baseline for the active template scope
@@ -509,12 +487,12 @@ export function ScaleSettingsView({
           }),
         });
         onProfilesChanged?.();
-        onStatus("Configuración de la aplicación guardada correctamente.");
+        onStatus(t("settings.messages.appSaved"));
         return;
       }
 
       if (!activeScopeSpec.ready) {
-        onStatus("Selecciona una sucursal o departamento antes de guardar.");
+        onStatus(t("settings.messages.selectScopeFirst"));
         return;
       }
 
@@ -534,9 +512,9 @@ export function ScaleSettingsView({
       await invoke("save_scale_config_profile", { profile: profileDto });
       await loadProfilesAndSettings();
       onProfilesChanged?.();
-      onStatus(`${activeScopeSpec.title} guardada correctamente.`);
+      onStatus(t("settings.messages.templateSaved", { title: activeScopeSpec.title }));
     } catch (err) {
-      onStatus(`Error al guardar configuración: ${String(err)}`);
+      onStatus(t("settings.messages.saveError", { error: String(err) }));
     } finally {
       setIsSaving(false);
     }
@@ -553,9 +531,9 @@ export function ScaleSettingsView({
       });
       await loadProfilesAndSettings();
       onProfilesChanged?.();
-      onStatus(`${activeScopeSpec.title} eliminada (vuelve a heredar).`);
+      onStatus(t("settings.messages.templateDeleted", { title: activeScopeSpec.title }));
     } catch (err) {
-      onStatus(`Error al eliminar plantilla: ${String(err)}`);
+      onStatus(t("settings.messages.deleteError", { error: String(err) }));
     } finally {
       setIsSaving(false);
     }
@@ -589,12 +567,12 @@ export function ScaleSettingsView({
         });
         setLogResult(result);
       } catch (err) {
-        onStatus(`Error leyendo logs: ${String(err)}`);
+        onStatus(t("settings.messages.readLogsError", { error: String(err) }));
       } finally {
         setIsLoadingLogs(false);
       }
     },
-    [logLevelFilter, onStatus, selectedLogFile],
+    [logLevelFilter, onStatus, selectedLogFile, t],
   );
 
   useEffect(() => {
@@ -612,7 +590,7 @@ export function ScaleSettingsView({
     try {
       await invoke("open_logs_dir");
     } catch (err) {
-      onStatus(`No se pudo abrir la carpeta de logs: ${String(err)}`);
+      onStatus(t("settings.messages.openLogsDirError", { error: String(err) }));
     }
   };
 
@@ -631,9 +609,9 @@ export function ScaleSettingsView({
       anchor.download = full.file_name || "openscale.log";
       anchor.click();
       URL.revokeObjectURL(url);
-      onStatus(`Log exportado: ${full.file_name}`);
+      onStatus(t("settings.messages.logExported", { file: full.file_name }));
     } catch (err) {
-      onStatus(`Error exportando log: ${String(err)}`);
+      onStatus(t("settings.messages.exportLogError", { error: String(err) }));
     }
   };
 
@@ -701,7 +679,7 @@ export function ScaleSettingsView({
   const handleApplyResolvedToSelected = async (applyBanks: boolean) => {
     const targets = visibleXsScales.filter((s) => selectedScaleIds.has(s.id));
     if (targets.length === 0) {
-      onStatus("Selecciona al menos una báscula XS para aplicar la configuración.");
+      onStatus(t("settings.messages.selectScaleRequired"));
       return;
     }
     setIsApplying(true);
@@ -759,7 +737,11 @@ export function ScaleSettingsView({
         }
       }
       onStatus(
-        `Configuración resuelta aplicada a ${ok}/${targets.length} báscula(s) XS${fail > 0 ? ` (${fail} fallidas)` : ""}.`,
+        t("settings.messages.appliedToScales", {
+          ok,
+          total: targets.length,
+          failedPart: fail > 0 ? t("settings.messages.appliedFailedPart", { failed: fail }) : "",
+        }),
       );
     } finally {
       setIsApplying(false);
@@ -775,7 +757,7 @@ export function ScaleSettingsView({
     if (!p) return "";
     const c = countBlockOverrides(parseProfileOverrides(p));
     const total = c.machine + c.network + c.banks;
-    return total > 0 ? ` · ${total} ajuste(s)` : "";
+    return total > 0 ? t("settings.scopeBar.overrideCountSuffix", { count: total }) : "";
   };
 
   return (
@@ -788,28 +770,28 @@ export function ScaleSettingsView({
             variant={subTab === "machine" ? "default" : "outline"}
             onClick={() => setSubTab("machine")}
           >
-            <Sliders className="h-3.5 w-3.5" /> Parámetros (CMD 24)
+            <Sliders className="h-3.5 w-3.5" /> {t("settings.tabs.machine")}
           </Button>
           <Button
             size="sm"
             variant={subTab === "network" ? "default" : "outline"}
             onClick={() => setSubTab("network")}
           >
-            <Network className="h-3.5 w-3.5" /> Parámetros de Red (CMD 86)
+            <Network className="h-3.5 w-3.5" /> {t("settings.tabs.network")}
           </Button>
           <Button
             size="sm"
             variant={subTab === "banks" ? "default" : "outline"}
             onClick={() => setSubTab("banks")}
           >
-            Bancos #748
+            {t("settings.tabs.banks")}
           </Button>
           <Button
             size="sm"
             variant={subTab === "app" ? "default" : "outline"}
             onClick={() => setSubTab("app")}
           >
-            <Globe className="h-3.5 w-3.5" /> Aplicación
+            <Globe className="h-3.5 w-3.5" /> {t("settings.tabs.app")}
           </Button>
         </div>
         <Button size="sm" disabled={isSaving} onClick={() => void handleSave()}>
@@ -818,7 +800,7 @@ export function ScaleSettingsView({
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}
-          {subTab === "app" ? "Guardar Aplicación" : "Guardar Plantilla"}
+          {subTab === "app" ? t("settings.saveApp") : t("settings.saveTemplate")}
         </Button>
       </div>
 
@@ -827,13 +809,15 @@ export function ScaleSettingsView({
         <div className="space-y-2.5 rounded-md border border-border bg-card p-3.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-semibold text-muted-foreground">Nivel de plantilla:</span>
+              <span className="font-semibold text-muted-foreground">
+                {t("settings.scopeBar.levelLabel")}
+              </span>
               <Button
                 size="sm"
                 variant={templateLevel === "global" ? "default" : "outline"}
                 onClick={() => setTemplateLevel("global")}
               >
-                <Globe className="h-3.5 w-3.5" /> Global
+                <Globe className="h-3.5 w-3.5" /> {t("settings.scopeBar.global")}
               </Button>
               <Button
                 size="sm"
@@ -841,7 +825,7 @@ export function ScaleSettingsView({
                 onClick={() => setTemplateLevel("branch")}
                 disabled={branches.length === 0}
               >
-                <Building2 className="h-3.5 w-3.5" /> Por Sucursal
+                <Building2 className="h-3.5 w-3.5" /> {t("settings.scopeBar.byBranch")}
               </Button>
               <Button
                 size="sm"
@@ -851,8 +835,8 @@ export function ScaleSettingsView({
               >
                 <Layers className="h-3.5 w-3.5" />{" "}
                 {departmentTemplateScope === "branch"
-                  ? "Por Sucursal + Depto."
-                  : "Por Departamento"}
+                  ? t("settings.scopeBar.byBranchDept")
+                  : t("settings.scopeBar.byDept")}
               </Button>
             </div>
 
@@ -862,9 +846,9 @@ export function ScaleSettingsView({
                   size="sm"
                   variant="outline"
                   onClick={handleResetActiveBlock}
-                  title="Restablece los ajustes de esta pestaña para heredar del nivel superior"
+                  title={t("settings.scopeBar.inheritBlockTitle")}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" /> Heredar este bloque
+                  <RotateCcw className="h-3.5 w-3.5" /> {t("settings.scopeBar.inheritBlock")}
                 </Button>
                 {activeProfileExists && (
                   <Button
@@ -873,9 +857,9 @@ export function ScaleSettingsView({
                     className="text-destructive hover:text-destructive"
                     disabled={isSaving}
                     onClick={() => void handleDeleteTemplate()}
-                    title="Elimina por completo esta plantilla para que herede todos los bloques"
+                    title={t("settings.scopeBar.deleteTemplateTitle")}
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Eliminar plantilla
+                    <Trash2 className="h-3.5 w-3.5" /> {t("settings.scopeBar.deleteTemplate")}
                   </Button>
                 )}
               </div>
@@ -887,7 +871,9 @@ export function ScaleSettingsView({
             <div className="flex flex-wrap items-center gap-3 pt-1">
               {(templateLevel === "branch" || departmentTemplateScope === "branch") && (
                 <label className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Sucursal:</span>
+                  <span className="text-muted-foreground">
+                    {t("settings.scopeBar.branchLabel")}
+                  </span>
                   <select
                     value={selectedBranchId}
                     onChange={(ev) => setSelectedBranchId(ev.target.value)}
@@ -907,7 +893,9 @@ export function ScaleSettingsView({
 
               {templateLevel === "department" && (
                 <label className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Departamento:</span>
+                  <span className="text-muted-foreground">
+                    {t("settings.scopeBar.departmentLabel")}
+                  </span>
                   <select
                     value={selectedDepartmentId}
                     onChange={(ev) => setSelectedDepartmentId(ev.target.value)}
@@ -942,14 +930,21 @@ export function ScaleSettingsView({
               <div className="flex flex-wrap gap-1.5">
                 <Badge variant={overrideCounts.machine > 0 ? "success" : "default"}>
                   CMD 24:{" "}
-                  {overrideCounts.machine > 0 ? `${overrideCounts.machine} propio(s)` : "Heredado"}
+                  {overrideCounts.machine > 0
+                    ? t("settings.scopeBar.ownCount", { count: overrideCounts.machine })
+                    : t("settings.scopeBar.inherited")}
                 </Badge>
                 <Badge variant={overrideCounts.network > 0 ? "success" : "default"}>
-                  Red 86:{" "}
-                  {overrideCounts.network > 0 ? `${overrideCounts.network} propio(s)` : "Heredado"}
+                  {t("settings.scopeBar.net86")}{" "}
+                  {overrideCounts.network > 0
+                    ? t("settings.scopeBar.ownCount", { count: overrideCounts.network })
+                    : t("settings.scopeBar.inherited")}
                 </Badge>
                 <Badge variant={overrideCounts.banks > 0 ? "success" : "default"}>
-                  #748: {overrideCounts.banks > 0 ? "Propio" : "Heredado"}
+                  #748:{" "}
+                  {overrideCounts.banks > 0
+                    ? t("settings.scopeBar.own")
+                    : t("settings.scopeBar.inherited")}
                 </Badge>
               </div>
             )}
@@ -960,13 +955,14 @@ export function ScaleSettingsView({
       {subTab === "machine" && (
         <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
           <div>
-            <h3 className="font-semibold">
-              Valores Predeterminados de la Báscula (MACHINE_PARAMETERS · CMD 24)
-            </h3>
+            <h3 className="font-semibold">{t("settings.machine.title")}</h3>
             <p className="text-xs text-muted-foreground">
-              Cascada de herencia: Global → Sucursal →{" "}
-              {departmentTemplateScope === "branch" ? "Sucursal + Departamento" : "Departamento"} →
-              Individual.
+              {t("settings.machine.cascade", {
+                deptLevel:
+                  departmentTemplateScope === "branch"
+                    ? t("settings.machine.deptBranchLevel")
+                    : t("settings.machine.deptGlobalLevel"),
+              })}
             </p>
           </div>
           <ScaleMachineDefaultsEditor
@@ -982,13 +978,14 @@ export function ScaleSettingsView({
       {subTab === "network" && (
         <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
           <div>
-            <h3 className="font-semibold">
-              Valores Predeterminados de Parámetros de Red (SYS · CMD 86 / 71 / 126)
-            </h3>
+            <h3 className="font-semibold">{t("settings.network.title")}</h3>
             <p className="text-xs text-muted-foreground">
-              Cascada de herencia independiente por bloque: Global → Sucursal →{" "}
-              {departmentTemplateScope === "branch" ? "Sucursal + Departamento" : "Departamento"} →
-              Individual.
+              {t("settings.network.cascade", {
+                deptLevel:
+                  departmentTemplateScope === "branch"
+                    ? t("settings.machine.deptBranchLevel")
+                    : t("settings.machine.deptGlobalLevel"),
+              })}
             </p>
           </div>
           <ScaleNetworkDefaultsEditor
@@ -1007,16 +1004,20 @@ export function ScaleSettingsView({
           {!isGlobalScope && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/40 px-3 py-2 text-xs">
               <span>
-                Estado de Bancos #748 en esta plantilla:{" "}
+                {t("settings.banks.statusPrefix")}{" "}
                 <strong className="text-foreground">
                   {overrides.has("banks_748")
-                    ? "Personalizado en esta plantilla"
-                    : `Heredado (${parentBaseline.blocks.banks.sourceDetail})`}
+                    ? t("settings.banks.customized")
+                    : t("settings.banks.inheritedFrom", {
+                        source: t(
+                          `scales.configSource.${parentBaseline.blocks.banks.effectiveSource}`,
+                        ),
+                      })}
                 </strong>
               </span>
               {overrides.has("banks_748") && (
                 <Button size="sm" variant="outline" onClick={handleResetActiveBlock}>
-                  <RotateCcw className="h-3.5 w-3.5" /> Volver a heredar #748
+                  <RotateCcw className="h-3.5 w-3.5" /> {t("settings.banks.revertButton")}
                 </Button>
               )}
             </div>
@@ -1034,7 +1035,7 @@ export function ScaleSettingsView({
           <div className="grid grid-cols-1 gap-4 rounded-md border border-border bg-card p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">
-                Intervalo monitoreo de red (seg)
+                {t("settings.app.healthInterval")}
               </span>
               <input
                 type="number"
@@ -1046,7 +1047,9 @@ export function ScaleSettingsView({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Símbolo de moneda</span>
+              <span className="text-xs text-muted-foreground">
+                {t("settings.app.currencySymbol")}
+              </span>
               <input
                 type="text"
                 maxLength={4}
@@ -1057,7 +1060,7 @@ export function ScaleSettingsView({
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">
-                Alcance de plantillas de departamento
+                {t("settings.app.deptTemplateScope")}
               </span>
               <select
                 value={departmentTemplateScope}
@@ -1066,8 +1069,8 @@ export function ScaleSettingsView({
                 }
                 className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
               >
-                <option value="global">Global (compartido entre sucursales)</option>
-                <option value="branch">Por sucursal (Sucursal + Departamento)</option>
+                <option value="global">{t("settings.app.deptScopeGlobal")}</option>
+                <option value="branch">{t("settings.app.deptScopeBranch")}</option>
               </select>
             </label>
             <label className="flex items-center gap-2 pt-5">
@@ -1077,7 +1080,7 @@ export function ScaleSettingsView({
                 onChange={(ev) => setBlockSyncOnIdentityConflict(ev.target.checked)}
                 className="h-4 w-4 accent-primary"
               />
-              <span className="text-xs">Bloquear sync automático si hay conflicto de IP/Serie</span>
+              <span className="text-xs">{t("settings.app.blockSyncOnConflict")}</span>
             </label>
           </div>
 
@@ -1085,7 +1088,7 @@ export function ScaleSettingsView({
             <div className="space-y-2 rounded-md border border-border bg-card p-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold">Estado de Instalación y Versión</h3>
+                  <h3 className="text-sm font-semibold">{t("settings.app.installTitle")}</h3>
                   <Badge variant={installKindBadgeVariant(installInfo.kind)}>
                     {formatInstallKindLabel(installInfo.kind)}
                   </Badge>
@@ -1096,15 +1099,15 @@ export function ScaleSettingsView({
               </div>
               <div className="grid grid-cols-1 gap-2 text-muted-foreground sm:grid-cols-2">
                 <div>
-                  Versión previa detectada:{" "}
+                  {t("settings.app.previousVersion")}{" "}
                   <span className="font-mono text-foreground">
                     {installInfo.installed_version
                       ? `v${installInfo.installed_version}`
-                      : "Ninguna"}
+                      : t("settings.app.none")}
                   </span>
                 </div>
                 <div className="truncate">
-                  Manifiesto:{" "}
+                  {t("settings.app.manifest")}{" "}
                   <span className="font-mono text-foreground select-all">
                     {installInfo.manifest_path}
                   </span>
@@ -1118,26 +1121,23 @@ export function ScaleSettingsView({
               <div className="space-y-1">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold">
                   <FileText className="h-4 w-4 text-primary" />
-                  Archivo de Logs y Diagnóstico
+                  {t("settings.app.logsTitle")}
                 </h3>
-                <p className="text-muted-foreground">
-                  Los logs se segmentan automáticamente por módulo (Backend, Básculas, Base de datos
-                  y Frontend) con rotación diaria.
-                </p>
+                <p className="text-muted-foreground">{t("settings.app.logsDescription")}</p>
                 {logInfo && (
                   <p className="font-mono text-[11px] text-muted-foreground select-all">
-                    Carpeta de logs: {logInfo.log_dir}
+                    {t("settings.app.logsDir", { dir: logInfo.log_dir })}
                   </p>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={() => void handleOpenLogsDir()}>
                   <FolderOpen className="h-3.5 w-3.5" />
-                  Abrir carpeta
+                  {t("settings.app.openFolder")}
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => void handleDownloadLog()}>
                   <Download className="h-3.5 w-3.5" />
-                  Descargar log
+                  {t("settings.app.downloadLog")}
                 </Button>
                 <Button
                   size="sm"
@@ -1150,7 +1150,7 @@ export function ScaleSettingsView({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  Actualizar
+                  {t("settings.app.refresh")}
                 </Button>
               </div>
             </div>
@@ -1173,7 +1173,7 @@ export function ScaleSettingsView({
                 }}
                 className="rounded border border-border bg-background px-2 py-1 text-xs"
               >
-                <option value="ALL">Todos los módulos</option>
+                <option value="ALL">{t("settings.app.allModules")}</option>
                 {(logInfo?.channels ?? []).map((ch) => (
                   <option key={ch} value={ch}>
                     {formatLogChannelLabel(ch)}
@@ -1191,11 +1191,12 @@ export function ScaleSettingsView({
                 className="rounded border border-border bg-background px-2 py-1 font-mono text-xs"
               >
                 {visibleLogFiles.length === 0 ? (
-                  <option value="">Sin archivos de log</option>
+                  <option value="">{t("settings.app.noLogFiles")}</option>
                 ) : (
                   visibleLogFiles.map((f) => (
                     <option key={f.name} value={f.name}>
-                      {f.name} ({formatBytes(f.size_bytes)}) {f.is_current ? "• actual" : ""}
+                      {f.name} ({formatBytes(f.size_bytes)}){" "}
+                      {f.is_current ? t("settings.app.currentTag") : ""}
                     </option>
                   ))
                 )}
@@ -1212,20 +1213,23 @@ export function ScaleSettingsView({
                       void loadLogs(selectedLogFile, lvl);
                     }}
                   >
-                    {lvl === "ALL" ? "Todos" : lvl}
+                    {lvl === "ALL" ? t("settings.app.allLevels") : lvl}
                   </Button>
                 ))}
               </div>
 
               {logResult && (
                 <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                  Mostrando {logResult.returned_lines} / {logResult.total_lines} líneas
+                  {t("settings.app.linesCount", {
+                    returned: logResult.returned_lines,
+                    total: logResult.total_lines,
+                  })}
                 </span>
               )}
             </div>
 
             <pre className="max-h-96 overflow-auto rounded border border-border bg-background p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground">
-              {logResult?.content || "No hay entradas de log para el filtro seleccionado."}
+              {logResult?.content || t("settings.app.noLogEntries")}
             </pre>
           </div>
         </div>
@@ -1236,55 +1240,62 @@ export function ScaleSettingsView({
         <div className="space-y-3 rounded-md border border-border bg-card p-4 text-xs">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold">Rastreo de Plantillas y Envío a Básculas XS</h3>
-              <p className="text-muted-foreground">
-                Identifica qué plantilla efectiva usa cada báscula por bloque (CMD 24, Red CMD 86 y
-                Bancos #748) y envía la configuración resuelta respetando toda la cascada.
-              </p>
+              <h3 className="text-sm font-semibold">{t("settings.tracker.title")}</h3>
+              <p className="text-muted-foreground">{t("settings.tracker.description")}</p>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Badge variant="default">Total XS: {allXsScales.length}</Badge>
-              <Badge variant="default">Sucursal: {trackerStats.branchCount}</Badge>
-              <Badge variant="success">Departamento: {trackerStats.deptCount}</Badge>
-              <Badge variant="warning">Individual: {trackerStats.indivCount}</Badge>
-              <Badge variant="default">Solo Global: {trackerStats.globalOnlyCount}</Badge>
+              <Badge variant="default">
+                {t("settings.tracker.totalXs", { count: allXsScales.length })}
+              </Badge>
+              <Badge variant="default">
+                {t("settings.tracker.branchBadge", { count: trackerStats.branchCount })}
+              </Badge>
+              <Badge variant="success">
+                {t("settings.tracker.deptBadge", { count: trackerStats.deptCount })}
+              </Badge>
+              <Badge variant="warning">
+                {t("settings.tracker.indivBadge", { count: trackerStats.indivCount })}
+              </Badge>
+              <Badge variant="default">
+                {t("settings.tracker.globalOnlyBadge", { count: trackerStats.globalOnlyCount })}
+              </Badge>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <select
-                aria-label="Filtrar rastreo por sucursal"
+                aria-label={t("settings.tracker.filterBranchAria")}
                 value={branchFilter}
                 onChange={(ev) => setBranchFilter(ev.target.value)}
                 className="rounded border border-border bg-background px-2 py-1"
               >
-                <option value="all">Todas las sucursales</option>
+                <option value="all">{t("settings.tracker.allBranches")}</option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     [{b.code}] {b.name}
                   </option>
                 ))}
-                <option value="unassigned">Sin sucursal</option>
+                <option value="unassigned">{t("settings.tracker.noBranch")}</option>
               </select>
 
               <select
-                aria-label="Filtrar rastreo por departamento"
+                aria-label={t("settings.tracker.filterDeptAria")}
                 value={departmentFilter}
                 onChange={(ev) => setDepartmentFilter(ev.target.value)}
                 className="rounded border border-border bg-background px-2 py-1"
               >
-                <option value="all">Todos los departamentos</option>
+                <option value="all">{t("settings.tracker.allDepts")}</option>
                 {departments.map((d) => (
                   <option key={d.id} value={d.id}>
                     DID {d.did} — {d.name}
                   </option>
                 ))}
-                <option value="unassigned">Sin departamento</option>
+                <option value="unassigned">{t("settings.tracker.noDept")}</option>
               </select>
 
               <select
-                aria-label="Filtrar rastreo por origen de plantilla"
+                aria-label={t("settings.tracker.filterSourceAria")}
                 value={sourceFilter}
                 onChange={(ev) =>
                   setSourceFilter(
@@ -1293,11 +1304,11 @@ export function ScaleSettingsView({
                 }
                 className="rounded border border-border bg-background px-2 py-1"
               >
-                <option value="all">Cualquier origen</option>
-                <option value="global">Solo Global</option>
-                <option value="branch">Usa Sucursal</option>
-                <option value="department">Usa Departamento</option>
-                <option value="scale">Usa Individual</option>
+                <option value="all">{t("settings.tracker.anySource")}</option>
+                <option value="global">{t("settings.tracker.globalOnly")}</option>
+                <option value="branch">{t("settings.tracker.usesBranch")}</option>
+                <option value="department">{t("settings.tracker.usesDept")}</option>
+                <option value="scale">{t("settings.tracker.usesScale")}</option>
               </select>
             </div>
 
@@ -1307,11 +1318,11 @@ export function ScaleSettingsView({
                 variant="outline"
                 onClick={() => setSelectedScaleIds(new Set(visibleXsScales.map((s) => s.id)))}
               >
-                Seleccionar visibles ({visibleXsScales.length})
+                {t("settings.tracker.selectVisible", { count: visibleXsScales.length })}
               </Button>
               {selectedScaleIds.size > 0 && (
                 <Button size="sm" variant="ghost" onClick={() => setSelectedScaleIds(new Set())}>
-                  Limpiar
+                  {t("settings.tracker.clearSelection")}
                 </Button>
               )}
             </div>
@@ -1319,7 +1330,7 @@ export function ScaleSettingsView({
 
           {visibleXsScales.length === 0 ? (
             <div className="rounded border border-dashed border-border py-6 text-center text-muted-foreground">
-              No hay básculas XS que coincidan con los filtros seleccionados.
+              {t("settings.tracker.empty")}
             </div>
           ) : (
             <div className="overflow-x-auto rounded border border-border">
@@ -1327,12 +1338,12 @@ export function ScaleSettingsView({
                 <thead className="border-b border-border bg-muted/40 text-muted-foreground">
                   <tr>
                     <th className="w-8 px-2.5 py-2" />
-                    <th className="px-2.5 py-2 font-medium">Báscula</th>
-                    <th className="px-2.5 py-2 font-medium">Sucursal</th>
-                    <th className="px-2.5 py-2 font-medium">Departamento</th>
-                    <th className="px-2.5 py-2 font-medium">CMD 24</th>
-                    <th className="px-2.5 py-2 font-medium">Red (CMD 86)</th>
-                    <th className="px-2.5 py-2 font-medium">Bancos #748</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colScale")}</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colBranch")}</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colDept")}</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colCmd24")}</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colNet86")}</th>
+                    <th className="px-2.5 py-2 font-medium">{t("settings.tracker.colBanks748")}</th>
                     {onOpenScaleConfig && <th className="w-10 px-2 py-2" />}
                   </tr>
                 </thead>
@@ -1369,10 +1380,10 @@ export function ScaleSettingsView({
                           </div>
                         </td>
                         <td className="px-2.5 py-2 text-muted-foreground">
-                          {branch ? `[${branch.code}] ${branch.name}` : "Sin asignar"}
+                          {branch ? `[${branch.code}] ${branch.name}` : t("scales.unassigned")}
                         </td>
                         <td className="px-2.5 py-2 text-muted-foreground">
-                          {dept ? `DID ${dept.did} — ${dept.name}` : "Sin depto."}
+                          {dept ? `DID ${dept.did} — ${dept.name}` : t("scales.noDepartment")}
                         </td>
                         <td className="px-2.5 py-2">
                           {resolved && (
@@ -1380,9 +1391,11 @@ export function ScaleSettingsView({
                               variant={configSourceBadgeVariant(
                                 resolved.blocks.machine.effectiveSource,
                               )}
-                              title={resolved.blocks.machine.sourceDetail}
+                              title={t(
+                                `scales.configSource.${resolved.blocks.machine.effectiveSource}`,
+                              )}
                             >
-                              {resolved.blocks.machine.sourceLabel}
+                              {t(`scales.configSource.${resolved.blocks.machine.effectiveSource}`)}
                               {resolved.blocks.machine.overrideCount > 0 &&
                               resolved.blocks.machine.effectiveSource !== "global"
                                 ? ` (${resolved.blocks.machine.overrideCount})`
@@ -1396,9 +1409,11 @@ export function ScaleSettingsView({
                               variant={configSourceBadgeVariant(
                                 resolved.blocks.network.effectiveSource,
                               )}
-                              title={resolved.blocks.network.sourceDetail}
+                              title={t(
+                                `scales.configSource.${resolved.blocks.network.effectiveSource}`,
+                              )}
                             >
-                              {resolved.blocks.network.sourceLabel}
+                              {t(`scales.configSource.${resolved.blocks.network.effectiveSource}`)}
                               {resolved.blocks.network.overrideCount > 0 &&
                               resolved.blocks.network.effectiveSource !== "global"
                                 ? ` (${resolved.blocks.network.overrideCount})`
@@ -1412,9 +1427,11 @@ export function ScaleSettingsView({
                               variant={configSourceBadgeVariant(
                                 resolved.blocks.banks.effectiveSource,
                               )}
-                              title={resolved.blocks.banks.sourceDetail}
+                              title={t(
+                                `scales.configSource.${resolved.blocks.banks.effectiveSource}`,
+                              )}
                             >
-                              {resolved.blocks.banks.sourceLabel}
+                              {t(`scales.configSource.${resolved.blocks.banks.effectiveSource}`)}
                             </Badge>
                           )}
                         </td>
@@ -1424,8 +1441,10 @@ export function ScaleSettingsView({
                               size="icon"
                               variant="ghost"
                               onClick={() => onOpenScaleConfig(s)}
-                              title={`Abrir configuración individual de ${s.name}`}
-                              aria-label={`Configurar ${s.name}`}
+                              title={t("settings.tracker.openScaleConfigTitle", { name: s.name })}
+                              aria-label={t("settings.tracker.configureScaleAria", {
+                                name: s.name,
+                              })}
                             >
                               <Settings className="h-3.5 w-3.5" />
                             </Button>
@@ -1451,7 +1470,7 @@ export function ScaleSettingsView({
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              Enviar Parámetros (CMD 24 + Red)
+              {t("settings.tracker.pushParams")}
             </Button>
             <Button
               size="sm"
@@ -1463,7 +1482,7 @@ export function ScaleSettingsView({
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              Enviar Todo (+ Bancos #748)
+              {t("settings.tracker.pushAll")}
             </Button>
           </div>
         </div>

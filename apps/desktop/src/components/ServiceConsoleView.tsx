@@ -11,6 +11,7 @@ import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
 import { Monitor, Power, Printer, RefreshCw, Scale as ScaleIcon, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
@@ -38,6 +39,7 @@ interface ServiceConsoleViewProps {
 }
 
 export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps) {
+  const { t } = useTranslation();
   const xsScales = scales.filter((s) => s.family === "avery_berkel_xs");
   const [host, setHost] = useState<string>(xsScales[0]?.ip_address ?? "192.168.9.113");
   const [weight, setWeight] = useState<ServiceWeightReading | null>(null);
@@ -135,7 +137,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
     try {
       await fn();
     } catch (err) {
-      onStatus(`Service error: ${String(err)}`);
+      onStatus(t("service.messages.serviceError", { error: String(err) }));
     }
   };
 
@@ -144,6 +146,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3">
         <Wrench className="h-4 w-4 text-primary" />
         <select
+          aria-label={t("service.hostSelectAria")}
           value={host}
           onChange={(ev) => setHost(ev.target.value)}
           className="rounded-md border border-border bg-background px-2 py-1 text-sm"
@@ -159,10 +162,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           type="text"
           value={host}
           onChange={(ev) => setHost(ev.target.value)}
-          placeholder="XS IP (e.g. 192.168.9.113)"
+          placeholder={t("service.hostPlaceholder")}
           className="w-44 rounded-md border border-border bg-background px-2 py-1 text-sm"
         />
-        <Badge variant="default">Port 28822 + 3001</Badge>
+        <Badge variant="default">{t("service.portsBadge")}</Badge>
       </div>
 
       {/* Live Weight + Hardware Actions */}
@@ -170,7 +173,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
         <div className="space-y-3 rounded-md border border-border bg-card p-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <ScaleIcon className="h-4 w-4" /> Live Weight & Hardware
+              <ScaleIcon className="h-4 w-4" /> {t("service.weight.title")}
             </h3>
             <div className="flex gap-1.5">
               <Button
@@ -178,7 +181,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                 variant={liveWeight ? "destructive" : "default"}
                 onClick={() => setLiveWeight((v) => !v)}
               >
-                {liveWeight ? "Stop Live" : "Start Live"}
+                {liveWeight ? t("service.weight.stopLive") : t("service.weight.startLive")}
               </Button>
               <Button
                 size="sm"
@@ -194,7 +197,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   })
                 }
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Read
+                <RefreshCw className="h-3.5 w-3.5" /> {t("service.weight.read")}
               </Button>
             </div>
           </div>
@@ -214,11 +217,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
               onClick={() =>
                 void runSafe(async () => {
                   const res = await invoke<string>("xs_service_balance", { host, port: null });
-                  onStatus(`Balance: ${res}`);
+                  onStatus(t("service.messages.balanceResult", { result: res }));
                 })
               }
             >
-              Balance / Zero
+              {t("service.weight.balanceZero")}
             </Button>
             <Button
               size="sm"
@@ -231,12 +234,14 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     action: "print_test",
                   });
                   onStatus(
-                    res ? `Test report sent to printer (${res}).` : "Test report sent to printer.",
+                    res
+                      ? t("service.messages.testPrintSentWithResult", { result: res })
+                      : t("service.messages.testPrintSent"),
                   );
                 })
               }
             >
-              <Printer className="h-3.5 w-3.5" /> Test Print
+              <Printer className="h-3.5 w-3.5" /> {t("service.weight.testPrint")}
             </Button>
             <Button
               size="sm"
@@ -244,11 +249,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
               onClick={() =>
                 void runSafe(async () => {
                   await invoke("xs_service_action", { host, port: null, action: "cash_drawer" });
-                  onStatus("Cash drawer pulse sent.");
+                  onStatus(t("service.messages.cashDrawerSent"));
                 })
               }
             >
-              Cash Drawer
+              {t("service.weight.cashDrawer")}
             </Button>
             <Button
               size="sm"
@@ -256,11 +261,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
               onClick={() =>
                 void runSafe(async () => {
                   await invoke("xs_service_action", { host, port: null, action: "reboot" });
-                  onStatus("Reboot command sent to scale.");
+                  onStatus(t("service.messages.rebootSent"));
                 })
               }
             >
-              <Power className="h-3.5 w-3.5" /> Reboot
+              <Power className="h-3.5 w-3.5" /> {t("service.weight.reboot")}
             </Button>
           </div>
         </div>
@@ -269,7 +274,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
         <div className="space-y-3 rounded-md border border-border bg-card p-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Monitor className="h-4 w-4" /> LCD Mirror (320×128) & Remote Key
+              <Monitor className="h-4 w-4" /> {t("service.lcd.title")}
             </h3>
             <div className="flex gap-1.5">
               <Button
@@ -277,7 +282,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                 variant={liveLcd ? "destructive" : "default"}
                 onClick={() => setLiveLcd((v) => !v)}
               >
-                {liveLcd ? "Stop Mirror" : "Live Mirror"}
+                {liveLcd ? t("service.lcd.stopMirror") : t("service.lcd.liveMirror")}
               </Button>
               <Button
                 size="sm"
@@ -293,7 +298,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   })
                 }
               >
-                Capture
+                {t("service.lcd.capture")}
               </Button>
             </div>
           </div>
@@ -312,16 +317,17 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
               value={scanCode}
               onChange={(ev) => setScanCode(ev.target.value)}
               className="w-24 rounded-md border border-border bg-background px-2 py-1"
-              placeholder="ScanCode"
+              placeholder={t("service.lcd.scanCodePlaceholder")}
             />
             <select
+              aria-label={t("service.lcd.keyModeAria")}
               value={keyMode}
               onChange={(ev) => setKeyMode(ev.target.value as "tap" | "down" | "up")}
               className="rounded-md border border-border bg-background px-2 py-1 text-sm"
             >
-              <option value="tap">Tap (Down+Up)</option>
-              <option value="down">Down (1)</option>
-              <option value="up">Up (0)</option>
+              <option value="tap">{t("service.lcd.modeTap")}</option>
+              <option value="down">{t("service.lcd.modeDown")}</option>
+              <option value="up">{t("service.lcd.modeUp")}</option>
             </select>
             <Button
               size="sm"
@@ -330,7 +336,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                 void runSafe(async () => {
                   const code = Number.parseInt(scanCode, 10);
                   if (Number.isNaN(code) || code < 0 || code > 255) {
-                    onStatus("ScanCode must be an integer between 0 and 255.");
+                    onStatus(t("service.messages.invalidScanCode"));
                     return;
                   }
                   const keyState = keyMode === "tap" ? null : keyMode === "down" ? 1 : 0;
@@ -342,13 +348,17 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   });
                   onStatus(
                     res
-                      ? `Sent keystroke ${code} (${keyMode}): ${res}`
-                      : `Sent keystroke ${code} (${keyMode}).`,
+                      ? t("service.messages.keystrokeSentWithResult", {
+                          code,
+                          mode: keyMode,
+                          result: res,
+                        })
+                      : t("service.messages.keystrokeSent", { code, mode: keyMode }),
                   );
                 })
               }
             >
-              Send Keystroke
+              {t("service.lcd.sendKeystroke")}
             </Button>
           </div>
         </div>
@@ -357,7 +367,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       {/* #748 Scale Settings */}
       <div className="space-y-3 rounded-md border border-border bg-card p-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">#748 Scale Settings (CMD 62/63)</h3>
+          <h3 className="text-sm font-semibold">{t("service.banks748.title")}</h3>
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -370,11 +380,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   });
                   setSettings748(cfg);
                   setSettings748Baseline(cfg);
-                  onStatus("Loaded #748 Scale Settings.");
+                  onStatus(t("service.messages.banks748Loaded"));
                 })
               }
             >
-              Read #748
+              {t("service.banks748.read")}
             </Button>
             {settings748 && (
               <Button
@@ -387,11 +397,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                       settings: settings748,
                     });
                     setSettings748Baseline(settings748);
-                    onStatus("Saved #748 Scale Settings.");
+                    onStatus(t("service.messages.banks748Saved"));
                   })
                 }
               >
-                Write #748
+                {t("service.banks748.write")}
               </Button>
             )}
           </div>
@@ -408,7 +418,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       {/* MACHINE_PARAMETERS (80 B safe editor) */}
       <div className="space-y-3 rounded-md border border-border bg-card p-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">MACHINE_PARAMETERS (CMD 24 — 80 B Safe Editor)</h3>
+          <h3 className="text-sm font-semibold">{t("service.machineParams.title")}</h3>
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -424,11 +434,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     raw: params.raw,
                     trace_code: params.trace_code,
                   });
-                  onStatus("Loaded 80-byte MACHINE_PARAMETERS.");
+                  onStatus(t("service.messages.machineParamsLoaded"));
                 })
               }
             >
-              Read Params
+              {t("service.machineParams.read")}
             </Button>
             {machineParams && (
               <Button
@@ -440,11 +450,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                       port: null,
                       params: machineParams,
                     });
-                    onStatus("Wrote 80-byte MACHINE_PARAMETERS safely.");
+                    onStatus(t("service.messages.machineParamsSaved"));
                   })
                 }
               >
-                Write Params
+                {t("service.machineParams.write")}
               </Button>
             )}
           </div>
@@ -462,9 +472,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       {/* NETWORK_PARAMETERS (CMD 86 + 71 + 126) */}
       <div className="space-y-3 rounded-md border border-border bg-card p-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">
-            NETWORK_PARAMETERS (CMD 86 / 71 / 126 — Parámetros de Red)
-          </h3>
+          <h3 className="text-sm font-semibold">{t("service.networkParams.title")}</h3>
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -480,11 +488,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     raw_network: params.raw_network,
                     raw_audit: params.raw_audit,
                   });
-                  onStatus("Loaded NETWORK_PARAMETERS (CMD 86/71/126).");
+                  onStatus(t("service.messages.networkParamsLoaded"));
                 })
               }
             >
-              Read Network Params
+              {t("service.networkParams.read")}
             </Button>
             {networkParams && (
               <Button
@@ -496,11 +504,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                       port: null,
                       params: networkParams,
                     });
-                    onStatus("Wrote NETWORK_PARAMETERS (CMD 86/71/126) safely.");
+                    onStatus(t("service.messages.networkParamsSaved"));
                   })
                 }
               >
-                Write Network Params
+                {t("service.networkParams.write")}
               </Button>
             )}
           </div>
@@ -518,7 +526,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       {/* Diagnostic Logs */}
       <div className="space-y-2 rounded-md border border-border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Diagnostic Logs (CMD 52)</h3>
+          <h3 className="text-sm font-semibold">{t("service.diagLogs.title")}</h3>
           <div className="flex gap-1.5">
             {(["SYSTEM", "COMMS", "KEYBOARD"] as const).map((kind) => (
               <Button
@@ -533,7 +541,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                       logType: kind,
                     });
                     setDiagLog(lines);
-                    onStatus(`Loaded ${lines.length} ${kind} log frame(s).`);
+                    onStatus(t("service.messages.diagLogsLoaded", { count: lines.length, kind }));
                   })
                 }
               >

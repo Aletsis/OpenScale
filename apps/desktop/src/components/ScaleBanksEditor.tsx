@@ -13,6 +13,7 @@ import {
 import { Badge, Button } from "@openscale/ui";
 import { AlertTriangle, CheckCircle2, Download, Search, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface ScaleBanksEditorProps {
   value: ScaleSettings748;
@@ -27,6 +28,7 @@ export function ScaleBanksEditor({
   onChange,
   readOnly = false,
 }: ScaleBanksEditorProps) {
+  const { t } = useTranslation();
   const [activeBank, setActiveBank] = useState<BankNumber | "all">(1);
   const [activeCategory, setActiveCategory] = useState<BankCategory | "all">("all");
   const [search, setSearch] = useState("");
@@ -47,13 +49,17 @@ export function ScaleBanksEditor({
       if (!q) {
         return true;
       }
+      const fLabel = t(`scaleEditors.banks.fields.${f.id}.label`, { defaultValue: f.label });
+      const fDesc = t(`scaleEditors.banks.fields.${f.id}.description`, {
+        defaultValue: f.description,
+      });
       return (
         f.code.toLowerCase().includes(q) ||
-        f.label.toLowerCase().includes(q) ||
-        f.description.toLowerCase().includes(q)
+        fLabel.toLowerCase().includes(q) ||
+        fDesc.toLowerCase().includes(q)
       );
     });
-  }, [activeBank, activeCategory, search]);
+  }, [activeBank, activeCategory, search, t]);
 
   const handleExportBackup = () => {
     const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
@@ -81,7 +87,7 @@ export function ScaleBanksEditor({
               : "bg-muted text-muted-foreground hover:text-foreground"
           }`}
         >
-          BANK {bank}
+          {t("scaleEditors.banks.bankRowLabel", { bank })}
         </button>
         <div className="flex flex-wrap gap-1">
           {fieldsInBank.map((field) => {
@@ -92,11 +98,14 @@ export function ScaleBanksEditor({
               field.length === 1
                 ? `d${field.startDigit}`
                 : `d${field.startDigit}-${field.startDigit + field.length - 1}`;
+            const fieldLabel = t(`scaleEditors.banks.fields.${field.id}.label`, {
+              defaultValue: field.label,
+            });
             return (
               <button
                 key={field.id}
                 type="button"
-                title={`${field.code} (${digitRange}): ${field.label} = ${val}`}
+                title={`${field.code} (${digitRange}): ${fieldLabel} = ${val}`}
                 onClick={() => {
                   setActiveBank(bank);
                   setActiveCategory("all");
@@ -118,7 +127,7 @@ export function ScaleBanksEditor({
         </div>
         {baseStr && baseStr !== bankStr && (
           <Badge variant="warning" className="text-[10px]">
-            Modificado
+            {t("scaleEditors.banks.modified")}
           </Badge>
         )}
       </div>
@@ -132,8 +141,17 @@ export function ScaleBanksEditor({
     const hasCustomOption = field.options && !field.options.some((opt) => opt.value === currentVal);
     const digitRange =
       field.length === 1
-        ? `Dígito ${field.startDigit}`
-        : `Dígitos ${field.startDigit}–${field.startDigit + field.length - 1}`;
+        ? t("scaleEditors.banks.digitSingle", { digit: field.startDigit })
+        : t("scaleEditors.banks.digitRange", {
+            start: field.startDigit,
+            end: field.startDigit + field.length - 1,
+          });
+    const fieldLabel = t(`scaleEditors.banks.fields.${field.id}.label`, {
+      defaultValue: field.label,
+    });
+    const fieldDescription = t(`scaleEditors.banks.fields.${field.id}.description`, {
+      defaultValue: field.description,
+    });
 
     return (
       <div
@@ -157,23 +175,23 @@ export function ScaleBanksEditor({
             <div className="flex items-center gap-1">
               {field.verified && (
                 <Badge variant="success" className="px-1.5 py-0 text-[10px]">
-                  Verificado
+                  {t("scaleEditors.banks.verified")}
                 </Badge>
               )}
               {field.risk === "calibration" && (
                 <Badge variant="danger" className="gap-0.5 px-1.5 py-0 text-[10px]">
-                  <ShieldAlert className="h-2.5 w-2.5" /> Metrología
+                  <ShieldAlert className="h-2.5 w-2.5" /> {t("scaleEditors.banks.metrology")}
                 </Badge>
               )}
               {field.risk === "caution" && (
                 <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                  Precaución
+                  {t("scaleEditors.banks.caution")}
                 </Badge>
               )}
             </div>
           </div>
-          <div className="font-medium text-foreground">{field.label}</div>
-          <p className="text-[11px] text-muted-foreground">{field.description}</p>
+          <div className="font-medium text-foreground">{fieldLabel}</div>
+          <p className="text-[11px] text-muted-foreground">{fieldDescription}</p>
         </div>
 
         <div className="flex items-center gap-2 pt-1">
@@ -185,11 +203,15 @@ export function ScaleBanksEditor({
               className="w-full rounded border border-border bg-card px-2 py-1 font-mono text-xs"
             >
               {hasCustomOption && (
-                <option value={currentVal}>{currentVal} — Valor actual de báscula</option>
+                <option value={currentVal}>
+                  {t("scaleEditors.banks.currentScaleValue", { value: currentVal })}
+                </option>
               )}
               {field.options.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {t(`scaleEditors.banks.fields.${field.id}.options.${opt.value}`, {
+                    defaultValue: opt.label,
+                  })}
                 </option>
               ))}
             </select>
@@ -205,7 +227,7 @@ export function ScaleBanksEditor({
           )}
           {isChanged && (
             <span className="shrink-0 font-mono text-[10px] text-amber-600 dark:text-amber-400">
-              antes: {baseVal}
+              {t("scaleEditors.banks.beforeValue", { value: baseVal })}
             </span>
           )}
         </div>
@@ -220,20 +242,21 @@ export function ScaleBanksEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Matriz de Bancos #748 (v{value.version})
+              {t("scaleEditors.banks.matrixTitle", { version: value.version })}
             </span>
             {diffs.length > 0 ? (
               <Badge variant="warning" className="gap-1">
-                <AlertTriangle className="h-3 w-3" /> {diffs.length} parámetro(s) modificado(s)
+                <AlertTriangle className="h-3 w-3" />{" "}
+                {t("scaleEditors.banks.modifiedCount", { count: diffs.length })}
               </Badge>
             ) : (
               <Badge variant="success" className="gap-1">
-                <CheckCircle2 className="h-3 w-3" /> Sin diferencias
+                <CheckCircle2 className="h-3 w-3" /> {t("scaleEditors.banks.noDiffs")}
               </Badge>
             )}
           </div>
           <Button size="sm" variant="outline" onClick={handleExportBackup}>
-            <Download className="h-3.5 w-3.5" /> Respaldar JSON
+            <Download className="h-3.5 w-3.5" /> {t("scaleEditors.common.backupJson")}
           </Button>
         </div>
 
@@ -250,7 +273,7 @@ export function ScaleBanksEditor({
             variant={activeBank === "all" ? "default" : "outline"}
             onClick={() => setActiveBank("all")}
           >
-            Todos
+            {t("scaleEditors.banks.allBanks")}
           </Button>
           {([1, 2, 3, 4] as const).map((b) => (
             <Button
@@ -259,7 +282,7 @@ export function ScaleBanksEditor({
               variant={activeBank === b ? "default" : "outline"}
               onClick={() => setActiveBank(b)}
             >
-              Banco {b}
+              {t("scaleEditors.banks.bankButton", { bank: b })}
             </Button>
           ))}
         </div>
@@ -270,10 +293,10 @@ export function ScaleBanksEditor({
             onChange={(ev) => setActiveCategory(ev.target.value as BankCategory | "all")}
             className="rounded border border-border bg-background px-2 py-1 text-xs"
           >
-            <option value="all">Todas las categorías</option>
+            <option value="all">{t("scaleEditors.banks.allCategories")}</option>
             {BANK_CATEGORIES.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.label}
+                {t(`scaleEditors.banks.categories.${c.id}`, { defaultValue: c.label })}
               </option>
             ))}
           </select>
@@ -283,7 +306,7 @@ export function ScaleBanksEditor({
               type="search"
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
-              placeholder="Buscar parámetro..."
+              placeholder={t("scaleEditors.banks.searchPlaceholder")}
               className="w-full rounded border border-border bg-background py-1 pr-2 pl-7 text-xs"
             />
           </div>
