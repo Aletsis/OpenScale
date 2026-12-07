@@ -38,10 +38,7 @@ export function XtiProfileSettingsPanel({
   const [selectedSourceScaleId, setSelectedSourceScaleId] = useState<string>("");
   const [isBusy, setIsBusy] = useState(false);
 
-  const xtiScales = useMemo(
-    () => scales.filter((s) => s.family === "avery_berkel_xti"),
-    [scales],
-  );
+  const xtiScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xti"), [scales]);
 
   const targetScales = useMemo(() => {
     if (scope === "global") return xtiScales;
@@ -252,7 +249,11 @@ export function XtiProfileSettingsPanel({
             </>
           )}
           <Button size="sm" disabled={isBusy} onClick={() => void handleSave()}>
-            {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            {isBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
             Guardar plantilla XTi
           </Button>
           <Button

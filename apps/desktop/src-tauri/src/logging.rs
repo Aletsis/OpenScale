@@ -316,7 +316,7 @@ impl LogManager {
         }
 
         // Sort newest first, delete oldest beyond retention limit for this channel.
-        log_files.sort_by(|a, b| b.1.cmp(&a.1));
+        log_files.sort_by_key(|a| std::cmp::Reverse(a.1));
         for (old_path, _) in log_files.into_iter().skip(self.max_retained_files) {
             let _ = fs::remove_file(old_path);
         }

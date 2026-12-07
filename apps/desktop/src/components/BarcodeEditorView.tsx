@@ -188,8 +188,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   const localQuery = useQuery({
     queryKey: ["barcode_formats", "avery_berkel_xs"],
-    queryFn: () =>
-      invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
+    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
   });
 
   const operatorsQuery = useQuery({
@@ -515,761 +514,779 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
       ) : (
         <>
           {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <Barcode className="h-4 w-4 text-primary" />
-          <select
-            value={readScaleId}
-            onChange={(ev) => setReadScaleId(ev.target.value)}
-            className="rounded border border-border bg-background px-2 py-1 text-sm"
-            aria-label={t("barcodes.toolbar.readScaleAria")}
-          >
-            <option value="">{t("barcodes.toolbar.localOnly")}</option>
-            {xsScales.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.ip_address})
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!readScaleId || isLoadingScale}
-            onClick={() => void handleReadFromScale()}
-          >
-            {isLoadingScale ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {t("barcodes.toolbar.readFromScale")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleNew}>
-            <Plus className="h-3.5 w-3.5" /> {t("barcodes.toolbar.newBid")}
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={isSaving || isDeploying}
-            onClick={() => void handleSaveLocal()}
-          >
-            <Save className="h-3.5 w-3.5" /> {t("barcodes.toolbar.saveLocal")}
-          </Button>
-        </div>
-      </div>
-
-      {/* Quick Presets */}
-      <div className="space-y-2 rounded-md border border-border bg-card p-3">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          <Sparkles className="h-3.5 w-3.5 text-primary" /> {t("barcodes.presetsSection")}
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {BARCODE_PRESETS.map((preset) => {
-            const isSelected = def.template === preset.def.template && def.bt === preset.def.bt;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                className={`flex cursor-pointer flex-col items-start rounded-md border p-2.5 text-left transition-colors ${
-                  isSelected
-                    ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                    : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
-                }`}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <Barcode className="h-4 w-4 text-primary" />
+              <select
+                value={readScaleId}
+                onChange={(ev) => setReadScaleId(ev.target.value)}
+                className="rounded border border-border bg-background px-2 py-1 text-sm"
+                aria-label={t("barcodes.toolbar.readScaleAria")}
               >
-                <span className="text-xs font-semibold text-foreground">
-                  {t(`barcodes.presets.${preset.id}.name`, { defaultValue: preset.name })}
-                </span>
-                <span className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                  {t(`barcodes.presets.${preset.id}.description`, {
-                    defaultValue: preset.description,
-                  })}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
-        {/* Left: List of BIDs */}
-        <div className="space-y-2 rounded-md border border-border bg-card p-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("barcodes.list.title")}
-            </h3>
-            <Badge variant={scaleFormats !== null ? "success" : "default"}>
-              {scaleFormats !== null
-                ? t("barcodes.list.sourceScale")
-                : t("barcodes.list.sourceLocal")}
-            </Badge>
-          </div>
-          <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-18rem)]">
-            {displayedFormats.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">
-                {t("barcodes.list.empty")}
-              </p>
-            ) : (
-              displayedFormats.map((fmt) => {
-                const parsed = parseBarcodeDefinition(fmt);
-                const isCurrent = fmt.bid === bid;
-                return (
-                  <button
-                    key={`${fmt.id}-${fmt.bid}`}
-                    type="button"
-                    onClick={() => selectFormat(fmt)}
-                    className={`flex w-full cursor-pointer flex-col items-start rounded-md border p-2 text-left transition-colors ${
-                      isCurrent
-                        ? "border-primary bg-primary/10 ring-1 ring-primary/40"
-                        : "border-border bg-background hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <span className="font-mono text-xs font-semibold text-primary">
-                        BID {fmt.bid}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {BARCODE_SYMBOLOGIES.find((s) => s.value === parsed.bt)?.label ??
-                          `BT ${parsed.bt}`}
-                      </span>
-                    </div>
-                    <span className="mt-0.5 truncate text-xs font-medium">{fmt.name}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {parsed.template}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Center/Right: Editor + Visual Builder + Live SVG Viewer + Multi-Scale Deploy */}
-        <div className="min-w-0 space-y-4">
-          {/* Structured Parameters + Visual Builder */}
-          <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("barcodes.fields.bid")}
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={32}
-                  value={bid}
-                  onChange={(ev) =>
-                    setBid(Math.max(1, Math.min(32, Number.parseInt(ev.target.value, 10) || 1)))
-                  }
-                  className="rounded border border-border bg-background px-2.5 py-1.5 font-mono"
-                />
-              </label>
-              <label className="flex flex-col gap-1 sm:col-span-3">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("barcodes.fields.name")}
-                </span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(ev) => setName(ev.target.value)}
-                  className="rounded border border-border bg-background px-2.5 py-1.5"
-                />
-              </label>
-              <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("barcodes.fields.symbology")}
-                </span>
-                <select
-                  value={def.bt}
-                  onChange={(ev) => setDef({ ...def, bt: Number(ev.target.value) })}
-                  className="rounded border border-border bg-background px-2.5 py-1.5"
-                >
-                  {BARCODE_SYMBOLOGIES.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {/* Visual Segment Builder */}
-            <div className="space-y-3 border-t border-border pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {t("barcodes.builder.title")}
-                  </span>
-                  <Badge variant={resolved.warnings.length > 0 ? "warning" : "success"}>
-                    {t("barcodes.builder.digitsBadge", { count: resolved.code.length })}
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-1 text-[11px] text-muted-foreground">
-                    {t("barcodes.builder.addLabel")}
-                  </span>
-                  {QUICK_ADD_BLOCKS.map((item) => (
-                    <button
-                      key={item.labelKey}
-                      type="button"
-                      onClick={() => handleQuickAddBlock(item)}
-                      className="flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium transition-colors hover:border-primary hover:bg-primary/5"
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: item.color }}
-                      />
-                      <span>+ {t(`barcodes.quickAdd.${item.labelKey}`)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {blocks.length === 0 ? (
-                <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                  {t("barcodes.builder.empty")}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {blocks.map((blk, idx) => {
-                    const color = blockColor(blk.kind);
-                    const isRawMacro = blk.kind === "custom" && blk.token.startsWith("%%");
-                    return (
-                      <div
-                        key={`${blk.id}-${idx}`}
-                        className="flex flex-col gap-2 rounded-md border border-border bg-background p-2.5 shadow-xs"
-                        style={{ borderTopWidth: 3, borderTopColor: color }}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <select
-                            value={blk.kind}
-                            onChange={(ev) =>
-                              handleBlockKindChange(idx, ev.target.value as BarcodeBlockKind)
-                            }
-                            className="rounded border border-border bg-card px-1.5 py-0.5 text-xs font-medium"
-                          >
-                            {BLOCK_KIND_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {t(`barcodes.blockKinds.${opt.value}`)}
-                              </option>
-                            ))}
-                          </select>
-                          <div className="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => handleMoveBlock(idx, -1)}
-                              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
-                              title={t("barcodes.builder.moveLeft")}
-                              aria-label={t("barcodes.builder.moveLeft")}
-                            >
-                              <ArrowLeft className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === blocks.length - 1}
-                              onClick={() => handleMoveBlock(idx, 1)}
-                              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
-                              title={t("barcodes.builder.moveRight")}
-                              aria-label={t("barcodes.builder.moveRight")}
-                            >
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveBlock(idx)}
-                              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                              title={t("barcodes.builder.removeBlock")}
-                              aria-label={t("barcodes.builder.removeBlock")}
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 text-xs">
-                          {blk.kind === "fixed" ? (
-                            <label className="flex items-center gap-1">
-                              <span className="text-[11px] text-muted-foreground">
-                                {t("barcodes.builder.valueLabel")}
-                              </span>
-                              <input
-                                type="text"
-                                value={blk.token}
-                                onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
-                                className="w-20 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
-                                placeholder="2"
-                              />
-                            </label>
-                          ) : blk.kind === "op_name" ? (
-                            <label className="flex items-center gap-1.5">
-                              <span className="text-[11px] text-muted-foreground">
-                                {t("barcodes.builder.xsCodeLabel")}
-                              </span>
-                              <select
-                                value={blk.token}
-                                onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
-                                className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]"
-                              >
-                                <option value="%%+3.2%%">Dewey (%%+3.2%%)</option>
-                                <option value="%%V2%%">Legacy (%%V2%%)</option>
-                              </select>
-                            </label>
-                          ) : isRawMacro ? (
-                            <span
-                              className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold"
-                              style={{ color }}
-                            >
-                              {blk.token}
-                            </span>
-                          ) : (
-                            <>
-                              {blk.kind === "custom" && (
-                                <label className="flex items-center gap-1">
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {t("barcodes.builder.letterLabel")}
-                                  </span>
-                                  <input
-                                    type="text"
-                                    maxLength={1}
-                                    value={blk.token}
-                                    onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
-                                    className="w-9 rounded border border-border bg-card px-1.5 py-0.5 text-center font-mono text-xs font-bold uppercase"
-                                  />
-                                </label>
-                              )}
-                              <label className="flex items-center gap-1">
-                                <span className="text-[11px] text-muted-foreground">
-                                  {t("barcodes.builder.digitsLabel")}
-                                </span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={24}
-                                  value={blk.length}
-                                  onChange={(ev) =>
-                                    handleBlockLengthChange(
-                                      idx,
-                                      Number.parseInt(ev.target.value, 10),
-                                    )
-                                  }
-                                  className="w-14 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
-                                />
-                              </label>
-                              <span
-                                className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold"
-                                style={{ color }}
-                              >
-                                {blk.token.repeat(blk.length)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Validation status */}
-              {resolved.warnings.length > 0 ? (
-                <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{resolved.warnings.join(" · ")}</span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {t("barcodes.builder.validPrefix")} <strong>{resolved.symbology}</strong>{" "}
-                    {t("barcodes.builder.validSuffix", { count: resolved.code.length })}
-                  </span>
-                </div>
-              )}
-
-              {/* Collapsible Advanced Protocol Settings (BFD / BMC / BPD) */}
-              <div className="border-t border-border pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-                >
-                  {showAdvanced ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>{t("barcodes.advanced.toggle")}</span>
-                  <span className="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                    {def.template}
-                  </span>
-                </button>
-
-                {showAdvanced && (
-                  <div className="mt-3 space-y-3 rounded-md border border-border bg-muted/30 p-3">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {t("barcodes.advanced.category")}
-                        </span>
-                        <select
-                          value={def.bmc}
-                          onChange={(ev) => setDef({ ...def, bmc: Number(ev.target.value) })}
-                          className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-                        >
-                          {BARCODE_CATEGORIES.map((c) => (
-                            <option key={c.value} value={c.value}>
-                              {t(`barcodes.advanced.categories.${c.value}`, {
-                                defaultValue: c.label,
-                              })}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {t("barcodes.advanced.priceDivisor")}
-                        </span>
-                        <select
-                          value={def.bpd}
-                          onChange={(ev) => setDef({ ...def, bpd: Number(ev.target.value) })}
-                          className="rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
-                        >
-                          <option value={1}>{t("barcodes.advanced.bpd1")}</option>
-                          <option value={10}>{t("barcodes.advanced.bpd10")}</option>
-                          <option value={100}>{t("barcodes.advanced.bpd100")}</option>
-                        </select>
-                      </label>
-                    </div>
-
-                    <div className="space-y-3">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {t("barcodes.advanced.simpleFormat")}
-                        </span>
-                        <input
-                          type="text"
-                          value={def.template}
-                          onChange={(ev) => {
-                            const nextVal = ev.target.value;
-                            const cleaned = isMacroBarcodeTemplate(nextVal)
-                              ? nextVal.trim()
-                              : nextVal.toUpperCase().replace(/\s+/g, "");
-                            setDef({
-                              ...def,
-                              template: cleaned,
-                              mx_definition: xsTemplateToMxDefinition(cleaned),
-                            });
-                          }}
-                          placeholder="2AAAAAAWWWWW%%+3.2%%"
-                          className="w-full rounded border border-border bg-background px-3 py-1.5 font-mono text-sm tracking-wider"
-                        />
-                      </label>
-
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {t("barcodes.advanced.mxDefinition")}
-                        </span>
-                        <input
-                          type="text"
-                          value={mxDefinition}
-                          onChange={(ev) => {
-                            const rawMx = ev.target.value.trim();
-                            setDef({
-                              ...def,
-                              template: mxDefinitionToXsTemplate(rawMx),
-                              mx_definition: rawMx,
-                            });
-                          }}
-                          placeholder="2%%+.'PLU_EAN'!X'1','6'!AR,'6','0'!T'6'%%%%+.'TRNLN_TQ'!AR,'5','0'!T'5'%%%%+3.2%%"
-                          className="w-full rounded border border-border bg-background px-3 py-1.5 font-mono text-xs"
-                        />
-                      </label>
-
-                      <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
-                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                        <span>
-                          {t("barcodes.advanced.syncHintPrefix")}{" "}
-                          <strong>{t("barcodes.advanced.syncHintStrong")}</strong>{" "}
-                          {t("barcodes.advanced.syncHintSuffix")}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Live SVG Barcode Viewer */}
-          <div className="space-y-3 rounded-md border border-border bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold uppercase tracking-wide text-muted-foreground">
-                {t("barcodes.preview.title", { symbology: resolved.symbology })}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Operator Preview Selector */}
-                <div className="flex items-center gap-1">
-                  <User className="h-3.5 w-3.5 text-purple-600" />
-                  <select
-                    value={previewOperatorId}
-                    onChange={(ev) => {
-                      const val = ev.target.value;
-                      setPreviewOperatorId(val);
-                      const found = configuredOperators.find((o) => String(o.operator_id) === val);
-                      if (found) {
-                        setSamplePayroll(found.payroll_number);
-                      }
-                    }}
-                    className="max-w-[200px] rounded border border-border bg-background px-2 py-1 text-xs"
-                    aria-label={t("barcodes.preview.operatorAria")}
-                  >
-                    <option value="">{t("barcodes.preview.manualPayroll")}</option>
-                    {configuredOperators.map((op) => (
-                      <option key={op.id} value={String(op.operator_id)}>
-                        Op #{op.operator_id} · {op.payroll_number}
-                        {op.name ? ` (${op.name})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {!selectedOperator && (
-                    <input
-                      type="text"
-                      value={samplePayroll}
-                      onChange={(ev) => setSamplePayroll(ev.target.value)}
-                      placeholder="0847"
-                      className="w-20 rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-                      aria-label={t("barcodes.preview.payrollAria")}
-                    />
-                  )}
-                </div>
-
-                {/* PLU Selector */}
-                <select
-                  value={previewPlu?.id ?? ""}
-                  onChange={(ev) => setPreviewPluId(ev.target.value)}
-                  className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
-                >
-                  {plus.length === 0 && <option value="">{t("barcodes.preview.samplePlu")}</option>}
-                  {plus.slice(0, 100).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)})
-                    </option>
-                  ))}
-                </select>
-
-                {/* Weight Input */}
-                <label className="flex items-center gap-1">
-                  <span className="text-muted-foreground">{t("barcodes.preview.weightLabel")}</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0.05"
-                    value={sampleWeightKg}
-                    onChange={(ev) =>
-                      setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))
-                    }
-                    className="w-20 rounded border border-border bg-background px-2 py-1 font-mono"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center justify-center rounded-md border border-slate-300 bg-white p-6 text-slate-900">
-              <svg
-                viewBox={`-6 0 ${svgLayout.totalModules + 12} 44`}
-                className="h-28 w-full max-w-lg"
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={t("barcodes.preview.svgAria", { code: resolved.code })}
-              >
-                {svgLayout.bars.map((bar) => (
-                  <rect key={bar.x} x={bar.x} y={0} width={bar.width} height={44} fill="#0f172a" />
-                ))}
-              </svg>
-              <div className="mt-2 flex flex-wrap justify-center gap-0.5 font-mono text-lg font-bold tracking-widest">
-                {resolved.segments.map((seg, i) => (
-                  <span
-                    key={`${seg.token}-${i}`}
-                    style={{ color: seg.color }}
-                    title={`${tokenLabel(seg.token)} (${seg.token})`}
-                    className="rounded px-0.5"
-                  >
-                    {seg.value}
-                  </span>
-                ))}
-              </div>
-              <div className="mt-2 flex flex-wrap justify-center gap-2.5 text-[11px] text-slate-600">
-                {resolved.segments.map((seg, i) => (
-                  <span key={`legend-${seg.token}-${i}`} className="flex items-center gap-1">
-                    <span
-                      className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: seg.color }}
-                    />
-                    <span className="font-medium">{tokenLabel(seg.token)}</span>
-                    <span className="font-mono font-semibold">({seg.token})</span>=
-                    <span className="font-mono font-bold text-slate-900">{seg.value}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Multi-Scale / Branch Deployment Panel */}
-          <div className="space-y-3 rounded-md border border-border bg-card p-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-primary" />
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  {t("barcodes.deploy.title")}
-                </h3>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedBranchId}
-                  onChange={(ev) => setSelectedBranchId(ev.target.value)}
-                  className="rounded border border-border bg-background px-2.5 py-1 text-xs"
-                  aria-label={t("barcodes.deploy.branchFilterAria")}
-                >
-                  <option value="all">
-                    {t("barcodes.deploy.allXsScales", { count: xsScales.length })}
+                <option value="">{t("barcodes.toolbar.localOnly")}</option>
+                {xsScales.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.ip_address})
                   </option>
-                  {branches.map((b) => {
-                    const count = xsScales.filter((s) => s.branch_id === b.id).length;
-                    return (
-                      <option key={b.id} value={b.id}>
-                        {t("barcodes.deploy.branchXsCount", { name: b.name, count })}
-                      </option>
-                    );
-                  })}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setSelectedScaleIds(branchScales.map((s) => s.id))}
-                  className="cursor-pointer text-xs text-primary hover:underline"
-                >
-                  {t("barcodes.deploy.selectAll")}
-                </button>
-                <span className="text-xs text-muted-foreground">·</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedScaleIds([])}
-                  className="cursor-pointer text-xs text-muted-foreground hover:underline"
-                >
-                  {t("barcodes.deploy.selectNone")}
-                </button>
-              </div>
-            </div>
-
-            {branchScales.length === 0 ? (
-              <p className="rounded border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
-                {t("barcodes.deploy.empty")}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                {branchScales.map((scale) => {
-                  const checked = selectedScaleIds.includes(scale.id);
-                  return (
-                    <label
-                      key={scale.id}
-                      className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
-                        checked
-                          ? "border-primary bg-primary/5"
-                          : "border-border bg-background hover:bg-muted/40"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleScaleSelection(scale.id)}
-                        className="h-3.5 w-3.5 accent-primary"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">{scale.name}</div>
-                        <div className="font-mono text-[11px] text-muted-foreground">
-                          {scale.ip_address}:{scale.data_port}
-                        </div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={setAsDefaultBid}
-                  onChange={(ev) => setSetAsDefaultBid(ev.target.checked)}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                <span>
-                  {t("barcodes.deploy.setDefaultPrefix")}{" "}
-                  <strong className="font-mono">BID {bid}</strong>{" "}
-                  {t("barcodes.deploy.setDefaultSuffix")}
-                </span>
-              </label>
-
+                ))}
+              </select>
               <Button
                 size="sm"
-                disabled={isDeploying || selectedScaleIds.length === 0 || !def.template.trim()}
-                onClick={() => void handleDeployToScales()}
+                variant="secondary"
+                disabled={!readScaleId || isLoadingScale}
+                onClick={() => void handleReadFromScale()}
               >
-                {isDeploying ? (
+                {isLoadingScale ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Send className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                {t("barcodes.deploy.deployButton", { count: selectedScaleIds.length })}
+                {t("barcodes.toolbar.readFromScale")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleNew}>
+                <Plus className="h-3.5 w-3.5" /> {t("barcodes.toolbar.newBid")}
               </Button>
             </div>
 
-            {deployReport && (
-              <div className="space-y-1.5 rounded-md border border-border bg-background p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">
-                    {t("barcodes.deploy.reportTitle", { bid: deployReport.bid })}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="success">
-                      {t("barcodes.deploy.succeededBadge", { count: deployReport.succeeded })}
-                    </Badge>
-                    {deployReport.failed > 0 && (
-                      <Badge variant="danger">
-                        {t("barcodes.deploy.failedBadge", { count: deployReport.failed })}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isSaving || isDeploying}
+                onClick={() => void handleSaveLocal()}
+              >
+                <Save className="h-3.5 w-3.5" /> {t("barcodes.toolbar.saveLocal")}
+              </Button>
+            </div>
+          </div>
+
+          {/* Quick Presets */}
+          <div className="space-y-2 rounded-md border border-border bg-card p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <Sparkles className="h-3.5 w-3.5 text-primary" /> {t("barcodes.presetsSection")}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {BARCODE_PRESETS.map((preset) => {
+                const isSelected = def.template === preset.def.template && def.bt === preset.def.bt;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`flex cursor-pointer flex-col items-start rounded-md border p-2.5 text-left transition-colors ${
+                      isSelected
+                        ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                        : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold text-foreground">
+                      {t(`barcodes.presets.${preset.id}.name`, { defaultValue: preset.name })}
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                      {t(`barcodes.presets.${preset.id}.description`, {
+                        defaultValue: preset.description,
+                      })}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
+            {/* Left: List of BIDs */}
+            <div className="space-y-2 rounded-md border border-border bg-card p-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("barcodes.list.title")}
+                </h3>
+                <Badge variant={scaleFormats !== null ? "success" : "default"}>
+                  {scaleFormats !== null
+                    ? t("barcodes.list.sourceScale")
+                    : t("barcodes.list.sourceLocal")}
+                </Badge>
+              </div>
+              <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-18rem)]">
+                {displayedFormats.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    {t("barcodes.list.empty")}
+                  </p>
+                ) : (
+                  displayedFormats.map((fmt) => {
+                    const parsed = parseBarcodeDefinition(fmt);
+                    const isCurrent = fmt.bid === bid;
+                    return (
+                      <button
+                        key={`${fmt.id}-${fmt.bid}`}
+                        type="button"
+                        onClick={() => selectFormat(fmt)}
+                        className={`flex w-full cursor-pointer flex-col items-start rounded-md border p-2 text-left transition-colors ${
+                          isCurrent
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/40"
+                            : "border-border bg-background hover:bg-muted/40"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            BID {fmt.bid}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {BARCODE_SYMBOLOGIES.find((s) => s.value === parsed.bt)?.label ??
+                              `BT ${parsed.bt}`}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 truncate text-xs font-medium">{fmt.name}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {parsed.template}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Center/Right: Editor + Visual Builder + Live SVG Viewer + Multi-Scale Deploy */}
+            <div className="min-w-0 space-y-4">
+              {/* Structured Parameters + Visual Builder */}
+              <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("barcodes.fields.bid")}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={bid}
+                      onChange={(ev) =>
+                        setBid(Math.max(1, Math.min(32, Number.parseInt(ev.target.value, 10) || 1)))
+                      }
+                      className="rounded border border-border bg-background px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 sm:col-span-3">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("barcodes.fields.name")}
+                    </span>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(ev) => setName(ev.target.value)}
+                      className="rounded border border-border bg-background px-2.5 py-1.5"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("barcodes.fields.symbology")}
+                    </span>
+                    <select
+                      value={def.bt}
+                      onChange={(ev) => setDef({ ...def, bt: Number(ev.target.value) })}
+                      className="rounded border border-border bg-background px-2.5 py-1.5"
+                    >
+                      {BARCODE_SYMBOLOGIES.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* Visual Segment Builder */}
+                <div className="space-y-3 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        {t("barcodes.builder.title")}
+                      </span>
+                      <Badge variant={resolved.warnings.length > 0 ? "warning" : "success"}>
+                        {t("barcodes.builder.digitsBadge", { count: resolved.code.length })}
                       </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-1 text-[11px] text-muted-foreground">
+                        {t("barcodes.builder.addLabel")}
+                      </span>
+                      {QUICK_ADD_BLOCKS.map((item) => (
+                        <button
+                          key={item.labelKey}
+                          type="button"
+                          onClick={() => handleQuickAddBlock(item)}
+                          className="flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium transition-colors hover:border-primary hover:bg-primary/5"
+                        >
+                          <span
+                            className="inline-block h-2 w-2 rounded-full"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          <span>+ {t(`barcodes.quickAdd.${item.labelKey}`)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {blocks.length === 0 ? (
+                    <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
+                      {t("barcodes.builder.empty")}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {blocks.map((blk, idx) => {
+                        const color = blockColor(blk.kind);
+                        const isRawMacro = blk.kind === "custom" && blk.token.startsWith("%%");
+                        return (
+                          <div
+                            key={`${blk.id}-${idx}`}
+                            className="flex flex-col gap-2 rounded-md border border-border bg-background p-2.5 shadow-xs"
+                            style={{ borderTopWidth: 3, borderTopColor: color }}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <select
+                                value={blk.kind}
+                                onChange={(ev) =>
+                                  handleBlockKindChange(idx, ev.target.value as BarcodeBlockKind)
+                                }
+                                className="rounded border border-border bg-card px-1.5 py-0.5 text-xs font-medium"
+                              >
+                                {BLOCK_KIND_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {t(`barcodes.blockKinds.${opt.value}`)}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveBlock(idx, -1)}
+                                  className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                                  title={t("barcodes.builder.moveLeft")}
+                                  aria-label={t("barcodes.builder.moveLeft")}
+                                >
+                                  <ArrowLeft className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === blocks.length - 1}
+                                  onClick={() => handleMoveBlock(idx, 1)}
+                                  className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                                  title={t("barcodes.builder.moveRight")}
+                                  aria-label={t("barcodes.builder.moveRight")}
+                                >
+                                  <ArrowRight className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveBlock(idx)}
+                                  className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                  title={t("barcodes.builder.removeBlock")}
+                                  aria-label={t("barcodes.builder.removeBlock")}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 text-xs">
+                              {blk.kind === "fixed" ? (
+                                <label className="flex items-center gap-1">
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {t("barcodes.builder.valueLabel")}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={blk.token}
+                                    onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
+                                    className="w-20 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
+                                    placeholder="2"
+                                  />
+                                </label>
+                              ) : blk.kind === "op_name" ? (
+                                <label className="flex items-center gap-1.5">
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {t("barcodes.builder.xsCodeLabel")}
+                                  </span>
+                                  <select
+                                    value={blk.token}
+                                    onChange={(ev) => handleBlockTokenChange(idx, ev.target.value)}
+                                    className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]"
+                                  >
+                                    <option value="%%+3.2%%">Dewey (%%+3.2%%)</option>
+                                    <option value="%%V2%%">Legacy (%%V2%%)</option>
+                                  </select>
+                                </label>
+                              ) : isRawMacro ? (
+                                <span
+                                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold"
+                                  style={{ color }}
+                                >
+                                  {blk.token}
+                                </span>
+                              ) : (
+                                <>
+                                  {blk.kind === "custom" && (
+                                    <label className="flex items-center gap-1">
+                                      <span className="text-[11px] text-muted-foreground">
+                                        {t("barcodes.builder.letterLabel")}
+                                      </span>
+                                      <input
+                                        type="text"
+                                        maxLength={1}
+                                        value={blk.token}
+                                        onChange={(ev) =>
+                                          handleBlockTokenChange(idx, ev.target.value)
+                                        }
+                                        className="w-9 rounded border border-border bg-card px-1.5 py-0.5 text-center font-mono text-xs font-bold uppercase"
+                                      />
+                                    </label>
+                                  )}
+                                  <label className="flex items-center gap-1">
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {t("barcodes.builder.digitsLabel")}
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={24}
+                                      value={blk.length}
+                                      onChange={(ev) =>
+                                        handleBlockLengthChange(
+                                          idx,
+                                          Number.parseInt(ev.target.value, 10),
+                                        )
+                                      }
+                                      className="w-14 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs"
+                                    />
+                                  </label>
+                                  <span
+                                    className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold"
+                                    style={{ color }}
+                                  >
+                                    {blk.token.repeat(blk.length)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Validation status */}
+                  {resolved.warnings.length > 0 ? (
+                    <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{resolved.warnings.join(" · ")}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {t("barcodes.builder.validPrefix")} <strong>{resolved.symbology}</strong>{" "}
+                        {t("barcodes.builder.validSuffix", { count: resolved.code.length })}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Collapsible Advanced Protocol Settings (BFD / BMC / BPD) */}
+                  <div className="border-t border-border pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvanced((v) => !v)}
+                      className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      {showAdvanced ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>{t("barcodes.advanced.toggle")}</span>
+                      <span className="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                        {def.template}
+                      </span>
+                    </button>
+
+                    {showAdvanced && (
+                      <div className="mt-3 space-y-3 rounded-md border border-border bg-muted/30 p-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <label className="flex flex-col gap-1">
+                            <span className="text-xs font-medium text-muted-foreground">
+                              {t("barcodes.advanced.category")}
+                            </span>
+                            <select
+                              value={def.bmc}
+                              onChange={(ev) => setDef({ ...def, bmc: Number(ev.target.value) })}
+                              className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
+                            >
+                              {BARCODE_CATEGORIES.map((c) => (
+                                <option key={c.value} value={c.value}>
+                                  {t(`barcodes.advanced.categories.${c.value}`, {
+                                    defaultValue: c.label,
+                                  })}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="text-xs font-medium text-muted-foreground">
+                              {t("barcodes.advanced.priceDivisor")}
+                            </span>
+                            <select
+                              value={def.bpd}
+                              onChange={(ev) => setDef({ ...def, bpd: Number(ev.target.value) })}
+                              className="rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
+                            >
+                              <option value={1}>{t("barcodes.advanced.bpd1")}</option>
+                              <option value={10}>{t("barcodes.advanced.bpd10")}</option>
+                              <option value={100}>{t("barcodes.advanced.bpd100")}</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="space-y-3">
+                          <label className="flex flex-col gap-1">
+                            <span className="text-xs font-medium text-muted-foreground">
+                              {t("barcodes.advanced.simpleFormat")}
+                            </span>
+                            <input
+                              type="text"
+                              value={def.template}
+                              onChange={(ev) => {
+                                const nextVal = ev.target.value;
+                                const cleaned = isMacroBarcodeTemplate(nextVal)
+                                  ? nextVal.trim()
+                                  : nextVal.toUpperCase().replace(/\s+/g, "");
+                                setDef({
+                                  ...def,
+                                  template: cleaned,
+                                  mx_definition: xsTemplateToMxDefinition(cleaned),
+                                });
+                              }}
+                              placeholder="2AAAAAAWWWWW%%+3.2%%"
+                              className="w-full rounded border border-border bg-background px-3 py-1.5 font-mono text-sm tracking-wider"
+                            />
+                          </label>
+
+                          <label className="flex flex-col gap-1">
+                            <span className="text-xs font-medium text-muted-foreground">
+                              {t("barcodes.advanced.mxDefinition")}
+                            </span>
+                            <input
+                              type="text"
+                              value={mxDefinition}
+                              onChange={(ev) => {
+                                const rawMx = ev.target.value.trim();
+                                setDef({
+                                  ...def,
+                                  template: mxDefinitionToXsTemplate(rawMx),
+                                  mx_definition: rawMx,
+                                });
+                              }}
+                              placeholder="2%%+.'PLU_EAN'!X'1','6'!AR,'6','0'!T'6'%%%%+.'TRNLN_TQ'!AR,'5','0'!T'5'%%%%+3.2%%"
+                              className="w-full rounded border border-border bg-background px-3 py-1.5 font-mono text-xs"
+                            />
+                          </label>
+
+                          <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+                            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                            <span>
+                              {t("barcodes.advanced.syncHintPrefix")}{" "}
+                              <strong>{t("barcodes.advanced.syncHintStrong")}</strong>{" "}
+                              {t("barcodes.advanced.syncHintSuffix")}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
-                <div className="divide-y divide-border">
-                  {deployReport.results.map((r) => (
-                    <div
-                      key={r.scale_id}
-                      className="flex flex-wrap items-center justify-between gap-2 py-1.5"
-                    >
-                      <span className="font-medium">{r.scale_name}</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {r.format_written && (
-                          <Badge variant="success">{t("barcodes.deploy.bidWritten")}</Badge>
-                        )}
-                        {r.default_bid_updated && (
-                          <Badge variant="default">BIDLD={deployReport.bid}</Badge>
-                        )}
-                        {r.error && <span className="text-[11px] text-destructive">{r.error}</span>}
-                      </div>
+              </div>
+
+              {/* Live SVG Barcode Viewer */}
+              <div className="space-y-3 rounded-md border border-border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("barcodes.preview.title", { symbology: resolved.symbology })}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Operator Preview Selector */}
+                    <div className="flex items-center gap-1">
+                      <User className="h-3.5 w-3.5 text-purple-600" />
+                      <select
+                        value={previewOperatorId}
+                        onChange={(ev) => {
+                          const val = ev.target.value;
+                          setPreviewOperatorId(val);
+                          const found = configuredOperators.find(
+                            (o) => String(o.operator_id) === val,
+                          );
+                          if (found) {
+                            setSamplePayroll(found.payroll_number);
+                          }
+                        }}
+                        className="max-w-[200px] rounded border border-border bg-background px-2 py-1 text-xs"
+                        aria-label={t("barcodes.preview.operatorAria")}
+                      >
+                        <option value="">{t("barcodes.preview.manualPayroll")}</option>
+                        {configuredOperators.map((op) => (
+                          <option key={op.id} value={String(op.operator_id)}>
+                            Op #{op.operator_id} · {op.payroll_number}
+                            {op.name ? ` (${op.name})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {!selectedOperator && (
+                        <input
+                          type="text"
+                          value={samplePayroll}
+                          onChange={(ev) => setSamplePayroll(ev.target.value)}
+                          placeholder="0847"
+                          className="w-20 rounded border border-border bg-background px-2 py-1 font-mono text-xs"
+                          aria-label={t("barcodes.preview.payrollAria")}
+                        />
+                      )}
                     </div>
-                  ))}
+
+                    {/* PLU Selector */}
+                    <select
+                      value={previewPlu?.id ?? ""}
+                      onChange={(ev) => setPreviewPluId(ev.target.value)}
+                      className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
+                    >
+                      {plus.length === 0 && (
+                        <option value="">{t("barcodes.preview.samplePlu")}</option>
+                      )}
+                      {plus.slice(0, 100).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)}
+                          )
+                        </option>
+                      ))}
+                    </select>
+
+                    {/* Weight Input */}
+                    <label className="flex items-center gap-1">
+                      <span className="text-muted-foreground">
+                        {t("barcodes.preview.weightLabel")}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        value={sampleWeightKg}
+                        onChange={(ev) =>
+                          setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))
+                        }
+                        className="w-20 rounded border border-border bg-background px-2 py-1 font-mono"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-center justify-center rounded-md border border-slate-300 bg-white p-6 text-slate-900">
+                  <svg
+                    viewBox={`-6 0 ${svgLayout.totalModules + 12} 44`}
+                    className="h-28 w-full max-w-lg"
+                    preserveAspectRatio="none"
+                    role="img"
+                    aria-label={t("barcodes.preview.svgAria", { code: resolved.code })}
+                  >
+                    {svgLayout.bars.map((bar) => (
+                      <rect
+                        key={bar.x}
+                        x={bar.x}
+                        y={0}
+                        width={bar.width}
+                        height={44}
+                        fill="#0f172a"
+                      />
+                    ))}
+                  </svg>
+                  <div className="mt-2 flex flex-wrap justify-center gap-0.5 font-mono text-lg font-bold tracking-widest">
+                    {resolved.segments.map((seg, i) => (
+                      <span
+                        key={`${seg.token}-${i}`}
+                        style={{ color: seg.color }}
+                        title={`${tokenLabel(seg.token)} (${seg.token})`}
+                        className="rounded px-0.5"
+                      >
+                        {seg.value}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex flex-wrap justify-center gap-2.5 text-[11px] text-slate-600">
+                    {resolved.segments.map((seg, i) => (
+                      <span key={`legend-${seg.token}-${i}`} className="flex items-center gap-1">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: seg.color }}
+                        />
+                        <span className="font-medium">{tokenLabel(seg.token)}</span>
+                        <span className="font-mono font-semibold">({seg.token})</span>=
+                        <span className="font-mono font-bold text-slate-900">{seg.value}</span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
-            )}
+
+              {/* Multi-Scale / Branch Deployment Panel */}
+              <div className="space-y-3 rounded-md border border-border bg-card p-4 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-primary" />
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {t("barcodes.deploy.title")}
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedBranchId}
+                      onChange={(ev) => setSelectedBranchId(ev.target.value)}
+                      className="rounded border border-border bg-background px-2.5 py-1 text-xs"
+                      aria-label={t("barcodes.deploy.branchFilterAria")}
+                    >
+                      <option value="all">
+                        {t("barcodes.deploy.allXsScales", { count: xsScales.length })}
+                      </option>
+                      {branches.map((b) => {
+                        const count = xsScales.filter((s) => s.branch_id === b.id).length;
+                        return (
+                          <option key={b.id} value={b.id}>
+                            {t("barcodes.deploy.branchXsCount", { name: b.name, count })}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedScaleIds(branchScales.map((s) => s.id))}
+                      className="cursor-pointer text-xs text-primary hover:underline"
+                    >
+                      {t("barcodes.deploy.selectAll")}
+                    </button>
+                    <span className="text-xs text-muted-foreground">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedScaleIds([])}
+                      className="cursor-pointer text-xs text-muted-foreground hover:underline"
+                    >
+                      {t("barcodes.deploy.selectNone")}
+                    </button>
+                  </div>
+                </div>
+
+                {branchScales.length === 0 ? (
+                  <p className="rounded border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
+                    {t("barcodes.deploy.empty")}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                    {branchScales.map((scale) => {
+                      const checked = selectedScaleIds.includes(scale.id);
+                      return (
+                        <label
+                          key={scale.id}
+                          className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                            checked
+                              ? "border-primary bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/40"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleScaleSelection(scale.id)}
+                            className="h-3.5 w-3.5 accent-primary"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">{scale.name}</div>
+                            <div className="font-mono text-[11px] text-muted-foreground">
+                              {scale.ip_address}:{scale.data_port}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={setAsDefaultBid}
+                      onChange={(ev) => setSetAsDefaultBid(ev.target.checked)}
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>
+                      {t("barcodes.deploy.setDefaultPrefix")}{" "}
+                      <strong className="font-mono">BID {bid}</strong>{" "}
+                      {t("barcodes.deploy.setDefaultSuffix")}
+                    </span>
+                  </label>
+
+                  <Button
+                    size="sm"
+                    disabled={isDeploying || selectedScaleIds.length === 0 || !def.template.trim()}
+                    onClick={() => void handleDeployToScales()}
+                  >
+                    {isDeploying ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    {t("barcodes.deploy.deployButton", { count: selectedScaleIds.length })}
+                  </Button>
+                </div>
+
+                {deployReport && (
+                  <div className="space-y-1.5 rounded-md border border-border bg-background p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">
+                        {t("barcodes.deploy.reportTitle", { bid: deployReport.bid })}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="success">
+                          {t("barcodes.deploy.succeededBadge", { count: deployReport.succeeded })}
+                        </Badge>
+                        {deployReport.failed > 0 && (
+                          <Badge variant="danger">
+                            {t("barcodes.deploy.failedBadge", { count: deployReport.failed })}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                    <div className="divide-y divide-border">
+                      {deployReport.results.map((r) => (
+                        <div
+                          key={r.scale_id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                        >
+                          <span className="font-medium">{r.scale_name}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {r.format_written && (
+                              <Badge variant="success">{t("barcodes.deploy.bidWritten")}</Badge>
+                            )}
+                            {r.default_bid_updated && (
+                              <Badge variant="default">BIDLD={deployReport.bid}</Badge>
+                            )}
+                            {r.error && (
+                              <span className="text-[11px] text-destructive">{r.error}</span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
         </>
       )}
     </div>

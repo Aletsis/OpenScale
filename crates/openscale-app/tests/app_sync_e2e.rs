@@ -277,7 +277,7 @@ async fn scale_manager_and_delta_sync_lifecycle() {
         serial_number: Some("22320310".to_string()),
         model: Some("XS200".to_string()),
         firmware_version: Some("4.1.7.0".to_string()),
-            protocol_version: None,
+        protocol_version: None,
         mac_address: None,
         status: ScaleStatus::Unknown,
         last_seen_at: None,
@@ -380,7 +380,7 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
         serial_number: None,
         model: Some("XS200".to_string()),
         firmware_version: None,
-            protocol_version: None,
+        protocol_version: None,
         mac_address: None,
         status: ScaleStatus::Online,
         last_seen_at: None,
@@ -434,7 +434,7 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
 
     app.upsert_stored_text(StoredText {
         id: new_id(),
-            category_id: 1,
+        category_id: 1,
         text_id: 1,
         title: "Aviso".to_string(),
         content: "MANTENGA REFRIGERADO".to_string(),
@@ -446,7 +446,7 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
 
     app.upsert_barcode_format(BarcodeFormat {
         id: new_id(),
-            family: ScaleFamily::AveryBerkelXs,
+        family: ScaleFamily::AveryBerkelXs,
         bid: 1,
         name: "EAN-13".to_string(),
         definition_json: r#"{"bmc":0,"bt":3,"bpd":1,"subtype":3,"template":"2NNAAAAWWWWWC"}"#
@@ -493,7 +493,7 @@ async fn selective_import_with_conflict_resolution_e2e() {
         serial_number: None,
         model: Some("XS200".to_string()),
         firmware_version: Some("4.1.7.0".to_string()),
-            protocol_version: None,
+        protocol_version: None,
         mac_address: None,
         status: ScaleStatus::Online,
         last_seen_at: None,
@@ -749,7 +749,7 @@ async fn delete_scale_soft_deletes_and_unregisters_actor() {
         serial_number: Some("22320311".to_string()),
         model: Some("XS200".to_string()),
         firmware_version: Some("4.1.7.0".to_string()),
-            protocol_version: None,
+        protocol_version: None,
         mac_address: None,
         status: ScaleStatus::Online,
         last_seen_at: None,
@@ -880,7 +880,7 @@ async fn health_monitor_detects_disconnect_and_recovery_transitions() {
         serial_number: None,
         model: Some("XS200".to_string()),
         firmware_version: None,
-            protocol_version: None,
+        protocol_version: None,
         mac_address: None,
         status: ScaleStatus::Unknown,
         last_seen_at: None,
@@ -998,7 +998,7 @@ async fn list_and_write_scale_label_formats_e2e() {
     let scale_id = new_id();
     let fmt1 = LabelFormat {
         id: new_id(),
-            family: ScaleFamily::AveryBerkelXs,
+        family: ScaleFamily::AveryBerkelXs,
         pfid: 1,
         name: "ETIQUETA 1".to_string(),
         width_tenths_mm: 590,
@@ -1006,12 +1006,12 @@ async fn list_and_write_scale_label_formats_e2e() {
         definition_json:
             r#"{"orientation":0,"active":true,"width_hundredths_mm":5900,"fields":[]}"#.to_string(),
         raw_binary: Some(vec![0u8; 898]),
-            raw_xml: None,
+        raw_xml: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     let fmt2 = LabelFormat {
         id: new_id(),
-            family: ScaleFamily::AveryBerkelXs,
+        family: ScaleFamily::AveryBerkelXs,
         pfid: 2,
         name: "ETIQUETA 2".to_string(),
         width_tenths_mm: 590,
@@ -1019,7 +1019,7 @@ async fn list_and_write_scale_label_formats_e2e() {
         definition_json:
             r#"{"orientation":0,"active":true,"width_hundredths_mm":5900,"fields":[]}"#.to_string(),
         raw_binary: Some(vec![0u8; 898]),
-            raw_xml: None,
+        raw_xml: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
 

@@ -460,13 +460,8 @@ impl OpenScaleApp {
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<Vec<SyncReport>, AppError> {
-        self.sync_scales_batch_with_policy(
-            scale_ids,
-            mode,
-            include_deletes,
-            ZeroDeptPolicy::Skip,
-        )
-        .await
+        self.sync_scales_batch_with_policy(scale_ids, mode, include_deletes, ZeroDeptPolicy::Skip)
+            .await
     }
 
     pub async fn sync_scales_batch_with_policy(

@@ -165,7 +165,7 @@ export function SendKeyboardDialog({
         (dept?.name.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [scales, scaleSearch, branchById, deptById]);
+  }, [compatibleScales, scaleSearch, branchById, deptById]);
 
   const toggleIndividualScale = (id: string) => {
     setSelectedScaleIds((prev) => {

@@ -206,10 +206,7 @@ mod tests {
         sys.set("XM.GENERAL.BLEEP_BEHIND_ZERO", "0");
 
         let mut patch = BTreeMap::new();
-        patch.insert(
-            "DB.SCHEMA.VERSION".to_string(),
-            "9.9.9.9".to_string(),
-        );
+        patch.insert("DB.SCHEMA.VERSION".to_string(), "9.9.9.9".to_string());
         patch.insert(
             "XM.GENERAL.LICENCE_URL".to_string(),
             "http://bad".to_string(),
@@ -228,7 +225,9 @@ mod tests {
             .collect();
         assert!(!wire_map.contains_key("DB.SCHEMA.VERSION"));
         assert_eq!(
-            wire_map.get("XM.GENERAL.BLEEP_BEHIND_ZERO").map(String::as_str),
+            wire_map
+                .get("XM.GENERAL.BLEEP_BEHIND_ZERO")
+                .map(String::as_str),
             Some("1")
         );
         assert_eq!(

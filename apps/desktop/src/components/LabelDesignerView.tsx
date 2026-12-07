@@ -1172,1534 +1172,1581 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       ) : (
         <>
           {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label={t("labels.scaleSelector")}
-            value={selectedScaleId}
-            onChange={(ev) => {
-              const val = ev.target.value;
-              setSelectedScaleId(val);
-              setUserChoseManual(val === MANUAL_SCALE_ID);
-            }}
-            className="rounded border border-border bg-background px-2 py-1 text-sm"
-          >
-            {xsScales.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.ip_address})
-              </option>
-            ))}
-            <option value={MANUAL_SCALE_ID}>{t("labels.manualIpOption")}</option>
-          </select>
-
-          {selectedScaleId === MANUAL_SCALE_ID && (
-            <input
-              type="text"
-              value={manualHost}
-              onChange={(ev) => setManualHost(ev.target.value)}
-              placeholder="192.168.x.x"
-              className="w-36 rounded border border-border bg-background px-2 py-1"
-            />
-          )}
-
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={isLoadingFormats}
-            onClick={() => void fetchScaleFormats(true)}
-          >
-            {isLoadingFormats ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {isLoadingFormats ? t("labels.readingFromScale") : t("labels.readFromScale")}
-          </Button>
-
-          <div className="h-5 w-px bg-border" />
-
-          <label className="flex items-center gap-1">
-            <span className="text-xs text-muted-foreground">PFID</span>
-            <input
-              type="number"
-              min={0}
-              max={99}
-              value={label.pfid}
-              onChange={(ev) =>
-                updateLabel((prev) => ({
-                  ...prev,
-                  pfid: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
-                }))
-              }
-              className="w-16 rounded border border-border bg-background px-2 py-1"
-            />
-          </label>
-          <Button size="sm" variant="outline" onClick={() => void handleLoadSinglePfid()}>
-            <Upload className="h-3.5 w-3.5" /> {t("labels.loadPfid")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleNewBlankFormat}>
-            <FilePlus2 className="h-3.5 w-3.5" /> {t("labels.newFormat")}
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="icon"
-            variant="outline"
-            disabled={undoStack.length === 0}
-            onClick={handleUndo}
-            title={t("labels.toolbar.undo")}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant="outline"
-            disabled={redoStack.length === 0}
-            onClick={handleRedo}
-            title={t("labels.toolbar.redo")}
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-          <div className="h-5 w-px bg-border" />
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}
-            title={t("labels.toolbar.zoomOut")}
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </Button>
-          <button
-            type="button"
-            onClick={() => setZoom(1.0)}
-            title={t("labels.toolbar.zoomReset")}
-            className="w-11 cursor-pointer rounded px-1 py-0.5 text-center font-mono text-xs tabular-nums hover:bg-muted"
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(1))))}
-            title={t("labels.toolbar.zoomIn")}
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={handleZoomFit}
-            title={t("labels.toolbar.zoomFit")}
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant={showGrid ? "secondary" : "outline"}
-            onClick={() => setShowGrid((g) => !g)}
-            title={t("labels.toolbar.toggleGrid")}
-          >
-            <Grid3X3 className="h-3.5 w-3.5" />
-          </Button>
-          <select
-            aria-label={t("labels.toolbar.profileAria")}
-            value={profileId}
-            onChange={(ev) => {
-              const nextId = ev.target.value as ScaleCapabilityId;
-              if (nextId === profileId) {
-                return;
-              }
-              if (label.fields.length > 0) {
-                setPendingConversion(convertLabelFormatProfile(label, profileId, nextId, heightMm));
-              } else {
-                setProfileId(nextId);
-                setSelectedCategory("all");
-              }
-            }}
-            title={t("labels.toolbar.profileTitle")}
-            className="rounded border border-border bg-background px-2 py-1 text-xs font-medium"
-          >
-            <option value="avery_berkel_xs">{t("labels.toolbar.profileXs")}</option>
-            <option value="avery_berkel_xti">{t("labels.toolbar.profileXti")}</option>
-          </select>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleOpenConvertModal}
-            title={t("labels.toolbar.convertTitle")}
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5" /> {t("labels.toolbar.convert")}
-          </Button>
-
-          <Button
-            size="sm"
-            variant={showDeadspace ? "secondary" : "outline"}
-            onClick={() => setShowDeadspace((d) => !d)}
-            title={t("labels.toolbar.marginsTitle", {
-              profile: activeProfile.shortName,
-              width: activeProfile.printer.printheadWidthMm,
-            })}
-          >
-            <ShieldAlert className="h-3.5 w-3.5" />{" "}
-            {t("labels.toolbar.margins", { profile: activeProfile.shortName })}
-          </Button>
-          <input
-            ref={tracingInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleTracingImageUpload}
-            className="hidden"
-          />
-          <Button
-            size="sm"
-            variant={tracingImageUrl ? "secondary" : "outline"}
-            onClick={() => tracingInputRef.current?.click()}
-            title={t("labels.toolbar.tracingTitle")}
-          >
-            <ImagePlus className="h-3.5 w-3.5" /> {t("labels.toolbar.tracing")}
-          </Button>
-          {tracingImageUrl && (
-            <div className="flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]">
-              <input
-                type="range"
-                min={0.1}
-                max={0.9}
-                step={0.05}
-                value={tracingOpacity}
-                onChange={(ev) => setTracingOpacity(Number(ev.target.value))}
-                title={t("labels.toolbar.tracingOpacityTitle")}
-                className="w-14 accent-primary"
-              />
-              <button
-                type="button"
-                onClick={() => setTracingImageUrl(null)}
-                title={t("labels.toolbar.tracingRemoveTitle")}
-                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-          <select
-            value={snapMm}
-            onChange={(ev) => setSnapMm(Number(ev.target.value))}
-            title={t("labels.toolbar.snapTitle")}
-            className="rounded border border-border bg-background px-1.5 py-1 text-xs"
-          >
-            <option value={0}>{t("labels.toolbar.snapFree")}</option>
-            <option value={0.5}>{t("labels.toolbar.snap05")}</option>
-            <option value={1}>{t("labels.toolbar.snap1")}</option>
-          </select>
-          <label
-            className="flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 text-xs"
-            title={t("labels.toolbar.originYTitle")}
-          >
-            <input
-              type="checkbox"
-              checked={invertYAxis}
-              onChange={(ev) => setInvertYAxis(ev.target.checked)}
-              className="h-3 w-3 accent-primary"
-            />
-            <span>{t("labels.toolbar.originY")}</span>
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isDirty && <Badge variant="warning">{t("labels.unsavedChanges")}</Badge>}
-          <Badge variant={validation.valid ? "success" : "danger"}>
-            <CheckCircle2 className="mr-1 h-3 w-3" />
-            {validation.byteSize} B • {label.fields.length}/{LABEL_MAX_SLOTS}
-          </Badge>
-          <input
-            ref={jsonImportInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(ev) => void handleImportJson(ev)}
-            className="hidden"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => jsonImportInputRef.current?.click()}
-            title={t("labels.toolbar.importJsonTitle")}
-          >
-            <FileUp className="h-3.5 w-3.5" /> {t("labels.toolbar.import")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleExportJson}
-            title={t("labels.toolbar.exportJsonTitle")}
-          >
-            <Download className="h-3.5 w-3.5" /> JSON
-          </Button>
-          <Button
-            size="sm"
-            disabled={!validation.valid || isSaving}
-            onClick={() => void handleSendToScale()}
-          >
-            {isSaving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
-            {isSaving ? t("labels.sendingToScale") : t("labels.sendToScale")}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            title={t("labels.toolbar.testPrintTitle")}
-            onClick={() => void handleTestPrint()}
-          >
-            <Printer className="h-3.5 w-3.5" /> {t("labels.testPrint")}
-          </Button>
-        </div>
-      </div>
-
-      {/* Existing Formats on Scale */}
-      <div className="rounded-md border border-border bg-card p-3">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Layers className="h-4 w-4 text-primary" />
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("labels.scaleFormatsTitle")}
-            </h3>
-            <Badge variant={formatSource === "scale" ? "success" : "default"}>
-              {formatSource === "scale" ? t("labels.sourceScale") : t("labels.sourceLocal")}
-            </Badge>
-            <span className="text-xs text-muted-foreground">
-              {t("labels.formatsCount", { count: displayedFormats.length })}
-            </span>
-          </div>
-
-          <div className="relative w-full max-w-xs">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={formatSearch}
-              onChange={(ev) => setFormatSearch(ev.target.value)}
-              placeholder={t("labels.searchPlaceholder")}
-              className="w-full rounded border border-border bg-background py-1 pr-2 pl-8 text-xs"
-            />
-          </div>
-        </div>
-
-        {loadError && (
-          <div className="mb-2.5 flex items-center gap-2 rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{loadError}</span>
-          </div>
-        )}
-
-        {isLoadingFormats && displayedFormats.length === 0 ? (
-          <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>{t("labels.readingFromScale")}</span>
-          </div>
-        ) : filteredFormats.length === 0 ? (
-          <div className="rounded border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-            <p className="font-medium">{t("labels.noFormatsFound")}</p>
-            <p className="mt-0.5">{t("labels.noFormatsHint")}</p>
-          </div>
-        ) : (
-          <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:max-h-56 xl:grid-cols-5 2xl:grid-cols-6">
-            {filteredFormats.map((fmt) => {
-              const isCurrent = fmt.pfid === label.pfid;
-              const fmtWidthMm = hundredthsToMm(fmt.width_hundredths_mm).toFixed(1);
-              return (
-                <button
-                  key={fmt.pfid}
-                  type="button"
-                  onClick={() => selectFormatIntoEditor(fmt)}
-                  className={`flex cursor-pointer flex-col items-start rounded-md border p-2 text-left transition-colors ${
-                    isCurrent
-                      ? "border-primary bg-primary/10 ring-1 ring-primary/40"
-                      : "border-border bg-background hover:border-primary/50 hover:bg-muted/50"
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span className="font-mono text-xs font-semibold text-primary">
-                      PFID {fmt.pfid}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {isCurrent && (
-                        <Badge variant="default" className="px-1.5 py-0 text-[10px]">
-                          {t("labels.editingBadge")}
-                        </Badge>
-                      )}
-                      <Badge
-                        variant={fmt.active ? "success" : "default"}
-                        className="px-1.5 py-0 text-[10px]"
-                      >
-                        {fmt.active ? t("labels.active") : t("labels.inactive")}
-                      </Badge>
-                    </div>
-                  </div>
-                  <span className="mt-1 w-full truncate text-xs font-medium text-foreground">
-                    {fmt.name.trim() || t("labels.unnamedFormat", { pfid: fmt.pfid })}
-                  </span>
-                  <span className="mt-0.5 text-[11px] text-muted-foreground">
-                    {fmtWidthMm} mm • {t("labels.fieldsCount", { count: fmt.fields.length })}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Live PLU Preview Selector */}
-      <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-xs">
-        <span className="font-medium text-muted-foreground">{t("labels.livePreview")}</span>
-        <select
-          value={previewPlu?.id ?? ""}
-          onChange={(ev) => setPreviewPluId(ev.target.value)}
-          className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
-        >
-          {plus.length === 0 && <option value="">{t("labels.samplePlu")}</option>}
-          {plus.slice(0, 100).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)})
-            </option>
-          ))}
-        </select>
-        <label className="flex items-center gap-1.5">
-          <span className="text-muted-foreground">{t("labels.weightKg")}</span>
-          <input
-            type="number"
-            step="0.05"
-            min="0.05"
-            value={sampleWeightKg}
-            onChange={(ev) => setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))}
-            className="w-20 rounded border border-border bg-background px-2 py-1"
-          />
-        </label>
-        {!validation.valid && (
-          <span className="flex items-center gap-1 text-destructive">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            {validation.errors.join(" • ")}
-          </span>
-        )}
-        {validation.warnings.length > 0 && (
-          <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            {validation.warnings.join(" • ")}
-          </span>
-        )}
-      </div>
-
-      {/* Main 3-Column WYSIWYG Workspace */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[230px_minmax(0,1fr)_270px] xl:grid-cols-[260px_minmax(0,1fr)_310px] 2xl:grid-cols-[280px_minmax(0,1fr)_340px]">
-        {/* Left Palette + Active Layers */}
-        <div className="space-y-4 rounded-md border border-border bg-card p-3">
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-1">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {t("labels.addField")}
-              </h3>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {filteredFieldTypes.length}/{activeProfile.fieldTypes.length}
-              </span>
-            </div>
-            <div className="mb-2 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
               <select
-                aria-label={t("labels.palette.categoryAria")}
-                value={selectedCategory}
-                onChange={(ev) =>
-                  setSelectedCategory(ev.target.value as LabelFieldCategory | "all")
-                }
-                className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                aria-label={t("labels.scaleSelector")}
+                value={selectedScaleId}
+                onChange={(ev) => {
+                  const val = ev.target.value;
+                  setSelectedScaleId(val);
+                  setUserChoseManual(val === MANUAL_SCALE_ID);
+                }}
+                className="rounded border border-border bg-background px-2 py-1 text-sm"
               >
-                <option value="all">
-                  {t("labels.palette.allCategories", { count: activeProfile.fieldTypes.length })}
-                </option>
-                {activeProfile.categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.label}
+                {xsScales.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.ip_address})
                   </option>
                 ))}
+                <option value={MANUAL_SCALE_ID}>{t("labels.manualIpOption")}</option>
               </select>
-              <div className="relative">
+
+              {selectedScaleId === MANUAL_SCALE_ID && (
+                <input
+                  type="text"
+                  value={manualHost}
+                  onChange={(ev) => setManualHost(ev.target.value)}
+                  placeholder="192.168.x.x"
+                  className="w-36 rounded border border-border bg-background px-2 py-1"
+                />
+              )}
+
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isLoadingFormats}
+                onClick={() => void fetchScaleFormats(true)}
+              >
+                {isLoadingFormats ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                {isLoadingFormats ? t("labels.readingFromScale") : t("labels.readFromScale")}
+              </Button>
+
+              <div className="h-5 w-px bg-border" />
+
+              <label className="flex items-center gap-1">
+                <span className="text-xs text-muted-foreground">PFID</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={label.pfid}
+                  onChange={(ev) =>
+                    updateLabel((prev) => ({
+                      ...prev,
+                      pfid: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
+                    }))
+                  }
+                  className="w-16 rounded border border-border bg-background px-2 py-1"
+                />
+              </label>
+              <Button size="sm" variant="outline" onClick={() => void handleLoadSinglePfid()}>
+                <Upload className="h-3.5 w-3.5" /> {t("labels.loadPfid")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleNewBlankFormat}>
+                <FilePlus2 className="h-3.5 w-3.5" /> {t("labels.newFormat")}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="icon"
+                variant="outline"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                title={t("labels.toolbar.undo")}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                title={t("labels.toolbar.redo")}
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </Button>
+              <div className="h-5 w-px bg-border" />
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}
+                title={t("labels.toolbar.zoomOut")}
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </Button>
+              <button
+                type="button"
+                onClick={() => setZoom(1.0)}
+                title={t("labels.toolbar.zoomReset")}
+                className="w-11 cursor-pointer rounded px-1 py-0.5 text-center font-mono text-xs tabular-nums hover:bg-muted"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(1))))}
+                title={t("labels.toolbar.zoomIn")}
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={handleZoomFit}
+                title={t("labels.toolbar.zoomFit")}
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant={showGrid ? "secondary" : "outline"}
+                onClick={() => setShowGrid((g) => !g)}
+                title={t("labels.toolbar.toggleGrid")}
+              >
+                <Grid3X3 className="h-3.5 w-3.5" />
+              </Button>
+              <select
+                aria-label={t("labels.toolbar.profileAria")}
+                value={profileId}
+                onChange={(ev) => {
+                  const nextId = ev.target.value as ScaleCapabilityId;
+                  if (nextId === profileId) {
+                    return;
+                  }
+                  if (label.fields.length > 0) {
+                    setPendingConversion(
+                      convertLabelFormatProfile(label, profileId, nextId, heightMm),
+                    );
+                  } else {
+                    setProfileId(nextId);
+                    setSelectedCategory("all");
+                  }
+                }}
+                title={t("labels.toolbar.profileTitle")}
+                className="rounded border border-border bg-background px-2 py-1 text-xs font-medium"
+              >
+                <option value="avery_berkel_xs">{t("labels.toolbar.profileXs")}</option>
+                <option value="avery_berkel_xti">{t("labels.toolbar.profileXti")}</option>
+              </select>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleOpenConvertModal}
+                title={t("labels.toolbar.convertTitle")}
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" /> {t("labels.toolbar.convert")}
+              </Button>
+
+              <Button
+                size="sm"
+                variant={showDeadspace ? "secondary" : "outline"}
+                onClick={() => setShowDeadspace((d) => !d)}
+                title={t("labels.toolbar.marginsTitle", {
+                  profile: activeProfile.shortName,
+                  width: activeProfile.printer.printheadWidthMm,
+                })}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />{" "}
+                {t("labels.toolbar.margins", { profile: activeProfile.shortName })}
+              </Button>
+              <input
+                ref={tracingInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleTracingImageUpload}
+                className="hidden"
+              />
+              <Button
+                size="sm"
+                variant={tracingImageUrl ? "secondary" : "outline"}
+                onClick={() => tracingInputRef.current?.click()}
+                title={t("labels.toolbar.tracingTitle")}
+              >
+                <ImagePlus className="h-3.5 w-3.5" /> {t("labels.toolbar.tracing")}
+              </Button>
+              {tracingImageUrl && (
+                <div className="flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]">
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.9}
+                    step={0.05}
+                    value={tracingOpacity}
+                    onChange={(ev) => setTracingOpacity(Number(ev.target.value))}
+                    title={t("labels.toolbar.tracingOpacityTitle")}
+                    className="w-14 accent-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTracingImageUrl(null)}
+                    title={t("labels.toolbar.tracingRemoveTitle")}
+                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+              <select
+                value={snapMm}
+                onChange={(ev) => setSnapMm(Number(ev.target.value))}
+                title={t("labels.toolbar.snapTitle")}
+                className="rounded border border-border bg-background px-1.5 py-1 text-xs"
+              >
+                <option value={0}>{t("labels.toolbar.snapFree")}</option>
+                <option value={0.5}>{t("labels.toolbar.snap05")}</option>
+                <option value={1}>{t("labels.toolbar.snap1")}</option>
+              </select>
+              <label
+                className="flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 text-xs"
+                title={t("labels.toolbar.originYTitle")}
+              >
+                <input
+                  type="checkbox"
+                  checked={invertYAxis}
+                  onChange={(ev) => setInvertYAxis(ev.target.checked)}
+                  className="h-3 w-3 accent-primary"
+                />
+                <span>{t("labels.toolbar.originY")}</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isDirty && <Badge variant="warning">{t("labels.unsavedChanges")}</Badge>}
+              <Badge variant={validation.valid ? "success" : "danger"}>
+                <CheckCircle2 className="mr-1 h-3 w-3" />
+                {validation.byteSize} B • {label.fields.length}/{LABEL_MAX_SLOTS}
+              </Badge>
+              <input
+                ref={jsonImportInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={(ev) => void handleImportJson(ev)}
+                className="hidden"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => jsonImportInputRef.current?.click()}
+                title={t("labels.toolbar.importJsonTitle")}
+              >
+                <FileUp className="h-3.5 w-3.5" /> {t("labels.toolbar.import")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleExportJson}
+                title={t("labels.toolbar.exportJsonTitle")}
+              >
+                <Download className="h-3.5 w-3.5" /> JSON
+              </Button>
+              <Button
+                size="sm"
+                disabled={!validation.valid || isSaving}
+                onClick={() => void handleSendToScale()}
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                {isSaving ? t("labels.sendingToScale") : t("labels.sendToScale")}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                title={t("labels.toolbar.testPrintTitle")}
+                onClick={() => void handleTestPrint()}
+              >
+                <Printer className="h-3.5 w-3.5" /> {t("labels.testPrint")}
+              </Button>
+            </div>
+          </div>
+
+          {/* Existing Formats on Scale */}
+          <div className="rounded-md border border-border bg-card p-3">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Layers className="h-4 w-4 text-primary" />
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("labels.scaleFormatsTitle")}
+                </h3>
+                <Badge variant={formatSource === "scale" ? "success" : "default"}>
+                  {formatSource === "scale" ? t("labels.sourceScale") : t("labels.sourceLocal")}
+                </Badge>
+                <span className="text-xs text-muted-foreground">
+                  {t("labels.formatsCount", { count: displayedFormats.length })}
+                </span>
+              </div>
+
+              <div className="relative w-full max-w-xs">
                 <Search
-                  className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <input
                   type="search"
-                  value={fieldSearch}
-                  onChange={(ev) => setFieldSearch(ev.target.value)}
-                  placeholder={t("labels.palette.filterPlaceholder")}
-                  className="w-full rounded border border-border bg-background py-1 pr-2 pl-6 text-xs"
+                  value={formatSearch}
+                  onChange={(ev) => setFormatSearch(ev.target.value)}
+                  placeholder={t("labels.searchPlaceholder")}
+                  className="w-full rounded border border-border bg-background py-1 pr-2 pl-8 text-xs"
                 />
               </div>
             </div>
-            <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1 xl:max-h-[34vh]">
-              {filteredFieldTypes.map((item) => (
-                <Button
-                  key={item.key ?? `${item.ft}-${item.label}`}
-                  size="sm"
-                  variant="outline"
-                  className="justify-start text-xs"
-                  onClick={() => handleAddField(item)}
-                >
-                  <span className="mr-1.5 w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
-                    {item.ft}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                </Button>
-              ))}
-            </div>
-          </div>
 
-          <div className="border-t border-border pt-3">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("labels.palette.layersTitle", { count: label.fields.length })}
-            </h3>
-            <div className="max-h-56 space-y-1 overflow-y-auto pr-1 text-xs xl:max-h-[28vh]">
-              {label.fields.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">{t("labels.palette.noFields")}</p>
-              ) : (
-                label.fields.map((f) => {
-                  const meta =
-                    getFieldTypeMeta(f.field_type, profileId, f.dsr) ??
-                    getFieldTypeMeta(f.field_type, undefined, f.dsr);
-                  const active = selectedSlots.includes(f.slot);
-                  const offLabel = isFieldOffLabel(f, widthMm, heightMm);
-                  const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm, profileId);
-                  const overlapping = overlappingSlots.has(f.slot);
+            {loadError && (
+              <div className="mb-2.5 flex items-center gap-2 rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{loadError}</span>
+              </div>
+            )}
+
+            {isLoadingFormats && displayedFormats.length === 0 ? (
+              <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{t("labels.readingFromScale")}</span>
+              </div>
+            ) : filteredFormats.length === 0 ? (
+              <div className="rounded border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                <p className="font-medium">{t("labels.noFormatsFound")}</p>
+                <p className="mt-0.5">{t("labels.noFormatsHint")}</p>
+              </div>
+            ) : (
+              <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:max-h-56 xl:grid-cols-5 2xl:grid-cols-6">
+                {filteredFormats.map((fmt) => {
+                  const isCurrent = fmt.pfid === label.pfid;
+                  const fmtWidthMm = hundredthsToMm(fmt.width_hundredths_mm).toFixed(1);
                   return (
                     <button
-                      key={`layer-${f.slot}`}
+                      key={fmt.pfid}
                       type="button"
-                      onClick={(ev) => {
-                        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-                          toggleSlotSelection(f.slot);
-                        } else {
-                          setSelectedSlot(f.slot);
-                        }
-                      }}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-1 rounded border px-2 py-1 text-left ${
-                        active
-                          ? "border-primary bg-primary/10 font-medium text-primary"
-                          : "border-border bg-background hover:bg-muted/50"
+                      onClick={() => selectFormatIntoEditor(fmt)}
+                      className={`flex cursor-pointer flex-col items-start rounded-md border p-2 text-left transition-colors ${
+                        isCurrent
+                          ? "border-primary bg-primary/10 ring-1 ring-primary/40"
+                          : "border-border bg-background hover:border-primary/50 hover:bg-muted/50"
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-1 truncate">
-                        {offLabel && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
-                            title={t("labels.palette.offLabel")}
-                          />
-                        )}
-                        {!offLabel && (inDeadspace || overlapping) && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                            title={
-                              overlapping
-                                ? t("labels.palette.overlapping")
-                                : t("labels.palette.inDeadspace")
-                            }
-                          />
-                        )}
-                        <span className="truncate">
-                          #{f.slot} {meta?.label ?? `FT ${f.field_type}`}
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span className="font-mono text-xs font-semibold text-primary">
+                          PFID {fmt.pfid}
                         </span>
+                        <div className="flex items-center gap-1">
+                          {isCurrent && (
+                            <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+                              {t("labels.editingBadge")}
+                            </Badge>
+                          )}
+                          <Badge
+                            variant={fmt.active ? "success" : "default"}
+                            className="px-1.5 py-0 text-[10px]"
+                          >
+                            {fmt.active ? t("labels.active") : t("labels.inactive")}
+                          </Badge>
+                        </div>
+                      </div>
+                      <span className="mt-1 w-full truncate text-xs font-medium text-foreground">
+                        {fmt.name.trim() || t("labels.unnamedFormat", { pfid: fmt.pfid })}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                        {tenthsToMm(f.x1).toFixed(0)},{tenthsToMm(f.y1).toFixed(0)}
+                      <span className="mt-0.5 text-[11px] text-muted-foreground">
+                        {fmtWidthMm} mm • {t("labels.fieldsCount", { count: fmt.fields.length })}
                       </span>
                     </button>
                   );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Center Canvas with Alignment Bar, mm Rulers & Status Bar */}
-        <div
-          ref={canvasContainerRef}
-          role="application"
-          aria-label={t("labels.canvas.aria")}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: Interactive canvas handles keyboard shortcuts and arrow-key positioning
-          tabIndex={0}
-          onKeyDown={onCanvasKeyDown}
-          className="flex min-w-0 flex-col items-center justify-between gap-3 overflow-auto rounded-md border border-border bg-muted/40 p-4 outline-none focus:ring-1 focus:ring-primary/30"
-        >
-          {/* CAD Alignment, Sizing, Distribution & Clipboard Bar */}
-          <div className="flex w-full flex-wrap items-center justify-between gap-1.5 rounded border border-border bg-card/90 px-2 py-1 text-[11px]">
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length === 0}
-                onClick={handleCutSelected}
-                title={t("labels.canvas.cut")}
-              >
-                <Scissors className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length === 0}
-                onClick={handleCopySelected}
-                title={t("labels.canvas.copy")}
-              >
-                <Copy className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={clipboardFields.length === 0}
-                onClick={handlePasteFields}
-                title={t("labels.canvas.paste")}
-              >
-                <ClipboardPaste className="h-3.5 w-3.5" />
-              </Button>
-
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("left")}
-                title={t("labels.canvas.alignLeft")}
-              >
-                <AlignStartVertical className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("center-h")}
-                title={t("labels.canvas.alignCenterH")}
-              >
-                <AlignCenterVertical className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("right")}
-                title={t("labels.canvas.alignRight")}
-              >
-                <AlignEndVertical className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("top")}
-                title={t("labels.canvas.alignTop")}
-              >
-                <AlignStartHorizontal className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("center-v")}
-                title={t("labels.canvas.alignCenterV")}
-              >
-                <AlignCenterHorizontal className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleAlign("bottom")}
-                title={t("labels.canvas.alignBottom")}
-              >
-                <AlignEndHorizontal className="h-3.5 w-3.5" />
-              </Button>
-
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleMatchSize("width")}
-                title={t("labels.canvas.matchWidth")}
-              >
-                <MoveHorizontal className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 2}
-                onClick={() => handleMatchSize("height")}
-                title={t("labels.canvas.matchHeight")}
-              >
-                <MoveVertical className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 3}
-                onClick={() => handleDistribute("horizontal")}
-                title={t("labels.canvas.distributeH")}
-              >
-                <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-6 w-6"
-                disabled={selectedSlots.length < 3}
-                onClick={() => handleDistribute("vertical")}
-                title={t("labels.canvas.distributeV")}
-              >
-                <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-            <span className="text-[10px] text-muted-foreground">
-              {t("labels.canvas.shortcutsHint")}
-            </span>
-          </div>
-
-          <div className="inline-block select-none">
-            {/* Top Horizontal Ruler (mm) */}
-            <div className="ml-7 flex items-end" style={{ width: widthMm * pxPerMm, height: 22 }}>
-              <div className="relative h-full w-full border-b border-border text-[9px] text-muted-foreground">
-                {hTicks.map((mm) => (
-                  <div
-                    key={mm}
-                    className="absolute bottom-0 border-l border-border"
-                    style={{
-                      left: mm * pxPerMm,
-                      height: mm % 10 === 0 ? 12 : 6,
-                    }}
-                  >
-                    {mm % 10 === 0 && <span className="ml-0.5">{mm}</span>}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex">
-              {/* Left Vertical Ruler (mm) */}
-              <div
-                className="relative w-7 border-r border-border text-[9px] text-muted-foreground"
-                style={{ height: heightMm * pxPerMm }}
-              >
-                {vTicks.map((mm) => (
-                  <div
-                    key={mm}
-                    className="absolute right-0 border-t border-border"
-                    style={{
-                      top: (invertYAxis ? heightMm - mm : mm) * pxPerMm,
-                      width: mm % 10 === 0 ? 12 : 6,
-                    }}
-                  >
-                    {mm % 10 === 0 && (
-                      <span className="absolute -left-5 -top-1.5 text-[9px]">{mm}</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* Label Paper Surface */}
-              <div
-                className="relative overflow-hidden rounded-xs border border-slate-400 bg-white text-slate-900 shadow-md"
-                style={{
-                  width: widthMm * pxPerMm,
-                  height: heightMm * pxPerMm,
-                  backgroundImage: showGrid
-                    ? "linear-gradient(to right, rgba(148,163,184,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.18) 1px, transparent 1px)"
-                    : undefined,
-                  backgroundSize: showGrid ? `${5 * pxPerMm}px ${5 * pxPerMm}px` : undefined,
-                }}
-                onPointerMove={onCanvasPointerMove}
-                onPointerUp={stopDrag}
-                onPointerCancel={stopDrag}
-                onPointerLeave={() => setCursorMm(null)}
-                onPointerDown={() => setSelectedSlot(null)}
-              >
-                {/* Pre-printed label tracing image */}
-                {tracingImageUrl && (
-                  <img
-                    src={tracingImageUrl}
-                    alt={t("labels.canvas.tracingAlt")}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-fill select-none"
-                    style={{ opacity: tracingOpacity }}
-                  />
-                )}
-
-                {/* XS printer non-printable deadspace overlay (56 mm printhead + 2 mm PSNPA) */}
-                {showDeadspace && (
-                  <div className="pointer-events-none absolute inset-0 z-0">
-                    {printableArea.leftMm > 0 && (
-                      <div
-                        className="absolute top-0 bottom-0 left-0 bg-rose-500/10"
-                        style={{ width: printableArea.leftMm * pxPerMm }}
-                      />
-                    )}
-                    {widthMm - printableArea.rightMm > 0 && (
-                      <div
-                        className="absolute top-0 right-0 bottom-0 bg-rose-500/10"
-                        style={{ width: (widthMm - printableArea.rightMm) * pxPerMm }}
-                      />
-                    )}
-                    {printableArea.bottomMm > 0 && (
-                      <div
-                        className={`absolute right-0 left-0 bg-rose-500/10 ${
-                          invertYAxis ? "bottom-0" : "top-0"
-                        }`}
-                        style={{ height: printableArea.bottomMm * pxPerMm }}
-                      />
-                    )}
-                    <div
-                      className="absolute border border-dashed border-rose-400/50"
-                      style={{
-                        left: printableArea.leftMm * pxPerMm,
-                        width: printableArea.printableWidthMm * pxPerMm,
-                        top:
-                          (invertYAxis ? heightMm - printableArea.topMm : printableArea.bottomMm) *
-                          pxPerMm,
-                        height: printableArea.printableHeightMm * pxPerMm,
-                      }}
-                    />
-                  </div>
-                )}
-
-                {label.fields.map((field) => {
-                  const rect = fieldToScreenRectMm(field, heightMm, invertYAxis);
-                  const left = rect.leftMm * pxPerMm;
-                  const top = rect.topMm * pxPerMm;
-                  const w = Math.max(8, rect.widthMm * pxPerMm);
-                  const h = Math.max(4, rect.heightMm * pxPerMm);
-                  const fontSpec = getAbmlFontSpec(field.font);
-                  const scaledFontPx = Math.max(7, fontSpec.heightMm * pxPerMm);
-                  const alignment = fieldStyleAlignment(field.style);
-                  const isMultiline =
-                    field.field_type === 1 ||
-                    field.field_type === 2 ||
-                    field.field_type === 3 ||
-                    field.field_type === 11 ||
-                    field.field_type === 12 ||
-                    field.field_type === 13 ||
-                    field.field_type === 14 ||
-                    field.field_type === 15 ||
-                    field.field_type === 73 ||
-                    field.field_type === 74 ||
-                    field.field_type === 142 ||
-                    field.field_type === 143;
-                  const isLine = field.field_type === 26 || field.field_type === 57;
-                  const isBox = field.field_type === 27 || field.field_type === 58;
-                  const isSelected = selectedSlots.includes(field.slot);
-                  const isPrimarySelected = field.slot === selectedSlot;
-                  const offLabel = isFieldOffLabel(field, widthMm, heightMm);
-                  const inDeadspace =
-                    showDeadspace && isFieldInDeadspace(field, widthMm, heightMm, profileId);
-                  const overlapping = overlappingSlots.has(field.slot);
-                  const fieldWarningTitle = offLabel
-                    ? t("labels.canvas.warnOffLabel")
-                    : overlapping
-                      ? t("labels.canvas.warnOverlapping")
-                      : inDeadspace
-                        ? t("labels.canvas.warnDeadspace")
-                        : undefined;
-                  const text = resolveFieldPreviewText(
-                    field,
-                    previewPlu,
-                    sampleWeightKg,
-                    storedTexts,
-                    barcodeFormats,
-                  );
-
-                  const barcodeFmt =
-                    field.field_type === 10
-                      ? barcodeFormats.find(
-                          (b) => b.bid === (field.dsr || previewPlu?.barcode_format_id || 1),
-                        )
-                      : null;
-                  const barcodeDef =
-                    field.field_type === 10 ? parseBarcodeDefinition(barcodeFmt) : null;
-                  const barcodeSvg =
-                    field.field_type === 10 && barcodeDef
-                      ? encodeBarcodeToBars(
-                          resolveBarcodeTemplate(barcodeDef, previewPlu, sampleWeightKg).code,
-                          barcodeDef.bt,
-                        )
-                      : null;
-
-                  const justifyClass =
-                    alignment === "center"
-                      ? "justify-center text-center"
-                      : alignment === "right"
-                        ? "justify-end text-right"
-                        : "justify-start text-left";
-
-                  const ringClass = isSelected
-                    ? isPrimarySelected
-                      ? "z-20 ring-2 ring-primary ring-offset-1"
-                      : "z-20 ring-2 ring-primary/65"
-                    : offLabel
-                      ? "z-10 ring-2 ring-destructive"
-                      : overlapping || inDeadspace
-                        ? "z-10 ring-1 ring-amber-500/80 hover:ring-amber-500"
-                        : "z-10 hover:ring-1 hover:ring-slate-400";
-
-                  return (
-                    <div
-                      key={field.slot}
-                      title={fieldWarningTitle}
-                      onPointerDown={(ev) => {
-                        ev.stopPropagation();
-                        let activeSlots: number[];
-                        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-                          activeSlots = selectedSlots.includes(field.slot)
-                            ? selectedSlots.filter((s) => s !== field.slot)
-                            : [...selectedSlots, field.slot];
-                          setSelectedSlots(activeSlots);
-                          if (!activeSlots.includes(field.slot)) {
-                            return;
-                          }
-                        } else if (selectedSlots.includes(field.slot) && selectedSlots.length > 1) {
-                          activeSlots = selectedSlots;
-                        } else {
-                          activeSlots = [field.slot];
-                          setSelectedSlots(activeSlots);
-                        }
-
-                        const activeSet = new Set(activeSlots);
-                        const origFields: DragOrigField[] = label.fields
-                          .filter((f) => activeSet.has(f.slot))
-                          .map((f) => ({
-                            slot: f.slot,
-                            x1: f.x1,
-                            y1: f.y1,
-                            x2: f.x2,
-                            y2: f.y2,
-                          }));
-
-                        setUndoStack((stack) => [...stack.slice(-29), cloneFormatModel(label)]);
-                        setRedoStack([]);
-                        ev.currentTarget.parentElement?.setPointerCapture(ev.pointerId);
-                        dragRef.current = {
-                          mode: "move",
-                          startClientX: ev.clientX,
-                          startClientY: ev.clientY,
-                          origFields,
-                        };
-                      }}
-                      className={`absolute cursor-move ${isPrimarySelected && selectedSlots.length === 1 ? "overflow-visible" : "overflow-hidden"} ${ringClass} ${
-                        isBox ? "border-2 border-slate-900" : ""
-                      } ${isLine ? "bg-slate-900" : ""}`}
-                      style={{
-                        left,
-                        top,
-                        width: w,
-                        height: h,
-                        transform: `rotate(${rotationDegrees(field.orientation)}deg)`,
-                        transformOrigin: "center center",
-                      }}
-                    >
-                      {field.field_type === 10 && barcodeSvg ? (
-                        <div className="flex h-full w-full flex-col items-center justify-between overflow-hidden px-0.5 py-0.5">
-                          <svg
-                            role="img"
-                            aria-label={t("labels.canvas.barcodePreviewAria")}
-                            viewBox={`0 0 ${barcodeSvg.totalModules} 30`}
-                            className="h-3/4 w-full"
-                            preserveAspectRatio="none"
-                          >
-                            {barcodeSvg.bars.map((bar) => (
-                              <rect
-                                key={bar.x}
-                                x={bar.x}
-                                y={0}
-                                width={bar.width}
-                                height={30}
-                                fill="#0f172a"
-                              />
-                            ))}
-                          </svg>
-                          <span
-                            className="font-mono leading-none tracking-tight"
-                            style={{ fontSize: Math.max(7, Math.min(11, h * 0.22)) }}
-                          >
-                            {text}
-                          </span>
-                        </div>
-                      ) : isLine || isBox ? null : (
-                        <div
-                          className={`flex h-full w-full overflow-hidden px-0.5 leading-[1.08] ${justifyClass} ${
-                            isMultiline
-                              ? "items-start whitespace-pre-wrap break-words"
-                              : "items-end whitespace-nowrap"
-                          }`}
-                          style={{
-                            fontSize: scaledFontPx,
-                            fontWeight: fontSpec.bold ? 700 : 400,
-                            fontFamily:
-                              "'Arial Narrow', 'Liberation Sans Narrow', Arial, Helvetica, sans-serif",
-                          }}
-                        >
-                          {text}
-                        </div>
-                      )}
-
-                      {isPrimarySelected &&
-                        selectedSlots.length === 1 &&
-                        RESIZE_HANDLES.map(({ handle, className }) => (
-                          <div
-                            key={handle}
-                            onPointerDown={(ev) => {
-                              ev.stopPropagation();
-                              setUndoStack((stack) => [
-                                ...stack.slice(-29),
-                                cloneFormatModel(label),
-                              ]);
-                              setRedoStack([]);
-                              ev.currentTarget.parentElement?.parentElement?.setPointerCapture(
-                                ev.pointerId,
-                              );
-                              dragRef.current = {
-                                mode: handle,
-                                startClientX: ev.clientX,
-                                startClientY: ev.clientY,
-                                origFields: [
-                                  {
-                                    slot: field.slot,
-                                    x1: field.x1,
-                                    y1: field.y1,
-                                    x2: field.x2,
-                                    y2: field.y2,
-                                  },
-                                ],
-                              };
-                            }}
-                            className={`absolute h-2 w-2 rounded-[1px] border border-white bg-primary shadow-xs ${className}`}
-                          />
-                        ))}
-                    </div>
-                  );
                 })}
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Live Status Bar */}
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/90 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-            <div className="flex flex-wrap items-center gap-3">
-              <span>
-                {t("labels.canvas.statusLabel", {
-                  w: widthMm.toFixed(1),
-                  h: heightMm.toFixed(1),
-                })}
-              </span>
-              <span>
-                {t("labels.canvas.statusCursor", {
-                  pos: cursorMm ? `${cursorMm.x.toFixed(1)}, ${cursorMm.y.toFixed(1)} mm` : "—",
-                })}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span>
-                {selectedSlots.length === 0
-                  ? t("labels.canvas.statusNoSelection")
-                  : selectedSlots.length === 1
-                    ? `#${selectedSlot} ${selectedFieldMeta?.label ?? ""}`
-                    : t("labels.canvas.statusMultiSelected", { count: selectedSlots.length })}
-              </span>
-              <span>{t("labels.canvas.statusZoom", { pct: Math.round(zoom * 100) })}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Property Inspector */}
-        <div className="space-y-4 rounded-md border border-border bg-card p-3 text-xs">
-          <div className="space-y-2 border-b border-border pb-3">
-            <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("labels.labelFormatSection")}
-            </h3>
-            <label className="flex flex-col gap-1">
-              <span>{t("labels.formatName")}</span>
+          {/* Live PLU Preview Selector */}
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-xs">
+            <span className="font-medium text-muted-foreground">{t("labels.livePreview")}</span>
+            <select
+              value={previewPlu?.id ?? ""}
+              onChange={(ev) => setPreviewPluId(ev.target.value)}
+              className="max-w-xs rounded border border-border bg-background px-2 py-1 text-xs"
+            >
+              {plus.length === 0 && <option value="">{t("labels.samplePlu")}</option>}
+              {plus.slice(0, 100).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.key.did}:{p.key.plu} — {p.description} (${(p.price_1 / 100).toFixed(2)})
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">{t("labels.weightKg")}</span>
               <input
-                type="text"
-                maxLength={27}
-                value={label.name}
-                onChange={(ev) => updateLabel((prev) => ({ ...prev, name: ev.target.value }))}
-                className="rounded border border-border bg-background px-2 py-1"
+                type="number"
+                step="0.05"
+                min="0.05"
+                value={sampleWeightKg}
+                onChange={(ev) => setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))}
+                className="w-20 rounded border border-border bg-background px-2 py-1"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span>{t("labels.inspector.stationery")}</span>
-              <select
-                value={
-                  STATIONERY_PRESETS.find(
-                    (p) =>
-                      Math.abs(p.widthMm - widthMm) < 0.1 && Math.abs(p.heightMm - heightMm) < 0.1,
-                  )?.id ?? ""
-                }
-                onChange={(ev) => {
-                  const preset = STATIONERY_PRESETS.find((p) => p.id === ev.target.value);
-                  if (!preset) {
-                    return;
-                  }
-                  updateLabel((prev) => ({
-                    ...prev,
-                    width_hundredths_mm: mmToHundredths(preset.widthMm),
-                    height_tenths_mm: mmToTenths(preset.heightMm),
-                  }));
-                  setHeightMm(preset.heightMm);
-                }}
-                className="rounded border border-border bg-background px-2 py-1"
-              >
-                <option value="">
-                  {t("labels.inspector.stationeryCustom", {
-                    w: widthMm.toFixed(0),
-                    h: heightMm.toFixed(0),
-                  })}
-                </option>
-                {STATIONERY_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1">
-                <span>{t("labels.widthMm")}</span>
-                <input
-                  type="number"
-                  min={activeProfile.printer.minWidthMm}
-                  max={activeProfile.printer.maxWidthMm}
-                  value={widthMm}
-                  onChange={(ev) =>
-                    updateLabel((prev) => ({
-                      ...prev,
-                      width_hundredths_mm: mmToHundredths(Number(ev.target.value) || 59),
-                    }))
-                  }
-                  className="rounded border border-border bg-background px-2 py-1"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span>{t("labels.heightMm")}</span>
-                <input
-                  type="number"
-                  min={activeProfile.printer.minHeightMm}
-                  max={activeProfile.printer.maxHeightMm}
-                  value={heightMm}
-                  onChange={(ev) =>
-                    setHeightMm(
-                      Math.max(
-                        activeProfile.printer.minHeightMm,
-                        Math.min(activeProfile.printer.maxHeightMm, Number(ev.target.value) || 40),
-                      ),
-                    )
-                  }
-                  className="rounded border border-border bg-background px-2 py-1"
-                />
-              </label>
-            </div>
-            <div className="flex items-center justify-between pt-1">
-              <span>{t("labels.orientation")}</span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  updateLabel((prev) => {
-                    const allowed = activeProfile.allowedOrientations;
-                    const idx = allowed.indexOf(prev.orientation);
-                    const nextOrientation = allowed[(idx + 1) % allowed.length] ?? 0;
-                    return { ...prev, orientation: nextOrientation };
-                  })
-                }
-              >
-                <RotateCw className="h-3 w-3" /> {rotationDegrees(label.orientation)}°
-              </Button>
-            </div>
+            {!validation.valid && (
+              <span className="flex items-center gap-1 text-destructive">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                {validation.errors.join(" • ")}
+              </span>
+            )}
+            {validation.warnings.length > 0 && (
+              <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {validation.warnings.join(" • ")}
+              </span>
+            )}
           </div>
 
-          {selectedField ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-1">
-                <div className="min-w-0">
-                  <h3 className="truncate font-semibold uppercase tracking-wide text-muted-foreground">
-                    Slot #{selectedField.slot}
+          {/* Main 3-Column WYSIWYG Workspace */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[230px_minmax(0,1fr)_270px] xl:grid-cols-[260px_minmax(0,1fr)_310px] 2xl:grid-cols-[280px_minmax(0,1fr)_340px]">
+            {/* Left Palette + Active Layers */}
+            <div className="space-y-4 rounded-md border border-border bg-card p-3">
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-1">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("labels.addField")}
                   </h3>
-                  <p className="truncate text-[11px] text-foreground">{selectedFieldTypeLabel}</p>
+                  <span className="font-mono text-[10px] text-muted-foreground">
+                    {filteredFieldTypes.length}/{activeProfile.fieldTypes.length}
+                  </span>
                 </div>
-                <div className="flex items-center gap-0.5">
+                <div className="mb-2 space-y-1.5">
+                  <select
+                    aria-label={t("labels.palette.categoryAria")}
+                    value={selectedCategory}
+                    onChange={(ev) =>
+                      setSelectedCategory(ev.target.value as LabelFieldCategory | "all")
+                    }
+                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                  >
+                    <option value="all">
+                      {t("labels.palette.allCategories", {
+                        count: activeProfile.fieldTypes.length,
+                      })}
+                    </option>
+                    {activeProfile.categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={fieldSearch}
+                      onChange={(ev) => setFieldSearch(ev.target.value)}
+                      placeholder={t("labels.palette.filterPlaceholder")}
+                      className="w-full rounded border border-border bg-background py-1 pr-2 pl-6 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:grid-cols-1 xl:max-h-[34vh]">
+                  {filteredFieldTypes.map((item) => (
+                    <Button
+                      key={item.key ?? `${item.ft}-${item.label}`}
+                      size="sm"
+                      variant="outline"
+                      className="justify-start text-xs"
+                      onClick={() => handleAddField(item)}
+                    >
+                      <span className="mr-1.5 w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
+                        {item.ft}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("labels.palette.layersTitle", { count: label.fields.length })}
+                </h3>
+                <div className="max-h-56 space-y-1 overflow-y-auto pr-1 text-xs xl:max-h-[28vh]">
+                  {label.fields.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("labels.palette.noFields")}
+                    </p>
+                  ) : (
+                    label.fields.map((f) => {
+                      const meta =
+                        getFieldTypeMeta(f.field_type, profileId, f.dsr) ??
+                        getFieldTypeMeta(f.field_type, undefined, f.dsr);
+                      const active = selectedSlots.includes(f.slot);
+                      const offLabel = isFieldOffLabel(f, widthMm, heightMm);
+                      const inDeadspace = isFieldInDeadspace(f, widthMm, heightMm, profileId);
+                      const overlapping = overlappingSlots.has(f.slot);
+                      return (
+                        <button
+                          key={`layer-${f.slot}`}
+                          type="button"
+                          onClick={(ev) => {
+                            if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+                              toggleSlotSelection(f.slot);
+                            } else {
+                              setSelectedSlot(f.slot);
+                            }
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-1 rounded border px-2 py-1 text-left ${
+                            active
+                              ? "border-primary bg-primary/10 font-medium text-primary"
+                              : "border-border bg-background hover:bg-muted/50"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1 truncate">
+                            {offLabel && (
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                                title={t("labels.palette.offLabel")}
+                              />
+                            )}
+                            {!offLabel && (inDeadspace || overlapping) && (
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                                title={
+                                  overlapping
+                                    ? t("labels.palette.overlapping")
+                                    : t("labels.palette.inDeadspace")
+                                }
+                              />
+                            )}
+                            <span className="truncate">
+                              #{f.slot} {meta?.label ?? `FT ${f.field_type}`}
+                            </span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                            {tenthsToMm(f.x1).toFixed(0)},{tenthsToMm(f.y1).toFixed(0)}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Center Canvas with Alignment Bar, mm Rulers & Status Bar */}
+            <div
+              ref={canvasContainerRef}
+              role="application"
+              aria-label={t("labels.canvas.aria")}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: Interactive canvas handles keyboard shortcuts and arrow-key positioning
+              tabIndex={0}
+              onKeyDown={onCanvasKeyDown}
+              className="flex min-w-0 flex-col items-center justify-between gap-3 overflow-auto rounded-md border border-border bg-muted/40 p-4 outline-none focus:ring-1 focus:ring-primary/30"
+            >
+              {/* CAD Alignment, Sizing, Distribution & Clipboard Bar */}
+              <div className="flex w-full flex-wrap items-center justify-between gap-1.5 rounded border border-border bg-card/90 px-2 py-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1">
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7"
-                    title={t("labels.inspector.bringToFront")}
-                    onClick={() => handleReorderLayer(selectedField.slot, "front")}
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length === 0}
+                    onClick={handleCutSelected}
+                    title={t("labels.canvas.cut")}
                   >
-                    <ArrowUpToLine className="h-3.5 w-3.5" />
+                    <Scissors className="h-3.5 w-3.5" />
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7"
-                    title={t("labels.inspector.sendToBack")}
-                    onClick={() => handleReorderLayer(selectedField.slot, "back")}
-                  >
-                    <ArrowDownToLine className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7"
-                    title={t("labels.inspector.duplicateField")}
-                    onClick={() => handleDuplicateField(selectedField)}
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length === 0}
+                    onClick={handleCopySelected}
+                    title={t("labels.canvas.copy")}
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7"
-                    title={t("labels.inspector.deleteField")}
-                    onClick={() => handleDeleteField(selectedField.slot)}
+                    className="h-6 w-6"
+                    disabled={clipboardFields.length === 0}
+                    onClick={handlePasteFields}
+                    title={t("labels.canvas.paste")}
                   >
-                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    <ClipboardPaste className="h-3.5 w-3.5" />
                   </Button>
+
+                  <div className="mx-0.5 h-4 w-px bg-border" />
+
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("left")}
+                    title={t("labels.canvas.alignLeft")}
+                  >
+                    <AlignStartVertical className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("center-h")}
+                    title={t("labels.canvas.alignCenterH")}
+                  >
+                    <AlignCenterVertical className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("right")}
+                    title={t("labels.canvas.alignRight")}
+                  >
+                    <AlignEndVertical className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("top")}
+                    title={t("labels.canvas.alignTop")}
+                  >
+                    <AlignStartHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("center-v")}
+                    title={t("labels.canvas.alignCenterV")}
+                  >
+                    <AlignCenterHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleAlign("bottom")}
+                    title={t("labels.canvas.alignBottom")}
+                  >
+                    <AlignEndHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+
+                  <div className="mx-0.5 h-4 w-px bg-border" />
+
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleMatchSize("width")}
+                    title={t("labels.canvas.matchWidth")}
+                  >
+                    <MoveHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 2}
+                    onClick={() => handleMatchSize("height")}
+                    title={t("labels.canvas.matchHeight")}
+                  >
+                    <MoveVertical className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 3}
+                    onClick={() => handleDistribute("horizontal")}
+                    title={t("labels.canvas.distributeH")}
+                  >
+                    <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    disabled={selectedSlots.length < 3}
+                    onClick={() => handleDistribute("vertical")}
+                    title={t("labels.canvas.distributeV")}
+                  >
+                    <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  {t("labels.canvas.shortcutsHint")}
+                </span>
+              </div>
+
+              <div className="inline-block select-none">
+                {/* Top Horizontal Ruler (mm) */}
+                <div
+                  className="ml-7 flex items-end"
+                  style={{ width: widthMm * pxPerMm, height: 22 }}
+                >
+                  <div className="relative h-full w-full border-b border-border text-[9px] text-muted-foreground">
+                    {hTicks.map((mm) => (
+                      <div
+                        key={mm}
+                        className="absolute bottom-0 border-l border-border"
+                        style={{
+                          left: mm * pxPerMm,
+                          height: mm % 10 === 0 ? 12 : 6,
+                        }}
+                      >
+                        {mm % 10 === 0 && <span className="ml-0.5">{mm}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex">
+                  {/* Left Vertical Ruler (mm) */}
+                  <div
+                    className="relative w-7 border-r border-border text-[9px] text-muted-foreground"
+                    style={{ height: heightMm * pxPerMm }}
+                  >
+                    {vTicks.map((mm) => (
+                      <div
+                        key={mm}
+                        className="absolute right-0 border-t border-border"
+                        style={{
+                          top: (invertYAxis ? heightMm - mm : mm) * pxPerMm,
+                          width: mm % 10 === 0 ? 12 : 6,
+                        }}
+                      >
+                        {mm % 10 === 0 && (
+                          <span className="absolute -left-5 -top-1.5 text-[9px]">{mm}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Label Paper Surface */}
+                  <div
+                    className="relative overflow-hidden rounded-xs border border-slate-400 bg-white text-slate-900 shadow-md"
+                    style={{
+                      width: widthMm * pxPerMm,
+                      height: heightMm * pxPerMm,
+                      backgroundImage: showGrid
+                        ? "linear-gradient(to right, rgba(148,163,184,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.18) 1px, transparent 1px)"
+                        : undefined,
+                      backgroundSize: showGrid ? `${5 * pxPerMm}px ${5 * pxPerMm}px` : undefined,
+                    }}
+                    onPointerMove={onCanvasPointerMove}
+                    onPointerUp={stopDrag}
+                    onPointerCancel={stopDrag}
+                    onPointerLeave={() => setCursorMm(null)}
+                    onPointerDown={() => setSelectedSlot(null)}
+                  >
+                    {/* Pre-printed label tracing image */}
+                    {tracingImageUrl && (
+                      <img
+                        src={tracingImageUrl}
+                        alt={t("labels.canvas.tracingAlt")}
+                        className="pointer-events-none absolute inset-0 h-full w-full object-fill select-none"
+                        style={{ opacity: tracingOpacity }}
+                      />
+                    )}
+
+                    {/* XS printer non-printable deadspace overlay (56 mm printhead + 2 mm PSNPA) */}
+                    {showDeadspace && (
+                      <div className="pointer-events-none absolute inset-0 z-0">
+                        {printableArea.leftMm > 0 && (
+                          <div
+                            className="absolute top-0 bottom-0 left-0 bg-rose-500/10"
+                            style={{ width: printableArea.leftMm * pxPerMm }}
+                          />
+                        )}
+                        {widthMm - printableArea.rightMm > 0 && (
+                          <div
+                            className="absolute top-0 right-0 bottom-0 bg-rose-500/10"
+                            style={{ width: (widthMm - printableArea.rightMm) * pxPerMm }}
+                          />
+                        )}
+                        {printableArea.bottomMm > 0 && (
+                          <div
+                            className={`absolute right-0 left-0 bg-rose-500/10 ${
+                              invertYAxis ? "bottom-0" : "top-0"
+                            }`}
+                            style={{ height: printableArea.bottomMm * pxPerMm }}
+                          />
+                        )}
+                        <div
+                          className="absolute border border-dashed border-rose-400/50"
+                          style={{
+                            left: printableArea.leftMm * pxPerMm,
+                            width: printableArea.printableWidthMm * pxPerMm,
+                            top:
+                              (invertYAxis
+                                ? heightMm - printableArea.topMm
+                                : printableArea.bottomMm) * pxPerMm,
+                            height: printableArea.printableHeightMm * pxPerMm,
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {label.fields.map((field) => {
+                      const rect = fieldToScreenRectMm(field, heightMm, invertYAxis);
+                      const left = rect.leftMm * pxPerMm;
+                      const top = rect.topMm * pxPerMm;
+                      const w = Math.max(8, rect.widthMm * pxPerMm);
+                      const h = Math.max(4, rect.heightMm * pxPerMm);
+                      const fontSpec = getAbmlFontSpec(field.font);
+                      const scaledFontPx = Math.max(7, fontSpec.heightMm * pxPerMm);
+                      const alignment = fieldStyleAlignment(field.style);
+                      const isMultiline =
+                        field.field_type === 1 ||
+                        field.field_type === 2 ||
+                        field.field_type === 3 ||
+                        field.field_type === 11 ||
+                        field.field_type === 12 ||
+                        field.field_type === 13 ||
+                        field.field_type === 14 ||
+                        field.field_type === 15 ||
+                        field.field_type === 73 ||
+                        field.field_type === 74 ||
+                        field.field_type === 142 ||
+                        field.field_type === 143;
+                      const isLine = field.field_type === 26 || field.field_type === 57;
+                      const isBox = field.field_type === 27 || field.field_type === 58;
+                      const isSelected = selectedSlots.includes(field.slot);
+                      const isPrimarySelected = field.slot === selectedSlot;
+                      const offLabel = isFieldOffLabel(field, widthMm, heightMm);
+                      const inDeadspace =
+                        showDeadspace && isFieldInDeadspace(field, widthMm, heightMm, profileId);
+                      const overlapping = overlappingSlots.has(field.slot);
+                      const fieldWarningTitle = offLabel
+                        ? t("labels.canvas.warnOffLabel")
+                        : overlapping
+                          ? t("labels.canvas.warnOverlapping")
+                          : inDeadspace
+                            ? t("labels.canvas.warnDeadspace")
+                            : undefined;
+                      const text = resolveFieldPreviewText(
+                        field,
+                        previewPlu,
+                        sampleWeightKg,
+                        storedTexts,
+                        barcodeFormats,
+                      );
+
+                      const barcodeFmt =
+                        field.field_type === 10
+                          ? barcodeFormats.find(
+                              (b) => b.bid === (field.dsr || previewPlu?.barcode_format_id || 1),
+                            )
+                          : null;
+                      const barcodeDef =
+                        field.field_type === 10 ? parseBarcodeDefinition(barcodeFmt) : null;
+                      const barcodeSvg =
+                        field.field_type === 10 && barcodeDef
+                          ? encodeBarcodeToBars(
+                              resolveBarcodeTemplate(barcodeDef, previewPlu, sampleWeightKg).code,
+                              barcodeDef.bt,
+                            )
+                          : null;
+
+                      const justifyClass =
+                        alignment === "center"
+                          ? "justify-center text-center"
+                          : alignment === "right"
+                            ? "justify-end text-right"
+                            : "justify-start text-left";
+
+                      const ringClass = isSelected
+                        ? isPrimarySelected
+                          ? "z-20 ring-2 ring-primary ring-offset-1"
+                          : "z-20 ring-2 ring-primary/65"
+                        : offLabel
+                          ? "z-10 ring-2 ring-destructive"
+                          : overlapping || inDeadspace
+                            ? "z-10 ring-1 ring-amber-500/80 hover:ring-amber-500"
+                            : "z-10 hover:ring-1 hover:ring-slate-400";
+
+                      return (
+                        <div
+                          key={field.slot}
+                          title={fieldWarningTitle}
+                          onPointerDown={(ev) => {
+                            ev.stopPropagation();
+                            let activeSlots: number[];
+                            if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+                              activeSlots = selectedSlots.includes(field.slot)
+                                ? selectedSlots.filter((s) => s !== field.slot)
+                                : [...selectedSlots, field.slot];
+                              setSelectedSlots(activeSlots);
+                              if (!activeSlots.includes(field.slot)) {
+                                return;
+                              }
+                            } else if (
+                              selectedSlots.includes(field.slot) &&
+                              selectedSlots.length > 1
+                            ) {
+                              activeSlots = selectedSlots;
+                            } else {
+                              activeSlots = [field.slot];
+                              setSelectedSlots(activeSlots);
+                            }
+
+                            const activeSet = new Set(activeSlots);
+                            const origFields: DragOrigField[] = label.fields
+                              .filter((f) => activeSet.has(f.slot))
+                              .map((f) => ({
+                                slot: f.slot,
+                                x1: f.x1,
+                                y1: f.y1,
+                                x2: f.x2,
+                                y2: f.y2,
+                              }));
+
+                            setUndoStack((stack) => [...stack.slice(-29), cloneFormatModel(label)]);
+                            setRedoStack([]);
+                            ev.currentTarget.parentElement?.setPointerCapture(ev.pointerId);
+                            dragRef.current = {
+                              mode: "move",
+                              startClientX: ev.clientX,
+                              startClientY: ev.clientY,
+                              origFields,
+                            };
+                          }}
+                          className={`absolute cursor-move ${isPrimarySelected && selectedSlots.length === 1 ? "overflow-visible" : "overflow-hidden"} ${ringClass} ${
+                            isBox ? "border-2 border-slate-900" : ""
+                          } ${isLine ? "bg-slate-900" : ""}`}
+                          style={{
+                            left,
+                            top,
+                            width: w,
+                            height: h,
+                            transform: `rotate(${rotationDegrees(field.orientation)}deg)`,
+                            transformOrigin: "center center",
+                          }}
+                        >
+                          {field.field_type === 10 && barcodeSvg ? (
+                            <div className="flex h-full w-full flex-col items-center justify-between overflow-hidden px-0.5 py-0.5">
+                              <svg
+                                role="img"
+                                aria-label={t("labels.canvas.barcodePreviewAria")}
+                                viewBox={`0 0 ${barcodeSvg.totalModules} 30`}
+                                className="h-3/4 w-full"
+                                preserveAspectRatio="none"
+                              >
+                                {barcodeSvg.bars.map((bar) => (
+                                  <rect
+                                    key={bar.x}
+                                    x={bar.x}
+                                    y={0}
+                                    width={bar.width}
+                                    height={30}
+                                    fill="#0f172a"
+                                  />
+                                ))}
+                              </svg>
+                              <span
+                                className="font-mono leading-none tracking-tight"
+                                style={{ fontSize: Math.max(7, Math.min(11, h * 0.22)) }}
+                              >
+                                {text}
+                              </span>
+                            </div>
+                          ) : isLine || isBox ? null : (
+                            <div
+                              className={`flex h-full w-full overflow-hidden px-0.5 leading-[1.08] ${justifyClass} ${
+                                isMultiline
+                                  ? "items-start whitespace-pre-wrap break-words"
+                                  : "items-end whitespace-nowrap"
+                              }`}
+                              style={{
+                                fontSize: scaledFontPx,
+                                fontWeight: fontSpec.bold ? 700 : 400,
+                                fontFamily:
+                                  "'Arial Narrow', 'Liberation Sans Narrow', Arial, Helvetica, sans-serif",
+                              }}
+                            >
+                              {text}
+                            </div>
+                          )}
+
+                          {isPrimarySelected &&
+                            selectedSlots.length === 1 &&
+                            RESIZE_HANDLES.map(({ handle, className }) => (
+                              <div
+                                key={handle}
+                                onPointerDown={(ev) => {
+                                  ev.stopPropagation();
+                                  setUndoStack((stack) => [
+                                    ...stack.slice(-29),
+                                    cloneFormatModel(label),
+                                  ]);
+                                  setRedoStack([]);
+                                  ev.currentTarget.parentElement?.parentElement?.setPointerCapture(
+                                    ev.pointerId,
+                                  );
+                                  dragRef.current = {
+                                    mode: handle,
+                                    startClientX: ev.clientX,
+                                    startClientY: ev.clientY,
+                                    origFields: [
+                                      {
+                                        slot: field.slot,
+                                        x1: field.x1,
+                                        y1: field.y1,
+                                        x2: field.x2,
+                                        y2: field.y2,
+                                      },
+                                    ],
+                                  };
+                                }}
+                                className={`absolute h-2 w-2 rounded-[1px] border border-white bg-primary shadow-xs ${className}`}
+                              />
+                            ))}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex flex-col gap-1">
-                  <span>X1 (mm)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={tenthsToMm(selectedField.x1)}
-                    onChange={(ev) =>
-                      updateField(selectedField.slot, { x1: mmToTenths(Number(ev.target.value)) })
-                    }
-                    className="rounded border border-border bg-background px-2 py-1"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span>Y1 (mm)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={tenthsToMm(selectedField.y1)}
-                    onChange={(ev) =>
-                      updateField(selectedField.slot, { y1: mmToTenths(Number(ev.target.value)) })
-                    }
-                    className="rounded border border-border bg-background px-2 py-1"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span>X2 (mm)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={tenthsToMm(selectedField.x2)}
-                    onChange={(ev) =>
-                      updateField(selectedField.slot, { x2: mmToTenths(Number(ev.target.value)) })
-                    }
-                    className="rounded border border-border bg-background px-2 py-1"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span>Y2 (mm)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={tenthsToMm(selectedField.y2)}
-                    onChange={(ev) =>
-                      updateField(selectedField.slot, { y2: mmToTenths(Number(ev.target.value)) })
-                    }
-                    className="rounded border border-border bg-background px-2 py-1"
-                  />
-                </label>
+              {/* Live Status Bar */}
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/90 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    {t("labels.canvas.statusLabel", {
+                      w: widthMm.toFixed(1),
+                      h: heightMm.toFixed(1),
+                    })}
+                  </span>
+                  <span>
+                    {t("labels.canvas.statusCursor", {
+                      pos: cursorMm ? `${cursorMm.x.toFixed(1)}, ${cursorMm.y.toFixed(1)} mm` : "—",
+                    })}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    {selectedSlots.length === 0
+                      ? t("labels.canvas.statusNoSelection")
+                      : selectedSlots.length === 1
+                        ? `#${selectedSlot} ${selectedFieldMeta?.label ?? ""}`
+                        : t("labels.canvas.statusMultiSelected", { count: selectedSlots.length })}
+                  </span>
+                  <span>{t("labels.canvas.statusZoom", { pct: Math.round(zoom * 100) })}</span>
+                </div>
               </div>
+            </div>
 
-              <label className="flex flex-col gap-1">
-                <span>{t("labels.inspector.abmlFont")}</span>
-                <select
-                  value={selectedField.font}
-                  onChange={(ev) => updateField(selectedField.slot, { font: ev.target.value })}
-                  className="rounded border border-border bg-background px-2 py-1"
-                >
-                  {hasCustomFont && (
-                    <option value={selectedField.font}>
-                      {t("labels.inspector.customFont", { font: selectedField.font })}
+            {/* Right Property Inspector */}
+            <div className="space-y-4 rounded-md border border-border bg-card p-3 text-xs">
+              <div className="space-y-2 border-b border-border pb-3">
+                <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("labels.labelFormatSection")}
+                </h3>
+                <label className="flex flex-col gap-1">
+                  <span>{t("labels.formatName")}</span>
+                  <input
+                    type="text"
+                    maxLength={27}
+                    value={label.name}
+                    onChange={(ev) => updateLabel((prev) => ({ ...prev, name: ev.target.value }))}
+                    className="rounded border border-border bg-background px-2 py-1"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span>{t("labels.inspector.stationery")}</span>
+                  <select
+                    value={
+                      STATIONERY_PRESETS.find(
+                        (p) =>
+                          Math.abs(p.widthMm - widthMm) < 0.1 &&
+                          Math.abs(p.heightMm - heightMm) < 0.1,
+                      )?.id ?? ""
+                    }
+                    onChange={(ev) => {
+                      const preset = STATIONERY_PRESETS.find((p) => p.id === ev.target.value);
+                      if (!preset) {
+                        return;
+                      }
+                      updateLabel((prev) => ({
+                        ...prev,
+                        width_hundredths_mm: mmToHundredths(preset.widthMm),
+                        height_tenths_mm: mmToTenths(preset.heightMm),
+                      }));
+                      setHeightMm(preset.heightMm);
+                    }}
+                    className="rounded border border-border bg-background px-2 py-1"
+                  >
+                    <option value="">
+                      {t("labels.inspector.stationeryCustom", {
+                        w: widthMm.toFixed(0),
+                        h: heightMm.toFixed(0),
+                      })}
                     </option>
-                  )}
-                  {ABML_FONTS.map((f) => (
-                    <option key={f.code} value={f.code}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span>{t("labels.inspector.alignment")}</span>
-                <select
-                  value={selectedField.style}
-                  onChange={(ev) =>
-                    updateField(selectedField.slot, { style: Number(ev.target.value) })
-                  }
-                  className="rounded border border-border bg-background px-2 py-1"
-                >
-                  <option value={48}>{t("labels.inspector.alignLeftOpt")}</option>
-                  <option value={49}>{t("labels.inspector.alignCenterOpt")}</option>
-                  <option value={50}>{t("labels.inspector.alignRightOpt")}</option>
-                  <option value={51}>{t("labels.inspector.alignJustifyOpt")}</option>
-                </select>
-              </label>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span>{t("labels.inspector.fieldRotation")}</span>
+                    {STATIONERY_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1">
+                    <span>{t("labels.widthMm")}</span>
+                    <input
+                      type="number"
+                      min={activeProfile.printer.minWidthMm}
+                      max={activeProfile.printer.maxWidthMm}
+                      value={widthMm}
+                      onChange={(ev) =>
+                        updateLabel((prev) => ({
+                          ...prev,
+                          width_hundredths_mm: mmToHundredths(Number(ev.target.value) || 59),
+                        }))
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span>{t("labels.heightMm")}</span>
+                    <input
+                      type="number"
+                      min={activeProfile.printer.minHeightMm}
+                      max={activeProfile.printer.maxHeightMm}
+                      value={heightMm}
+                      onChange={(ev) =>
+                        setHeightMm(
+                          Math.max(
+                            activeProfile.printer.minHeightMm,
+                            Math.min(
+                              activeProfile.printer.maxHeightMm,
+                              Number(ev.target.value) || 40,
+                            ),
+                          ),
+                        )
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span>{t("labels.orientation")}</span>
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() =>
-                      updateField(selectedField.slot, {
-                        orientation: (selectedField.orientation + 1) % 4,
+                      updateLabel((prev) => {
+                        const allowed = activeProfile.allowedOrientations;
+                        const idx = allowed.indexOf(prev.orientation);
+                        const nextOrientation = allowed[(idx + 1) % allowed.length] ?? 0;
+                        return { ...prev, orientation: nextOrientation };
                       })
                     }
                   >
-                    <RotateCw className="h-3 w-3" /> {rotationDegrees(selectedField.orientation)}°
+                    <RotateCw className="h-3 w-3" /> {rotationDegrees(label.orientation)}°
+                  </Button>
+                </div>
+              </div>
+
+              {selectedField ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="min-w-0">
+                      <h3 className="truncate font-semibold uppercase tracking-wide text-muted-foreground">
+                        Slot #{selectedField.slot}
+                      </h3>
+                      <p className="truncate text-[11px] text-foreground">
+                        {selectedFieldTypeLabel}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7"
+                        title={t("labels.inspector.bringToFront")}
+                        onClick={() => handleReorderLayer(selectedField.slot, "front")}
+                      >
+                        <ArrowUpToLine className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7"
+                        title={t("labels.inspector.sendToBack")}
+                        onClick={() => handleReorderLayer(selectedField.slot, "back")}
+                      >
+                        <ArrowDownToLine className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7"
+                        title={t("labels.inspector.duplicateField")}
+                        onClick={() => handleDuplicateField(selectedField)}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7"
+                        title={t("labels.inspector.deleteField")}
+                        onClick={() => handleDeleteField(selectedField.slot)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1">
+                      <span>X1 (mm)</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={tenthsToMm(selectedField.x1)}
+                        onChange={(ev) =>
+                          updateField(selectedField.slot, {
+                            x1: mmToTenths(Number(ev.target.value)),
+                          })
+                        }
+                        className="rounded border border-border bg-background px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span>Y1 (mm)</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={tenthsToMm(selectedField.y1)}
+                        onChange={(ev) =>
+                          updateField(selectedField.slot, {
+                            y1: mmToTenths(Number(ev.target.value)),
+                          })
+                        }
+                        className="rounded border border-border bg-background px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span>X2 (mm)</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={tenthsToMm(selectedField.x2)}
+                        onChange={(ev) =>
+                          updateField(selectedField.slot, {
+                            x2: mmToTenths(Number(ev.target.value)),
+                          })
+                        }
+                        className="rounded border border-border bg-background px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span>Y2 (mm)</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={tenthsToMm(selectedField.y2)}
+                        onChange={(ev) =>
+                          updateField(selectedField.slot, {
+                            y2: mmToTenths(Number(ev.target.value)),
+                          })
+                        }
+                        className="rounded border border-border bg-background px-2 py-1"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span>{t("labels.inspector.abmlFont")}</span>
+                    <select
+                      value={selectedField.font}
+                      onChange={(ev) => updateField(selectedField.slot, { font: ev.target.value })}
+                      className="rounded border border-border bg-background px-2 py-1"
+                    >
+                      {hasCustomFont && (
+                        <option value={selectedField.font}>
+                          {t("labels.inspector.customFont", { font: selectedField.font })}
+                        </option>
+                      )}
+                      {ABML_FONTS.map((f) => (
+                        <option key={f.code} value={f.code}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <span>{t("labels.inspector.alignment")}</span>
+                    <select
+                      value={selectedField.style}
+                      onChange={(ev) =>
+                        updateField(selectedField.slot, { style: Number(ev.target.value) })
+                      }
+                      className="rounded border border-border bg-background px-2 py-1"
+                    >
+                      <option value={48}>{t("labels.inspector.alignLeftOpt")}</option>
+                      <option value={49}>{t("labels.inspector.alignCenterOpt")}</option>
+                      <option value={50}>{t("labels.inspector.alignRightOpt")}</option>
+                      <option value={51}>{t("labels.inspector.alignJustifyOpt")}</option>
+                    </select>
+                  </label>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span>{t("labels.inspector.fieldRotation")}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          updateField(selectedField.slot, {
+                            orientation: (selectedField.orientation + 1) % 4,
+                          })
+                        }
+                      >
+                        <RotateCw className="h-3 w-3" />{" "}
+                        {rotationDegrees(selectedField.orientation)}°
+                      </Button>
+                    </div>
+
+                    {selectedFieldMeta?.dsrTable === "bcode" ? (
+                      <label className="flex flex-col gap-1">
+                        <span>{t("labels.inspector.barcodeFormatLabel")}</span>
+                        <select
+                          value={selectedField.dsr}
+                          onChange={(ev) =>
+                            updateField(selectedField.slot, {
+                              dsr: Math.max(
+                                0,
+                                Math.min(32, Number.parseInt(ev.target.value, 10) || 0),
+                              ),
+                            })
+                          }
+                          className="rounded border border-border bg-background px-2 py-1"
+                        >
+                          <option value={0}>{t("labels.inspector.barcodeDefault")}</option>
+                          {selectedField.dsr > 0 &&
+                            !barcodeFormats.some((b) => b.bid === selectedField.dsr) && (
+                              <option value={selectedField.dsr}>
+                                {t("labels.inspector.barcodeOnScale", { bid: selectedField.dsr })}
+                              </option>
+                            )}
+                          {barcodeFormats.map((b) => (
+                            <option key={b.id} value={b.bid}>
+                              BID #{b.bid} —{" "}
+                              {b.name || t("labels.inspector.barcodeFallback", { bid: b.bid })}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : selectedFieldMeta?.dsrTable === "msg" ? (
+                      <label className="flex flex-col gap-1">
+                        <span>{t("labels.inspector.storedTextLabel")}</span>
+                        <select
+                          value={selectedField.dsr}
+                          onChange={(ev) =>
+                            updateField(selectedField.slot, {
+                              dsr: Math.max(
+                                0,
+                                Math.min(99, Number.parseInt(ev.target.value, 10) || 0),
+                              ),
+                            })
+                          }
+                          className="rounded border border-border bg-background px-2 py-1"
+                        >
+                          <option value={0}>{t("labels.inspector.storedTextDefault")}</option>
+                          {selectedField.dsr > 0 &&
+                            !storedTexts.some((st) => st.text_id === selectedField.dsr) && (
+                              <option value={selectedField.dsr}>
+                                {t("labels.inspector.storedTextOnScale", { id: selectedField.dsr })}
+                              </option>
+                            )}
+                          {storedTexts.map((st) => (
+                            <option key={st.id} value={st.text_id}>
+                              #{st.text_id} — {st.content.slice(0, 40)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : selectedFieldMeta?.dsrTable === "media" ? (
+                      <label className="flex flex-col gap-1">
+                        <span>{t("labels.inspector.logoIdLabel")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={255}
+                          value={selectedField.dsr}
+                          onChange={(ev) =>
+                            updateField(selectedField.slot, {
+                              dsr: Math.max(
+                                0,
+                                Math.min(255, Number.parseInt(ev.target.value, 10) || 0),
+                              ),
+                            })
+                          }
+                          className="rounded border border-border bg-background px-2 py-1"
+                        />
+                      </label>
+                    ) : selectedFieldMeta?.dsrTable === "nutr" ? (
+                      <label className="flex flex-col gap-1">
+                        <span>{t("labels.inspector.nutritionIdLabel")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          value={selectedField.dsr}
+                          onChange={(ev) =>
+                            updateField(selectedField.slot, {
+                              dsr: Math.max(
+                                0,
+                                Math.min(99, Number.parseInt(ev.target.value, 10) || 0),
+                              ),
+                            })
+                          }
+                          className="rounded border border-border bg-background px-2 py-1"
+                        />
+                      </label>
+                    ) : (
+                      <label className="flex flex-col gap-1 text-muted-foreground">
+                        <span>{t("labels.inspector.dsrOptionalLabel")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          value={selectedField.dsr}
+                          onChange={(ev) =>
+                            updateField(selectedField.slot, {
+                              dsr: Math.max(
+                                0,
+                                Math.min(99, Number.parseInt(ev.target.value, 10) || 0),
+                              ),
+                            })
+                          }
+                          className="rounded border border-border bg-background px-2 py-1 text-foreground"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-muted-foreground">{t("labels.clickFieldHint")}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Convert Design Compatibility Report Modal */}
+          {pendingConversion && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+              <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card shadow-xl">
+                <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">
+                      {t("labels.convertModal.title", {
+                        from: SCALE_CAPABILITY_PROFILES[pendingConversion.report.fromProfile]
+                          .shortName,
+                        to: SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName,
+                      })}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {t("labels.convertModal.subtitle")}
+                    </p>
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => setPendingConversion(null)}
+                    title={t("common.close")}
+                  >
+                    <X className="h-4 w-4" />
                   </Button>
                 </div>
 
-                {selectedFieldMeta?.dsrTable === "bcode" ? (
-                  <label className="flex flex-col gap-1">
-                    <span>{t("labels.inspector.barcodeFormatLabel")}</span>
-                    <select
-                      value={selectedField.dsr}
-                      onChange={(ev) =>
-                        updateField(selectedField.slot, {
-                          dsr: Math.max(0, Math.min(32, Number.parseInt(ev.target.value, 10) || 0)),
-                        })
-                      }
-                      className="rounded border border-border bg-background px-2 py-1"
-                    >
-                      <option value={0}>{t("labels.inspector.barcodeDefault")}</option>
-                      {selectedField.dsr > 0 &&
-                        !barcodeFormats.some((b) => b.bid === selectedField.dsr) && (
-                          <option value={selectedField.dsr}>
-                            {t("labels.inspector.barcodeOnScale", { bid: selectedField.dsr })}
-                          </option>
-                        )}
-                      {barcodeFormats.map((b) => (
-                        <option key={b.id} value={b.bid}>
-                          BID #{b.bid} —{" "}
-                          {b.name || t("labels.inspector.barcodeFallback", { bid: b.bid })}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : selectedFieldMeta?.dsrTable === "msg" ? (
-                  <label className="flex flex-col gap-1">
-                    <span>{t("labels.inspector.storedTextLabel")}</span>
-                    <select
-                      value={selectedField.dsr}
-                      onChange={(ev) =>
-                        updateField(selectedField.slot, {
-                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
-                        })
-                      }
-                      className="rounded border border-border bg-background px-2 py-1"
-                    >
-                      <option value={0}>{t("labels.inspector.storedTextDefault")}</option>
-                      {selectedField.dsr > 0 &&
-                        !storedTexts.some((st) => st.text_id === selectedField.dsr) && (
-                          <option value={selectedField.dsr}>
-                            {t("labels.inspector.storedTextOnScale", { id: selectedField.dsr })}
-                          </option>
-                        )}
-                      {storedTexts.map((st) => (
-                        <option key={st.id} value={st.text_id}>
-                          #{st.text_id} — {st.content.slice(0, 40)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : selectedFieldMeta?.dsrTable === "media" ? (
-                  <label className="flex flex-col gap-1">
-                    <span>{t("labels.inspector.logoIdLabel")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={255}
-                      value={selectedField.dsr}
-                      onChange={(ev) =>
-                        updateField(selectedField.slot, {
-                          dsr: Math.max(
-                            0,
-                            Math.min(255, Number.parseInt(ev.target.value, 10) || 0),
-                          ),
-                        })
-                      }
-                      className="rounded border border-border bg-background px-2 py-1"
-                    />
-                  </label>
-                ) : selectedFieldMeta?.dsrTable === "nutr" ? (
-                  <label className="flex flex-col gap-1">
-                    <span>{t("labels.inspector.nutritionIdLabel")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      value={selectedField.dsr}
-                      onChange={(ev) =>
-                        updateField(selectedField.slot, {
-                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
-                        })
-                      }
-                      className="rounded border border-border bg-background px-2 py-1"
-                    />
-                  </label>
-                ) : (
-                  <label className="flex flex-col gap-1 text-muted-foreground">
-                    <span>{t("labels.inspector.dsrOptionalLabel")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      value={selectedField.dsr}
-                      onChange={(ev) =>
-                        updateField(selectedField.slot, {
-                          dsr: Math.max(0, Math.min(99, Number.parseInt(ev.target.value, 10) || 0)),
-                        })
-                      }
-                      className="rounded border border-border bg-background px-2 py-1 text-foreground"
-                    />
-                  </label>
-                )}
+                <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
+                  <Badge variant="success">
+                    {t("labels.convertModal.preserved", {
+                      count: pendingConversion.report.preservedCount,
+                    })}
+                  </Badge>
+                  <Badge variant="default">
+                    {t("labels.convertModal.mapped", {
+                      count: pendingConversion.report.mappedCount,
+                    })}
+                  </Badge>
+                  <Badge variant="warning">
+                    {t("labels.convertModal.adjusted", {
+                      count: pendingConversion.report.adjustedCount,
+                    })}
+                  </Badge>
+                  <Badge variant={pendingConversion.report.droppedCount > 0 ? "danger" : "default"}>
+                    {t("labels.convertModal.dropped", {
+                      count: pendingConversion.report.droppedCount,
+                    })}
+                  </Badge>
+                </div>
+
+                <div className="flex-1 overflow-auto p-4">
+                  {pendingConversion.report.entries.length === 0 ? (
+                    <p className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                      {t("labels.convertModal.fullyCompatible")}
+                    </p>
+                  ) : (
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-left text-muted-foreground">
+                          <th className="py-1.5 pr-2">{t("labels.convertModal.colElement")}</th>
+                          <th className="py-1.5 pr-2">{t("labels.convertModal.colProperty")}</th>
+                          <th className="py-1.5 pr-2">{t("labels.convertModal.colOriginal")}</th>
+                          <th className="py-1.5">{t("labels.convertModal.colNew")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pendingConversion.report.entries.map((entry, idx) => (
+                          <tr
+                            key={`${entry.fieldName}-${entry.property}-${idx}`}
+                            className="border-b border-border/50"
+                          >
+                            <td className="py-1.5 pr-2 font-medium">{entry.fieldName}</td>
+                            <td className="py-1.5 pr-2 text-muted-foreground">{entry.property}</td>
+                            <td className="py-1.5 pr-2">{entry.originalValue}</td>
+                            <td
+                              className={`py-1.5 ${
+                                entry.severity === "dropped"
+                                  ? "text-destructive"
+                                  : entry.severity === "mapped"
+                                    ? "text-primary"
+                                    : "text-amber-600 dark:text-amber-400"
+                              }`}
+                            >
+                              {entry.newValue}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border px-4 py-3">
+                  <Button size="sm" variant="outline" onClick={handleDownloadConversionReport}>
+                    <Download className="h-3.5 w-3.5" /> {t("labels.convertModal.downloadReport")}
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setPendingConversion(null)}>
+                      {t("common.cancel")}
+                    </Button>
+                    <Button size="sm" onClick={handleApplyConversion}>
+                      <ArrowRightLeft className="h-3.5 w-3.5" />{" "}
+                      {t("labels.convertModal.applyConversion")}
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
-          ) : (
-            <p className="text-muted-foreground">{t("labels.clickFieldHint")}</p>
           )}
-        </div>
-      </div>
-
-      {/* Convert Design Compatibility Report Modal */}
-      {pendingConversion && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card shadow-xl">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <div>
-                <h3 className="text-sm font-semibold">
-                  {t("labels.convertModal.title", {
-                    from: SCALE_CAPABILITY_PROFILES[pendingConversion.report.fromProfile].shortName,
-                    to: SCALE_CAPABILITY_PROFILES[pendingConversion.report.toProfile].shortName,
-                  })}
-                </h3>
-                <p className="text-xs text-muted-foreground">{t("labels.convertModal.subtitle")}</p>
-              </div>
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={() => setPendingConversion(null)}
-                title={t("common.close")}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
-              <Badge variant="success">
-                {t("labels.convertModal.preserved", {
-                  count: pendingConversion.report.preservedCount,
-                })}
-              </Badge>
-              <Badge variant="default">
-                {t("labels.convertModal.mapped", { count: pendingConversion.report.mappedCount })}
-              </Badge>
-              <Badge variant="warning">
-                {t("labels.convertModal.adjusted", {
-                  count: pendingConversion.report.adjustedCount,
-                })}
-              </Badge>
-              <Badge variant={pendingConversion.report.droppedCount > 0 ? "danger" : "default"}>
-                {t("labels.convertModal.dropped", { count: pendingConversion.report.droppedCount })}
-              </Badge>
-            </div>
-
-            <div className="flex-1 overflow-auto p-4">
-              {pendingConversion.report.entries.length === 0 ? (
-                <p className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                  {t("labels.convertModal.fullyCompatible")}
-                </p>
-              ) : (
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-border text-left text-muted-foreground">
-                      <th className="py-1.5 pr-2">{t("labels.convertModal.colElement")}</th>
-                      <th className="py-1.5 pr-2">{t("labels.convertModal.colProperty")}</th>
-                      <th className="py-1.5 pr-2">{t("labels.convertModal.colOriginal")}</th>
-                      <th className="py-1.5">{t("labels.convertModal.colNew")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pendingConversion.report.entries.map((entry, idx) => (
-                      <tr
-                        key={`${entry.fieldName}-${entry.property}-${idx}`}
-                        className="border-b border-border/50"
-                      >
-                        <td className="py-1.5 pr-2 font-medium">{entry.fieldName}</td>
-                        <td className="py-1.5 pr-2 text-muted-foreground">{entry.property}</td>
-                        <td className="py-1.5 pr-2">{entry.originalValue}</td>
-                        <td
-                          className={`py-1.5 ${
-                            entry.severity === "dropped"
-                              ? "text-destructive"
-                              : entry.severity === "mapped"
-                                ? "text-primary"
-                                : "text-amber-600 dark:text-amber-400"
-                          }`}
-                        >
-                          {entry.newValue}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-border px-4 py-3">
-              <Button size="sm" variant="outline" onClick={handleDownloadConversionReport}>
-                <Download className="h-3.5 w-3.5" /> {t("labels.convertModal.downloadReport")}
-              </Button>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="ghost" onClick={() => setPendingConversion(null)}>
-                  {t("common.cancel")}
-                </Button>
-                <Button size="sm" onClick={handleApplyConversion}>
-                  <ArrowRightLeft className="h-3.5 w-3.5" />{" "}
-                  {t("labels.convertModal.applyConversion")}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
         </>
       )}
     </div>

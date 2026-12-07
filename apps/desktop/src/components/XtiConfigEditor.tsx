@@ -1,6 +1,6 @@
 import { Badge } from "@openscale/ui";
 import { Lock, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 export const XTI_MACH_RO_FIELDS = new Set([
   "MID",
@@ -42,7 +42,12 @@ export interface XtiGuidedFieldDef {
   table: "mach" | "sys" | "lpc";
   code: string;
   label: string;
-  category: "Operación (MACH)" | "Etiquetado y Teclados (MACH)" | "Red y Regional (SYS)" | "Comportamiento y Recibo (SYS)" | "Impresora Local (LPC)";
+  category:
+    | "Operación (MACH)"
+    | "Etiquetado y Teclados (MACH)"
+    | "Red y Regional (SYS)"
+    | "Comportamiento y Recibo (SYS)"
+    | "Impresora Local (LPC)";
   kind: "select" | "text" | "number";
   options?: Array<{ value: string; label: string }>;
   hint?: string;
@@ -339,6 +344,7 @@ export function XtiConfigEditor({
   onChangeLpc,
   readOnly = false,
 }: XtiConfigEditorProps) {
+  const idPrefix = useId();
   const [mode, setMode] = useState<"guided" | "advanced">("guided");
   const [advTable, setAdvTable] = useState<"mach" | "sys" | "lpc">("mach");
   const [search, setSearch] = useState("");
@@ -428,16 +434,18 @@ export function XtiConfigEditor({
                 {fields.map((field) => {
                   const val = getValue(field.table, field.code);
                   const ro = isFieldReadOnly(field.table, field.code);
+                  const inputId = `${idPrefix}-${field.table}-${field.code}`;
                   return (
-                    <label key={`${field.table}:${field.code}`} className="block space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                    <div key={`${field.table}:${field.code}`} className="space-y-1">
+                      <label htmlFor={inputId} className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
                           {field.label}
                         </span>
                         <span className="font-mono text-[10px] text-slate-400">{field.code}</span>
-                      </div>
+                      </label>
                       {field.kind === "select" && field.options ? (
                         <select
+                          id={inputId}
                           disabled={ro}
                           value={val}
                           onChange={(e) => setValue(field.table, field.code, e.target.value)}
@@ -452,6 +460,7 @@ export function XtiConfigEditor({
                         </select>
                       ) : (
                         <input
+                          id={inputId}
                           type={field.kind === "number" ? "number" : "text"}
                           disabled={ro}
                           value={val}
@@ -460,10 +469,8 @@ export function XtiConfigEditor({
                           className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                         />
                       )}
-                      {field.hint && (
-                        <p className="text-[11px] text-slate-400">{field.hint}</p>
-                      )}
-                    </label>
+                      {field.hint && <p className="text-[11px] text-slate-400">{field.hint}</p>}
+                    </div>
                   );
                 })}
               </div>

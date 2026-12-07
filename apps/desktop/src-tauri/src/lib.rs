@@ -1387,10 +1387,7 @@ async fn xti_list_printers(
 }
 
 #[tauri::command]
-async fn xti_read_asset_info(
-    host: String,
-    port: Option<u16>,
-) -> Result<XtiAssetInfo, String> {
+async fn xti_read_asset_info(host: String, port: Option<u16>) -> Result<XtiAssetInfo, String> {
     let (mut driver, ctx) = connect_xti_driver("xti_read_asset_info", host, port).await?;
     let res = driver
         .read_asset_info()
@@ -1401,10 +1398,7 @@ async fn xti_read_asset_info(
 }
 
 #[tauri::command]
-async fn xti_read_diagnostics(
-    host: String,
-    port: Option<u16>,
-) -> Result<XtiDiagnostics, String> {
+async fn xti_read_diagnostics(host: String, port: Option<u16>) -> Result<XtiDiagnostics, String> {
     let (mut driver, ctx) = connect_xti_driver("xti_read_diagnostics", host, port).await?;
     let res = driver
         .read_diagnostics()
@@ -1793,14 +1787,14 @@ pub fn run() {
                     }
                 };
                 let app_core = OpenScaleApp::new(db);
-                if let Ok(serialized) = serde_json::to_string(&install_info_for_db) {
-                    if let Err(err) = app_core.set_app_setting("install_state", &serialized).await {
-                        tracing::warn!(
-                            target: "openscale_desktop::database",
-                            error = %err,
-                            "Failed to mirror install_state into SQLite app_settings"
-                        );
-                    }
+                if let Ok(serialized) = serde_json::to_string(&install_info_for_db)
+                    && let Err(err) = app_core.set_app_setting("install_state", &serialized).await
+                {
+                    tracing::warn!(
+                        target: "openscale_desktop::database",
+                        error = %err,
+                        "Failed to mirror install_state into SQLite app_settings"
+                    );
                 }
                 match app_core.list_scales().await {
                     Ok(saved_scales) => {

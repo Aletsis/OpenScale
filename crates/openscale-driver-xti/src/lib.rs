@@ -17,9 +17,9 @@ pub use control::{
 pub use discovery::{XTI_ENQ_PAYLOAD, discover_xti_scales, parse_xti_discovery_xml};
 pub use driver::{XtiDriver, XtiDriverConfig};
 pub use machine_params::{
-    MACH_IDENTITY_RO_FIELDS, MACH_PK_FIELD, MACH_SCHEMA_51_ONLY_FIELDS,
-    MACH_SCHEMA_53_ONLY_FIELDS, MACH_WIRE_RO_FIELDS, XtiFieldAccess, XtiMachineParams,
-    is_mach_readonly, is_mach_wire_readonly, mach_field_access,
+    MACH_IDENTITY_RO_FIELDS, MACH_PK_FIELD, MACH_SCHEMA_51_ONLY_FIELDS, MACH_SCHEMA_53_ONLY_FIELDS,
+    MACH_WIRE_RO_FIELDS, XtiFieldAccess, XtiMachineParams, is_mach_readonly, is_mach_wire_readonly,
+    mach_field_access,
 };
 pub use master_tables::{
     XTI_FORMAT_FAMILY_TAG, XtiBarcodeDefinition, XtiLabelDefinition, map_xti_text_table,

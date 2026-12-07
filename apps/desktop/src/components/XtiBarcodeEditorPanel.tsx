@@ -98,10 +98,7 @@ interface XtiBarcodeEditorPanelProps {
 }
 
 export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPanelProps) {
-  const xtiScales = useMemo(
-    () => scales.filter((s) => s.family === "avery_berkel_xti"),
-    [scales],
-  );
+  const xtiScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xti"), [scales]);
   const [formats, setFormats] = useState<BarcodeFormat[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [bid, setBid] = useState<number>(1);
@@ -226,10 +223,7 @@ export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPane
             variant="outline"
             onClick={() => {
               setSelectedId(null);
-              const nextBid = Math.min(
-                32,
-                formats.reduce((max, f) => Math.max(max, f.bid), 0) + 1,
-              );
+              const nextBid = Math.min(32, formats.reduce((max, f) => Math.max(max, f.bid), 0) + 1);
               setBid(nextBid);
               setName(`Formato XTi #${nextBid}`);
               setBt(2);

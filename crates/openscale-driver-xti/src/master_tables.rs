@@ -118,7 +118,10 @@ pub fn tare_to_xti_fields(tare: &Tare) -> Result<Vec<(String, Vec<u8>)>, DriverE
     Ok(vec![
         ("CID".to_string(), tare.cid.to_string().into_bytes()),
         ("DESC".to_string(), tare.name.as_bytes().to_vec()),
-        ("CTV".to_string(), tare.weight_grams.to_string().into_bytes()),
+        (
+            "CTV".to_string(),
+            tare.weight_grams.to_string().into_bytes(),
+        ),
     ])
 }
 

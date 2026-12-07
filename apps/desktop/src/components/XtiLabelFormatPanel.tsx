@@ -66,10 +66,7 @@ interface XtiLabelFormatPanelProps {
 }
 
 export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelProps) {
-  const xtiScales = useMemo(
-    () => scales.filter((s) => s.family === "avery_berkel_xti"),
-    [scales],
-  );
+  const xtiScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xti"), [scales]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [formats, setFormats] = useState<LabelFormat[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -295,11 +292,7 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
               className="hidden"
               onChange={(ev) => void handleImportAwx(ev)}
             />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => fileInputRef.current?.click()}
-            >
+            <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
               <FileUp className="h-3.5 w-3.5" /> Importar .awx
             </Button>
             <Button size="sm" variant="outline" onClick={handleExportAwx}>

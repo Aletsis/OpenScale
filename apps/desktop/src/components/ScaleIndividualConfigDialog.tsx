@@ -28,13 +28,13 @@ import { useEffect, useMemo, useState } from "react";
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
-import { XtiConfigEditor } from "./XtiConfigEditor.js";
 import {
   DEFAULT_GLOBAL_MACHINE_PARAMS,
   DEFAULT_GLOBAL_NETWORK_PARAMS,
   type GlobalMachineParamsConfig,
   type GlobalNetworkParamsConfig,
 } from "./ScaleSettingsView.js";
+import { XtiConfigEditor } from "./XtiConfigEditor.js";
 
 interface ScaleIndividualConfigDialogProps {
   open: boolean;
@@ -703,62 +703,62 @@ export function ScaleIndividualConfigDialog({
                 >
                   Parámetros (CMD 24)
                 </Button>
-            <Button
-              size="sm"
-              variant={tab === "network" ? "default" : "outline"}
-              onClick={() => setTab("network")}
-            >
-              Parámetros de Red (CMD 86)
-            </Button>
-            <Button
-              size="sm"
-              variant={tab === "banks" ? "default" : "outline"}
-              onClick={() => setTab("banks")}
-            >
-              Bancos #748 (MxBusiness)
-            </Button>
-          </div>
-          {activeBlockOverrideCount > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={resetCurrentTabToInherited}
-              title="Restablecer este bloque para volver a heredar de su plantilla"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Heredar este bloque
-            </Button>
-          )}
-        </div>
+                <Button
+                  size="sm"
+                  variant={tab === "network" ? "default" : "outline"}
+                  onClick={() => setTab("network")}
+                >
+                  Parámetros de Red (CMD 86)
+                </Button>
+                <Button
+                  size="sm"
+                  variant={tab === "banks" ? "default" : "outline"}
+                  onClick={() => setTab("banks")}
+                >
+                  Bancos #748 (MxBusiness)
+                </Button>
+              </div>
+              {activeBlockOverrideCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={resetCurrentTabToInherited}
+                  title="Restablecer este bloque para volver a heredar de su plantilla"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Heredar este bloque
+                </Button>
+              )}
+            </div>
 
-        {tab === "machine" ? (
-          <ScaleMachineDefaultsEditor
-            value={localParams}
-            baseline={inheritedParams}
-            overrides={overrides}
-            onChange={(key, val) => setParam(key, val)}
-            onResetOverride={(key) => resetParamToInherited(key)}
-            compact
-          />
-        ) : tab === "network" ? (
-          <ScaleNetworkDefaultsEditor
-            value={localNetParams}
-            baseline={inheritedNetParams}
-            overrides={overrides}
-            overridePrefix="net:"
-            onChange={(key, val) => setNetParam(key, val)}
-            onResetOverride={(key) => resetNetParamToInherited(key)}
-            compact
-          />
-        ) : (
-          <ScaleBanksEditor
-            value={localBanks}
-            baseline={inheritedBanks}
-            onChange={(next) => {
-              setLocalBanks(next);
-              setOverrides((prev) => new Set(prev).add("banks_748"));
-            }}
-          />
-        )}
+            {tab === "machine" ? (
+              <ScaleMachineDefaultsEditor
+                value={localParams}
+                baseline={inheritedParams}
+                overrides={overrides}
+                onChange={(key, val) => setParam(key, val)}
+                onResetOverride={(key) => resetParamToInherited(key)}
+                compact
+              />
+            ) : tab === "network" ? (
+              <ScaleNetworkDefaultsEditor
+                value={localNetParams}
+                baseline={inheritedNetParams}
+                overrides={overrides}
+                overridePrefix="net:"
+                onChange={(key, val) => setNetParam(key, val)}
+                onResetOverride={(key) => resetNetParamToInherited(key)}
+                compact
+              />
+            ) : (
+              <ScaleBanksEditor
+                value={localBanks}
+                baseline={inheritedBanks}
+                onChange={(next) => {
+                  setLocalBanks(next);
+                  setOverrides((prev) => new Set(prev).add("banks_748"));
+                }}
+              />
+            )}
           </>
         )}
       </div>

@@ -644,7 +644,10 @@ impl ScaleDriver for XtiDriver {
         ];
         let batch = self.send_instruction("MSG", "READONE", &fields).await?;
         match batch.records.first() {
-            Some(rec) => Ok(Some(stored_text_from_xti_record(rec, self.config.store_id)?)),
+            Some(rec) => Ok(Some(stored_text_from_xti_record(
+                rec,
+                self.config.store_id,
+            )?)),
             None => Ok(None),
         }
     }
@@ -707,10 +710,7 @@ impl ScaleDriver for XtiDriver {
         Ok(())
     }
 
-    async fn read_media_asset(
-        &mut self,
-        media_id: u32,
-    ) -> Result<Option<MediaAsset>, DriverError> {
+    async fn read_media_asset(&mut self, media_id: u32) -> Result<Option<MediaAsset>, DriverError> {
         let fields = vec![
             ("F1".to_string(), media_id.to_string().into_bytes()),
             ("RM".to_string(), b"1".to_vec()),
@@ -976,10 +976,7 @@ mod tests {
                         send_response(&mut socket, "0", &[]).await;
                     }
                     ("DT", "READONE") => {
-                        let rec = vec![(
-                            "DT".to_string(),
-                            current_dt.clone().into_bytes(),
-                        )];
+                        let rec = vec![("DT".to_string(), current_dt.clone().into_bytes())];
                         send_response(&mut socket, "0", &[rec]).await;
                     }
                     ("DT", "WRITE") => {
@@ -1100,7 +1097,11 @@ mod tests {
                         let did: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = dept_store.get(&did).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = dept_store
+                            .get(&did)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("DEPT", "READ") => {
@@ -1118,7 +1119,11 @@ mod tests {
                         let cid: u16 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = cont_store.get(&cid).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = cont_store
+                            .get(&cid)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("CONT", "READ") => {
@@ -1136,7 +1141,11 @@ mod tests {
                         let txid: u8 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = tax_store.get(&txid).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = tax_store
+                            .get(&txid)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("TAX", "READ") => {
@@ -1182,7 +1191,11 @@ mod tests {
                         let bid: u16 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = bcode_store.get(&bid).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = bcode_store
+                            .get(&bid)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("BCODE", "READ") => {
@@ -1200,7 +1213,11 @@ mod tests {
                         let pfid: u16 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = lfmt_store.get(&pfid).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = lfmt_store
+                            .get(&pfid)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("LFMT", "READ") => {
@@ -1227,7 +1244,11 @@ mod tests {
                         let opid: u8 = String::from_utf8_lossy(payload.get("F1").unwrap())
                             .parse()
                             .unwrap();
-                        let recs = opr_store.get(&opid).cloned().into_iter().collect::<Vec<_>>();
+                        let recs = opr_store
+                            .get(&opid)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>();
                         send_response(&mut socket, "0", &recs).await;
                     }
                     ("OPR", "READ") => {
@@ -1444,7 +1465,10 @@ mod tests {
 
         // 2. Asset, Diagnostics & Reboot
         let asset = driver.read_asset_info().await.unwrap();
-        assert_eq!(asset.fields.get("Board").map(String::as_str), Some("XTi-Rev2"));
+        assert_eq!(
+            asset.fields.get("Board").map(String::as_str),
+            Some("XTi-Rev2")
+        );
         let diag = driver.read_diagnostics().await.unwrap();
         assert_eq!(diag.fields.get("STATUS_OK").map(String::as_str), Some("1"));
         driver.reboot(XtiRebootType::Warm).await.unwrap();
@@ -1556,7 +1580,12 @@ mod tests {
         };
         driver.upsert_tax_rate(&tax).await.unwrap();
         assert_eq!(
-            driver.read_tax_rate(1).await.unwrap().unwrap().rate_basis_points,
+            driver
+                .read_tax_rate(1)
+                .await
+                .unwrap()
+                .unwrap()
+                .rate_basis_points,
             1600
         );
         assert_eq!(driver.list_tax_rates().await.unwrap().len(), 1);

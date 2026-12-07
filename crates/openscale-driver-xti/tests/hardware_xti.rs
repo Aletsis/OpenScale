@@ -86,15 +86,46 @@ async fn live_xti_read_only_fase2_catalogs_and_totals_test() {
     let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
     driver.connect().await.expect("connect XTi");
 
-    println!("DEPT: {}", driver.list_departments().await.expect("DEPT:READ").len());
-    println!("CONT: {}", driver.list_tares().await.expect("CONT:READ").len());
-    println!("TAX:  {}", driver.list_tax_rates().await.expect("TAX:READ").len());
-    println!("BCODE:{}", driver.list_barcode_formats().await.expect("BCODE:READ").len());
-    println!("LFMT: {}", driver.list_label_formats().await.expect("LFMT:READ").len());
-    println!("OPR:  {}", driver.list_operators().await.expect("OPR:READ").len());
-    println!("ORL:  {}", driver.list_operator_roles().await.expect("ORL:READ").len());
-    println!("GTOT: {:?}", driver.read_grand_totals(0).await.expect("GTOT:READ"));
-    println!("PLUTOT: {}", driver.list_plu_totals(0).await.expect("PLUTOT:READ").len());
+    println!(
+        "DEPT: {}",
+        driver.list_departments().await.expect("DEPT:READ").len()
+    );
+    println!(
+        "CONT: {}",
+        driver.list_tares().await.expect("CONT:READ").len()
+    );
+    println!(
+        "TAX:  {}",
+        driver.list_tax_rates().await.expect("TAX:READ").len()
+    );
+    println!(
+        "BCODE:{}",
+        driver
+            .list_barcode_formats()
+            .await
+            .expect("BCODE:READ")
+            .len()
+    );
+    println!(
+        "LFMT: {}",
+        driver.list_label_formats().await.expect("LFMT:READ").len()
+    );
+    println!(
+        "OPR:  {}",
+        driver.list_operators().await.expect("OPR:READ").len()
+    );
+    println!(
+        "ORL:  {}",
+        driver.list_operator_roles().await.expect("ORL:READ").len()
+    );
+    println!(
+        "GTOT: {:?}",
+        driver.read_grand_totals(0).await.expect("GTOT:READ")
+    );
+    println!(
+        "PLUTOT: {}",
+        driver.list_plu_totals(0).await.expect("PLUTOT:READ").len()
+    );
 
     driver.disconnect().await.expect("disconnect XTi");
 }
