@@ -1,10 +1,17 @@
-import { DEFAULT_BANKS_748, type Scale, type ScaleSettings748 } from "@openscale/client";
+import {
+  DEFAULT_BANKS_748,
+  type MachineParametersWireDto,
+  type Scale,
+  type ScaleSettings748,
+  normalizeMachineDefaults,
+} from "@openscale/client";
 import { Badge, Button, Dialog } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, Loader2, RotateCcw, Save, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
+import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import {
   DEFAULT_GLOBAL_MACHINE_PARAMS,
   type GlobalMachineParamsConfig,
@@ -132,13 +139,13 @@ export function ScaleIndividualConfigDialog({
     if (!scale) return;
     setIsBusy(true);
     try {
-      const liveM = await invoke<GlobalMachineParamsConfig & { raw: number[] }>(
-        "xs_read_machine_params",
-        { host: scale.ip_address, port: scale.data_port },
-      );
+      const liveM = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
+        host: scale.ip_address,
+        port: scale.data_port,
+      });
       setLiveRawParams(liveM.raw);
-      const { raw: _raw, ...rest } = liveM;
-      setLocalParams(rest);
+      const { raw: _raw, trace_code: _traceCode, ...wireFields } = liveM;
+      setLocalParams((prev) => normalizeMachineDefaults({ ...prev, ...wireFields }));
       const liveB = await invoke<ScaleSettings748>("xs_service_read_settings", {
         host: scale.ip_address,
         port: scale.service_port,
@@ -186,7 +193,7 @@ export function ScaleIndividualConfigDialog({
       const raw =
         liveRawParams ??
         (
-          await invoke<GlobalMachineParamsConfig & { raw: number[] }>("xs_read_machine_params", {
+          await invoke<MachineParametersWireDto>("xs_read_machine_params", {
             host: scale.ip_address,
             port: scale.data_port,
           })
@@ -304,94 +311,14 @@ export function ScaleIndividualConfigDialog({
         </div>
 
         {tab === "machine" ? (
-          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Modo de Impresión (PTM)</span>
-                {renderBadge("print_mode")}
-              </div>
-              <select
-                value={localParams.print_mode}
-                onChange={(ev) => setParam("print_mode", Number(ev.target.value))}
-                className="rounded border border-border bg-background px-2 py-1"
-              >
-                <option value={0}>0 — Bajo demanda</option>
-                <option value={1}>1 — Inmediato</option>
-                <option value={2}>2 — Pre-empaque</option>
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Etiqueta por defecto (PFID)</span>
-                {renderBadge("default_label_p1")}
-              </div>
-              <input
-                type="number"
-                min={0}
-                max={99}
-                value={localParams.default_label_p1}
-                onChange={(ev) => setParam("default_label_p1", Number(ev.target.value) || 0)}
-                className="rounded border border-border bg-background px-2 py-1 font-mono"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Código Barras por defecto (BID)</span>
-                {renderBadge("default_barcode_id")}
-              </div>
-              <input
-                type="number"
-                min={0}
-                max={32}
-                value={localParams.default_barcode_id}
-                onChange={(ev) => setParam("default_barcode_id", Number(ev.target.value) || 0)}
-                className="rounded border border-border bg-background px-2 py-1 font-mono"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Velocidad Etiqueta (%)</span>
-                {renderBadge("label_print_speed")}
-              </div>
-              <input
-                type="number"
-                min={30}
-                max={100}
-                value={localParams.label_print_speed}
-                onChange={(ev) => setParam("label_print_speed", Number(ev.target.value) || 80)}
-                className="rounded border border-border bg-background px-2 py-1 font-mono"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Autoservicio (SSM)</span>
-                {renderBadge("self_service_mode")}
-              </div>
-              <input
-                type="checkbox"
-                checked={localParams.self_service_mode}
-                onChange={(ev) => setParam("self_service_mode", ev.target.checked)}
-                className="mt-1 h-4 w-4 accent-primary"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 rounded border border-border p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Barra de corte (TBRF)</span>
-                {renderBadge("tear_bar_fitted")}
-              </div>
-              <input
-                type="checkbox"
-                checked={localParams.tear_bar_fitted}
-                onChange={(ev) => setParam("tear_bar_fitted", ev.target.checked)}
-                className="mt-1 h-4 w-4 accent-primary"
-              />
-            </label>
-          </div>
+          <ScaleMachineDefaultsEditor
+            value={localParams}
+            baseline={globalParams}
+            overrides={overrides}
+            onChange={(key, val) => setParam(key, val)}
+            onResetOverride={(key) => resetParamToGlobal(key)}
+            compact
+          />
         ) : (
           <ScaleBanksEditor
             value={localBanks}

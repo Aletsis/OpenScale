@@ -1,10 +1,17 @@
-import { type Scale, type ScaleSettings748, decode1BppBitmapToRgba } from "@openscale/client";
+import {
+  type MachineParametersWireDto,
+  type Scale,
+  type ScaleSettings748,
+  decode1BppBitmapToRgba,
+  normalizeMachineDefaults,
+} from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
 import { Monitor, Power, Printer, RefreshCw, Scale as ScaleIcon, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
+import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 
 interface ServiceWeightReading {
   raw: string;
@@ -19,22 +26,7 @@ interface LcdFrameDto {
   captured_at: string;
 }
 
-interface MachineParametersDto {
-  raw: number[];
-  default_label_p1: number;
-  default_label_p2: number;
-  print_mode: number;
-  default_barcode_id: number;
-  label_detect: boolean;
-  forced_tare: number;
-  checkout_mode: number;
-  pos_mode: boolean;
-  self_service_mode: boolean;
-  one_shot_label_mode: boolean;
-  label_print_speed: number;
-  receipt_print_speed: number;
-  tear_bar_fitted: boolean;
-}
+type MachineParametersDto = MachineParametersWireDto;
 
 interface ServiceConsoleViewProps {
   scales: Scale[];
@@ -422,7 +414,11 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     host,
                     port: null,
                   });
-                  setMachineParams(params);
+                  setMachineParams({
+                    ...normalizeMachineDefaults(params),
+                    raw: params.raw,
+                    trace_code: params.trace_code,
+                  });
                   onStatus("Loaded 80-byte MACHINE_PARAMETERS.");
                 })
               }
@@ -449,53 +445,12 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           </div>
         </div>
         {machineParams && (
-          <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-            <label className="flex flex-col gap-1">
-              <span>Print Mode (PTM)</span>
-              <select
-                value={machineParams.print_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, print_mode: Number(ev.target.value) })
-                }
-                className="rounded border border-border bg-background px-2 py-1"
-              >
-                <option value={0}>0 — On Request</option>
-                <option value={1}>1 — Immediate</option>
-                <option value={2}>2 — Pre-Pack</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span>Label Speed (%)</span>
-              <input
-                type="number"
-                value={machineParams.label_print_speed}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, label_print_speed: Number(ev.target.value) })
-                }
-                className="rounded border border-border bg-background px-2 py-1"
-              />
-            </label>
-            <label className="flex items-center gap-2 pt-5">
-              <input
-                type="checkbox"
-                checked={machineParams.self_service_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, self_service_mode: ev.target.checked })
-                }
-              />
-              <span>Self Service (SSM)</span>
-            </label>
-            <label className="flex items-center gap-2 pt-5">
-              <input
-                type="checkbox"
-                checked={machineParams.tear_bar_fitted}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, tear_bar_fitted: ev.target.checked })
-                }
-              />
-              <span>Tear Bar (TBRF)</span>
-            </label>
-          </div>
+          <ScaleMachineDefaultsEditor
+            value={machineParams}
+            onChange={(key, nextVal) =>
+              setMachineParams((prev) => (prev ? { ...prev, [key]: nextVal } : prev))
+            }
+          />
         )}
       </div>
 

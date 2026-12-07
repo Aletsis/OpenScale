@@ -84,3 +84,73 @@ Referencia completa de los **4 bancos × 16 dígitos** del comando `#748 Scale S
 | 13–14 | `CRE` | `RW` | Referencia del país | Código de país / región para reglas metrológicas y formatos comerciales. | <ul><li><code>00</code>: UK</li><li><code>01</code>: España</li><li><code>02</code>: Sudáfrica</li><li><code>03</code>: Francia</li><li><code>04</code>: Alemania</li><li><code>05</code>: Italia</li><li><code>06</code>: Holanda</li><li><code>07</code>: Dinamarca</li><li><code>08</code>: Polonia</li><li><code>09</code>: República Checa</li><li><code>10</code>: Portugal</li><li><code>11</code>: Finlandia</li><li><code>12</code>: Noruega</li><li><code>13</code>: Turquía</li><li><code>14</code>: Grecia</li><li><code>15</code>: Croacia</li><li><code>16</code>: Hungría</li><li><code>17</code>: Suecia</li><li><code>18</code>: Arabia Saudí</li><li><code>19</code>: Exportación general</li><li><code>20</code>: Indonesia</li><li><code>21</code>: Australia</li><li><code>22</code>: Nueva Zelanda</li><li><code>23</code>: EE.UU.</li><li><code>24</code>: Irlanda</li><li><code>25</code>: Emiratos Árabes Unidos</li><li><code>26</code>: Canadá</li><li><code>27</code>: Malasia</li><li><code>28</code>: Zimbabwe</li><li><code>29</code>: Lituania</li><li><code>30</code>: Estonia</li><li><code>31</code>: Egipto</li><li><code>32</code>: México</li><li><code>33</code>: Panamá</li><li><code>34</code>: Bélgica</li><li><code>35</code>: Suiza</li><li><code>36</code>: Austria</li><li><code>37</code>: Túnez</li><li><code>38</code>: Rumania</li><li><code>39</code>: Bulgaria</li><li><code>40</code>: Rusia</li><li><code>41</code>: Ucrania</li><li><code>42</code>: Israel</li></ul> |
 | 15 | `FSA` | `RO` | Algoritmo del cliente habitual | El algoritmo utilizado para calcular el precio cuando se vende un artículo mediante la promoción de cliente frecuente. Banco 4 Dígito,15 | <ul><li><code>0</code>: Calcular precio a partir del peso impreso</li><li><code>1</code>: Calcular precio a partir del peso calculado previamente</li><li><code>2</code>: Calcular precio a partir del peso guardado y calculado previamente</li><li><code>3</code>: Esquema de precios 3 de cliente habitual</li></ul> |
 | 16 | `NDT` | `RW` | Tipo de pantalla numérica | El tipo de visualización numérica. | <ul><li><code>0</code>: Inglés</li><li><code>1</code>: Hindi</li></ul> |
+
+---
+
+# Valores Predeterminados de la Báscula (`MACHINE_PARAMETERS`, `CMD = 24`, `CVN = 8000`)
+
+Referencia completa de los **80 bytes** del comando `MACHINE_PARAMETERS` (`CMD 24 / CVN 8000` sobre `MSeriesProtocol` TCP `3001`), verificada contra `XsMachineParamP8000::Format()` en `mos.dll` y las definiciones oficiales de **MXBusiness** (`Scales/Capabilities/Database/XS Series_8.0.0.0.xml`, tabla `MACH`, layout `MACHDEFAULTS_XS SERIES.xml`).
+
+| Offset | Tipo | Código | Categoría MXBusiness | Configuración | Valores / Notas |
+|-------:|:----:|:------:|----------------------|---------------|-----------------|
+| `0x00..0x03` | `u32 BE` | `TRC` | Identificación | Código de trazabilidad | `0–9999` |
+| `0x04` | `u8` | `LFTP1` | Avanzado | Tipo de formato de impresión (impresora 1) | `0`: Cerrado, `1`: Abierto |
+| `0x05` | `u8` | `PFIDDP1` | Etiquetado | ID del formato de impresión (impresora 1) | `0–99` |
+| `0x06` | `u8` | `LFTP2` | Avanzado | Tipo de formato de impresión (impresora 2) | `0`: Cerrado, `1`: Abierto |
+| `0x07` | `u8` | `PFIDDP2` | Etiquetado | ID del formato de impresión (impresora 2) | `0–99` |
+| `0x08` | `u8` *(inv)* | `LTYCSM` | Etiquetado | Tipo de etiqueta (modo de servicio de caja) | `0`: Separada (wire `1`), `1`: Continua (wire `0`) |
+| `0x09` | `u8` | `PTM` | Etiquetado y recibo | Modo de impresión | `0`: Bajo demanda, `1`: Inmediato, `2`: Pre-envasado |
+| `0x0A` | `bool` | `SYP` | Avanzado | Impresión del símbolo | `0`: No, `1`: Sí |
+| `0x0B` | `bool` | `SIR` | Ticket | Recibo para un único artículo | `0`: No, `1`: Sí |
+| `0x0C` | `u8` | `BIDLD` | General | ID del formato de código de barras (etiqueta predefinida) | `0–32` |
+| `0x0D` | `u8` | `RBP` | Ticket | Impresión del código de barras del recibo | `0`: No, `1`: Sí, `2`: Solo subtotal |
+| `0x0E` | `bool` | `TBP` | Ticket | Impresión del código de barras del talón | `0`: No, `1`: Sí |
+| `0x0F` | `bool` | `TLP` | Ticket | Impresión del talón | `0`: No, `1`: Sí |
+| `0x10` | `bool` | `ERP` | Avanzado | Impresión de recibo en euros | `0`: No, `1`: Sí |
+| `0x11` | `u8` | `ELP` | Avanzado | Impresión de etiqueta en euros | `0`: Ninguno, `1`: Unitario y total, `2`: Solo total |
+| `0x12` | `bool` | `EWP` | Avanzado | Impresión de aviso de euro | `0`: No, `1`: Sí |
+| `0x13` | `bool` | `LDT` | Avanzado | Detección de etiqueta | `0`: No, `1`: Sí |
+| `0x14` | `u8` | `FT` | General | Tara forzosa | `0`: Sin restricciones, `1`: Siempre requerida, `2`: Manual no sobrescribible |
+| `0x15` | `u8` | `KLSM` | Avanzado | Disposición de tecla - Modo de ventas | `0–5` |
+| `0x16` | `u8` | `KLMM` | Avanzado | Disposición de tecla - Modo administrador | `0–10` (`0–9, A`) |
+| `0x17` | `bool` | `DR` | Ticket | Duplicar recibo | `0`: Desactivado, `1`: Activado |
+| `0x18` | `u8` | `CKMD` | Uso de la máquina | Modo de caja registradora | `0`: No, `1`: Sí, `2`: Sí sin fondo |
+| `0x19` | `bool` | `POSM` | Uso de la máquina | Modo PoS | `0`: No, `1`: Sí |
+| `0x1A` | `bool` | `DAL` | General | Alarma de cajón | `0`: Desactivado, `1`: Activado |
+| `0x1B` | `u8` | `DAD` | Avanzado | Retraso de la alarma del cajón | `0–60` seg |
+| `0x1C` | `bool` | `NEA` | Avanzado | Alarma de error de red | `0`: No, `1`: Sí |
+| `0x1D` | `u8` | `STRIDMM` | Avanzado | ID de mensaje (mensaje de máquina) | `0–99` |
+| `0x1E` | `u8` | `OPIDD` | General | ID de usuario (predefinido) | `0–99` |
+| `0x1F` | `u8` | `PFIDPL` | Etiquetado | ID del formato de impresión (etiqueta de pasaporte) | `0–99` |
+| `0x20` | `bool` | `SSM` | Uso de la máquina | Modo de autoservicio | `0`: Desactivado, `1`: Activado |
+| `0x21` | `u8` | `SSMKC` | Teclado | Configuración del teclado de modo de autoservicio | `0`: Solo TK, `1`: TK y estándar |
+| `0x22` | `u8` *(comp)* | `HLSC` + `MEIDMH` | Encabezados y pies | Encabezado máquina + control de fuente | `0xFF` si `HLSC=1` (tabla logos), sino `MEIDMH` (`0–99`) |
+| `0x23` | `u8` *(comp)* | `FLSC` + `MEIDMF` | Encabezados y pies | Pie página máquina + control de fuente | `0xFF` si `FLSC=1` (tabla logos), sino `MEIDMF` (`0–99`) |
+| `0x24` | `bool` | `BGLPC` | Etiquetado | Control de impresión de etiquetas de bolsa | `0`: No imprimir, `1`: Imprimir |
+| `0x25` | `u8` | `P2OM` | Avanzado | Modo de funcionamiento de impresora 2 | `0`: Desactivado, `1`: Recibo/informe, `2`: Etiqueta, `3`: Todos |
+| `0x26` | `u8` | `RLMO` | Avanzado | Ajuste del margen izquierdo del recibo | `0–99` |
+| `0x27` | `u8` *(comp)* | `DL` + `DLC` | Etiquetado | Etiqueta duplicada + cuenta | `0` si `DL=0`, sino `DLC` (`0–9`) |
+| `0x28` | `bool` | `OSLM` | Etiquetado | Modo de etiquetas en "una fase" | `0`: No, `1`: Sí |
+| `0x29` | `u8` | `PFIDRP` | Etiquetado | ID del formato de impresión (nuevo precio) | `0–99` |
+| `0x2A` | `u8` | `BIDRP` | Avanzado | ID del formato de código de barras (nuevo precio) | `0–32` |
+| `0x2B` | `u8` | `RWEC` | Avanzado | Control de indicación de peso de nuevos precios | `0`: Entrada manual, `1`: Pesado |
+| `0x2C` | `bool` | `RPTC` | Avanzado | Control del total de nuevos precios | `0`: No totalizar, `1`: Totalizar |
+| `0x2D` | `u8` | `PBT` | Avanzado | Tipo de código de barras de pasaporte | `0`: Code 128, `1`: PDF417, `2`: Databar Expanded |
+| `0x2E` | `u8` | `PKS` | Avanzado | Configuración de tecla de impresión | `0`: Tecla Total, `1`: Tecla Subtotal |
+| `0x2F..0x30` | `u16 BE` | `LPS` | Avanzado | Velocidad de impresión de etiquetas | `30–100`% |
+| `0x31..0x32` | `u16 BE` | `RPS` | Avanzado | Velocidad de impresión de recibo | `30–140`% |
+| `0x33..0x34` | `u16 BE` | `PPS` | Avanzado | Velocidad de impresión de impresora 2 | `30–100`% |
+| `0x35` | `u8` | `DLT` | Avanzado | Mostrar tipo de logotipo | `0`: Predefinido, `1`: Usuario, `2`: Mensaje de ventas |
+| `0x36` | `u8` | `MEIDD` | Avanzado | ID de medios (Visualización) (General) | `0–99` |
+| `0x37..0x3A` | `u32 BE` | `ROK` | Avanzado | Teclado de operación de recibo | `0–999999` |
+| `0x3B..0x3E` | `u32 BE` | `LOK` | Avanzado | Teclado de funcionamiento de etiqueta | `0–999999` |
+| `0x3F..0x42` | `u32 BE` | `POK` | Avanzado | Teclado de operación de pre-envasado | `0–999999` |
+| `0x43..0x46` | `u32 BE` | `SMK` | Avanzado | Teclado de modo subtotal | `0–999999` |
+| `0x47..0x4A` | `u32 BE` | `PMK` | Avanzado | ID de teclado (Modo de pago) | `0–999999` |
+| `0x4B` | `u8` | `RBH` | Avanzado | Altura del código de barras del recibo | `5–20` mm |
+| `0x4C` | `u8` | — | Reservado | Preservado intacto en `raw` | — |
+| `0x4D` | `u8` *(inv)* | `LTMC` | Avanzado | Control de mensaje de recogida de etiqueta | `0`: Mensaje activado (wire `1`), `1`: Desactivado (wire `0`) |
+| `0x4E` | `bool` | `TBRF` | Avanzado | Ajustado a barra de corte | `0`: No, `1`: Sí |
+| `0x4F` | `u8` | `EFTID` | Avanzado | ID de sistema EFT | `0–10` |
+
+> **Parámetros de referencia de perfil MXBusiness** (persistidos en el perfil de configuración de OpenScale, fuera de la trama binaria `CMD 24`): `DID` (ID de departamento), `AID` (ID anuncio), `KDIDD` (Diseño teclado teclas dedicadas), `KDIDTK` (Diseño teclado TK), `KDIDU` (Diseño teclado funciones de usuario) y `STTIDMM` (Categoría mensaje de máquina = `14`).

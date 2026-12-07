@@ -1,10 +1,15 @@
 import {
   type Branch,
   DEFAULT_BANKS_748,
+  DEFAULT_MACHINE_DEFAULTS,
   type InstallCheckResult,
   type InstallKind,
+  type MachineDefaultKey,
+  type MachineDefaultsConfig,
+  type MachineParametersWireDto,
   type Scale,
   type ScaleSettings748,
+  normalizeMachineDefaults,
 } from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -22,38 +27,10 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
+import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 
-export interface GlobalMachineParamsConfig {
-  default_label_p1: number;
-  default_label_p2: number;
-  print_mode: number;
-  default_barcode_id: number;
-  label_detect: boolean;
-  forced_tare: number;
-  checkout_mode: number;
-  pos_mode: boolean;
-  self_service_mode: boolean;
-  one_shot_label_mode: boolean;
-  label_print_speed: number;
-  receipt_print_speed: number;
-  tear_bar_fitted: boolean;
-}
-
-export const DEFAULT_GLOBAL_MACHINE_PARAMS: GlobalMachineParamsConfig = {
-  default_label_p1: 1,
-  default_label_p2: 1,
-  print_mode: 0,
-  default_barcode_id: 1,
-  label_detect: true,
-  forced_tare: 0,
-  checkout_mode: 0,
-  pos_mode: false,
-  self_service_mode: false,
-  one_shot_label_mode: false,
-  label_print_speed: 80,
-  receipt_print_speed: 80,
-  tear_bar_fitted: false,
-};
+export type GlobalMachineParamsConfig = MachineDefaultsConfig;
+export const DEFAULT_GLOBAL_MACHINE_PARAMS: GlobalMachineParamsConfig = DEFAULT_MACHINE_DEFAULTS;
 
 interface ScaleConfigProfileDto {
   id: string;
@@ -154,6 +131,9 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
   const [subTab, setSubTab] = useState<"machine" | "banks" | "app">("machine");
   const [profileId, setProfileId] = useState<string>(() => crypto.randomUUID());
   const [machineParams, setMachineParams] = useState<GlobalMachineParamsConfig>(
+    DEFAULT_GLOBAL_MACHINE_PARAMS,
+  );
+  const [savedMachineParams, setSavedMachineParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
   );
   const [banks748, setBanks748] = useState<ScaleSettings748>(DEFAULT_BANKS_748);
@@ -270,10 +250,11 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
         if (profile) {
           setProfileId(profile.id);
           if (profile.machine_params_json) {
-            setMachineParams({
-              ...DEFAULT_GLOBAL_MACHINE_PARAMS,
-              ...(JSON.parse(profile.machine_params_json) as Partial<GlobalMachineParamsConfig>),
-            });
+            const loaded = normalizeMachineDefaults(
+              JSON.parse(profile.machine_params_json) as Partial<GlobalMachineParamsConfig>,
+            );
+            setMachineParams(loaded);
+            setSavedMachineParams(loaded);
           }
           if (profile.banks_748_json) {
             const parsed = JSON.parse(profile.banks_748_json) as ScaleSettings748;
@@ -325,6 +306,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
           block_sync_on_identity_conflict: blockSyncOnIdentityConflict,
         }),
       });
+      setSavedMachineParams(machineParams);
       setSavedBanks748(banks748);
       onStatus("Configuración global guardada correctamente.");
     } catch (err) {
@@ -360,15 +342,13 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             : {};
 
           // Read live 80-byte MACHINE_PARAMETERS first to preserve unknown bytes safely
-          const liveParams = await invoke<GlobalMachineParamsConfig & { raw: number[] }>(
-            "xs_read_machine_params",
-            { host: scale.ip_address, port: scale.data_port },
-          );
+          const liveParams = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+          });
 
           const merged = { ...liveParams };
-          for (const key of Object.keys(DEFAULT_GLOBAL_MACHINE_PARAMS) as Array<
-            keyof GlobalMachineParamsConfig
-          >) {
+          for (const key of Object.keys(DEFAULT_GLOBAL_MACHINE_PARAMS) as MachineDefaultKey[]) {
             const val =
               overrideKeys.has(key) && indivParams[key] !== undefined
                 ? indivParams[key]
@@ -442,161 +422,20 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
       {subTab === "machine" && (
         <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
           <div>
-            <h3 className="font-semibold">Parámetros Globales de Básculas (MACHINE_PARAMETERS)</h3>
+            <h3 className="font-semibold">
+              Valores Predeterminados de la Báscula (MACHINE_PARAMETERS · CMD 24)
+            </h3>
             <p className="text-xs text-muted-foreground">
-              Todas las básculas heredan estos valores salvo que tengan parámetros personalizados en
-              su configuración individual.
+              Replica las 4 categorías de MXBusiness (General, Etiquetado y recibo, Teclado y
+              Avanzado). Todas las básculas heredan estos valores salvo que tengan parámetros
+              personalizados en su configuración individual.
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Modo de Impresión (PTM)</span>
-              <select
-                value={machineParams.print_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, print_mode: Number(ev.target.value) })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5"
-              >
-                <option value={0}>0 — Bajo demanda / Mostrador</option>
-                <option value={1}>1 — Inmediato</option>
-                <option value={2}>2 — Pre-empaque</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Etiqueta por defecto P1 (PFID)</span>
-              <input
-                type="number"
-                min={0}
-                max={99}
-                value={machineParams.default_label_p1}
-                onChange={(ev) =>
-                  setMachineParams({
-                    ...machineParams,
-                    default_label_p1: Number(ev.target.value) || 0,
-                  })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5 font-mono"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Código Barras por defecto (BID)</span>
-              <input
-                type="number"
-                min={0}
-                max={32}
-                value={machineParams.default_barcode_id}
-                onChange={(ev) =>
-                  setMachineParams({
-                    ...machineParams,
-                    default_barcode_id: Number(ev.target.value) || 0,
-                  })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5 font-mono"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Tara Forzada (FT)</span>
-              <select
-                value={machineParams.forced_tare}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, forced_tare: Number(ev.target.value) })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5"
-              >
-                <option value={0}>0 — Sin restricción</option>
-                <option value={1}>1 — Siempre requerida</option>
-                <option value={2}>2 — Manual no sobrescribible</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Velocidad Etiqueta (%)</span>
-              <input
-                type="number"
-                min={30}
-                max={100}
-                value={machineParams.label_print_speed}
-                onChange={(ev) =>
-                  setMachineParams({
-                    ...machineParams,
-                    label_print_speed: Number(ev.target.value) || 80,
-                  })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5 font-mono"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Velocidad Recibo (%)</span>
-              <input
-                type="number"
-                min={30}
-                max={100}
-                value={machineParams.receipt_print_speed}
-                onChange={(ev) =>
-                  setMachineParams({
-                    ...machineParams,
-                    receipt_print_speed: Number(ev.target.value) || 80,
-                  })
-                }
-                className="rounded border border-border bg-background px-2 py-1.5 font-mono"
-              />
-            </label>
-            <label className="flex items-center gap-2 pt-5">
-              <input
-                type="checkbox"
-                checked={machineParams.label_detect}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, label_detect: ev.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Sensor de etiqueta (LDT)</span>
-            </label>
-            <label className="flex items-center gap-2 pt-5">
-              <input
-                type="checkbox"
-                checked={machineParams.self_service_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, self_service_mode: ev.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Autoservicio (SSM)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={machineParams.pos_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, pos_mode: ev.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Modo PoS (POSM)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={machineParams.one_shot_label_mode}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, one_shot_label_mode: ev.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Un solo disparo (OSLM)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={machineParams.tear_bar_fitted}
-                onChange={(ev) =>
-                  setMachineParams({ ...machineParams, tear_bar_fitted: ev.target.checked })
-                }
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Barra de corte (TBRF)</span>
-            </label>
-          </div>
+          <ScaleMachineDefaultsEditor
+            value={machineParams}
+            baseline={savedMachineParams}
+            onChange={(key, nextVal) => setMachineParams((prev) => ({ ...prev, [key]: nextVal }))}
+          />
         </div>
       )}
 
