@@ -21,8 +21,8 @@ use openscale_domain::{
 };
 use openscale_driver::{DiscoveredScale, DriverError, LcdFrame, ScaleDriver};
 use openscale_driver_xs::{
-    LabelFormatRecord, MachineParameters, ScaleSettings748, ServiceWeightReading, XS_SERVICE_PORT,
-    XsDriver, XsDriverConfig, XsServiceClient,
+    LabelFormatRecord, MachineParameters, NetworkParameters, ScaleSettings748,
+    ServiceWeightReading, XS_SERVICE_PORT, XsDriver, XsDriverConfig, XsServiceClient,
 };
 use openscale_storage::repos::{ScaleConfigProfile, SyncJobItemRecord, SyncJobRecord};
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
@@ -1139,6 +1139,53 @@ async fn xs_write_machine_params(
 }
 
 #[tauri::command]
+async fn xs_read_network_params(
+    host: String,
+    port: Option<u16>,
+) -> Result<NetworkParameters, String> {
+    let ctx = format!("host={host} port={port:?}");
+    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    let mut driver = XsDriver::new(cfg);
+    driver
+        .connect()
+        .await
+        .map_err(|e| log_cmd_err("xs_read_network_params:connect", &ctx, e))?;
+    let res = driver
+        .read_network_parameters()
+        .await
+        .map_err(|e| log_cmd_err("xs_read_network_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xs_write_network_params(
+    host: String,
+    port: Option<u16>,
+    params: NetworkParameters,
+) -> Result<(), String> {
+    let ctx = format!("host={host} port={port:?}");
+    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    let mut driver = XsDriver::new(cfg);
+    driver
+        .connect()
+        .await
+        .map_err(|e| log_cmd_err("xs_write_network_params:connect", &ctx, e))?;
+    let res = driver
+        .write_network_parameters(&params)
+        .await
+        .map_err(|e| log_cmd_err("xs_write_network_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
 async fn xs_list_label_formats(
     host: String,
     port: Option<u16>,
@@ -1628,6 +1675,8 @@ pub fn run() {
             xs_service_action,
             xs_read_machine_params,
             xs_write_machine_params,
+            xs_read_network_params,
+            xs_write_network_params,
             xs_list_label_formats,
             xs_read_label_format,
             xs_write_label_format,

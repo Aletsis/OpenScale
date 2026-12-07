@@ -7,4 +7,5 @@ export * from "./barcode-renderer.js";
 export * from "./label-designer.js";
 export * from "./scale-banks-748.js";
 export * from "./scale-machine-defaults.js";
+export * from "./scale-network-defaults.js";
 export * from "./release-checker.js";

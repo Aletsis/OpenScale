@@ -4,6 +4,7 @@ pub mod driver;
 pub mod label_formats;
 pub mod machine_params;
 pub mod master_tables;
+pub mod network_params;
 pub mod protocol;
 pub mod sales;
 pub mod service_port;
@@ -14,6 +15,9 @@ pub use driver::{XsDriver, XsDriverConfig};
 pub use label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 pub use machine_params::{MACHINE_PARAMS_LEN, MachineParameters};
 pub use master_tables::XsBarcodeFormatDef;
+pub use network_params::{
+    AUDIT_CONFIG_LEN, NETWORK_PARAMS_LEN, NetworkParameters, REPORT_HEADER_PAYLOAD_LEN,
+};
 pub use protocol::{
     AbCmdHeader, HEADER_LEN, MAX_DATA_BLOCK_SIZE, XS_DATA_PORT, XS_DISCOVERY_PORT, XS_SERVICE_PORT,
 };

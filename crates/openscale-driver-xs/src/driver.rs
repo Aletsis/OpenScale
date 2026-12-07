@@ -27,15 +27,17 @@ use crate::master_tables::{
     encode_stored_text_write, encode_tare_read, encode_tare_write, encode_tax_read,
     encode_tax_write,
 };
+use crate::network_params::NetworkParameters;
 use crate::protocol::{
-    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ASSETINFO, CMD_BARCODE_FORMATS,
-    CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS, CMD_GRAND_TOTALS,
-    CMD_GROUP_TOTALS, CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS,
-    CMD_MACHNETCONFIG, CMD_MEDIA, CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD,
-    CMD_PLU_TOTALS, CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS,
-    CVN_ASSETINFO, CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES,
-    CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA, CVN_OPERATORS,
-    CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES,
+    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ASSETINFO, CMD_AUDIT_CONFIG,
+    CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS,
+    CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS,
+    CMD_MACHNETCONFIG, CMD_MEDIA, CMD_NETWORK_PARAMETERS, CMD_OPERATOR_TOTALS, CMD_OPERATORS,
+    CMD_PLU_RECORD, CMD_PLU_TOTALS, CMD_SCALE_REPORT_HEADER, CMD_STORED_TARE, CMD_STORED_TEXT,
+    CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO, CVN_AUDIT_CONFIG, CVN_BARCODE_FORMATS,
+    CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES, CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS,
+    CVN_MACHNETCONFIG, CVN_MEDIA, CVN_NETWORK_PARAMETERS, CVN_OPERATORS, CVN_PLU_RECORD,
+    CVN_PLU_TOTALS, CVN_SCALE_REPORT_HEADER, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES,
     CVN_TOTALS_BASIC, CVN_VERSION_DETAILS, HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND,
     STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
 };
@@ -257,6 +259,114 @@ impl XsDriver {
                 message: format!("MACHINE_PARAMETERS write failed with status {status}"),
             })
         }
+    }
+
+    /// Reads MXBusiness Network Parameters (`SYS`) across `CMD 86` (`CVN 7700`),
+    /// `CMD 71` (`CVN 6200`, audit/transaction config), and `CMD 126` (`CVN 7200`, report header).
+    pub async fn read_network_parameters(&mut self) -> Result<NetworkParameters, DriverError> {
+        let (net_status, net_payload) = self
+            .send_command(
+                CMD_NETWORK_PARAMETERS,
+                ACTION_REQUEST,
+                CVN_NETWORK_PARAMETERS,
+                &[],
+            )
+            .await?;
+        if net_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(net_status)),
+                message: format!("NETWORK_PARAMETERS read failed with status {net_status}"),
+            });
+        }
+
+        let (aud_status, aud_payload) = self
+            .send_command(
+                CMD_AUDIT_CONFIG,
+                ACTION_REQUEST,
+                CVN_AUDIT_CONFIG,
+                &[0u8; 4],
+            )
+            .await?;
+        if aud_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(aud_status)),
+                message: format!("AUDIT_CONFIG read failed with status {aud_status}"),
+            });
+        }
+
+        let (hdr_status, hdr_payload) = self
+            .send_command(
+                CMD_SCALE_REPORT_HEADER,
+                ACTION_REQUEST,
+                CVN_SCALE_REPORT_HEADER,
+                &[],
+            )
+            .await?;
+        if hdr_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(hdr_status)),
+                message: format!("SCALE_REPORT_HEADER read failed with status {hdr_status}"),
+            });
+        }
+
+        NetworkParameters::decode(&net_payload, &hdr_payload, &aud_payload)
+    }
+
+    /// Writes MXBusiness Network Parameters (`SYS`) across `CMD 86` (`CVN 7700`),
+    /// `CMD 71` (`CVN 6200`), and `CMD 126` (`CVN 7200`).
+    pub async fn write_network_parameters(
+        &mut self,
+        params: &NetworkParameters,
+    ) -> Result<(), DriverError> {
+        let net_payload = params.encode_network_payload();
+        let (net_status, _) = self
+            .send_command(
+                CMD_NETWORK_PARAMETERS,
+                ACTION_UPDATE,
+                CVN_NETWORK_PARAMETERS,
+                &net_payload,
+            )
+            .await?;
+        if net_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(net_status)),
+                message: format!("NETWORK_PARAMETERS write failed with status {net_status}"),
+            });
+        }
+
+        let aud_payload = params.encode_audit_payload();
+        let (aud_status, _) = self
+            .send_command(
+                CMD_AUDIT_CONFIG,
+                ACTION_UPDATE,
+                CVN_AUDIT_CONFIG,
+                &aud_payload,
+            )
+            .await?;
+        if aud_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(aud_status)),
+                message: format!("AUDIT_CONFIG write failed with status {aud_status}"),
+            });
+        }
+
+        let hdr_payload = params.encode_report_header_payload();
+        let (hdr_status, _) = self
+            .send_command(
+                CMD_SCALE_REPORT_HEADER,
+                ACTION_UPDATE,
+                CVN_SCALE_REPORT_HEADER,
+                &hdr_payload,
+            )
+            .await?;
+        if hdr_status != STATUS_SUCCESS {
+            return Err(DriverError::Protocol {
+                code: Some(i32::from(hdr_status)),
+                message: format!("SCALE_REPORT_HEADER write failed with status {hdr_status}"),
+            });
+        }
+
+        Ok(())
     }
 
     pub async fn read_label_format(&mut self, pfid: u8) -> Result<LabelFormatRecord, DriverError> {
@@ -1376,6 +1486,9 @@ mod tests {
             let mut machine_params_raw = vec![0u8; 80];
             machine_params_raw[0x0C] = 1; // default_barcode_id = 1
             machine_params_raw[0x30] = 80; // label_print_speed = 80
+            let mut network_params_raw = NetworkParameters::default().encode_network_payload();
+            let mut audit_config_raw = NetworkParameters::default().encode_audit_payload();
+            let mut report_header_raw = NetworkParameters::default().encode_report_header_payload();
 
             let mut hdr_buf = [0u8; HEADER_LEN];
             while socket.read_exact(&mut hdr_buf).await.is_ok() {
@@ -1519,6 +1632,39 @@ mod tests {
                     (CMD_MACHINE_PARAMETERS, ACTION_UPDATE) => {
                         if payload.len() >= 80 {
                             machine_params_raw = payload[..80].to_vec();
+                            (STATUS_SUCCESS, vec![])
+                        } else {
+                            (-1108, vec![])
+                        }
+                    }
+                    (CMD_NETWORK_PARAMETERS, ACTION_REQUEST) => {
+                        (STATUS_SUCCESS, network_params_raw.clone())
+                    }
+                    (CMD_NETWORK_PARAMETERS, ACTION_UPDATE) => {
+                        if payload.len() >= 21 {
+                            network_params_raw = payload[..21].to_vec();
+                            (STATUS_SUCCESS, vec![])
+                        } else {
+                            (-1108, vec![])
+                        }
+                    }
+                    (CMD_AUDIT_CONFIG, ACTION_REQUEST) => {
+                        (STATUS_SUCCESS, audit_config_raw.clone())
+                    }
+                    (CMD_AUDIT_CONFIG, ACTION_UPDATE) => {
+                        if payload.len() >= 4 {
+                            audit_config_raw = payload[..4].to_vec();
+                            (STATUS_SUCCESS, vec![])
+                        } else {
+                            (-1108, vec![])
+                        }
+                    }
+                    (CMD_SCALE_REPORT_HEADER, ACTION_REQUEST) => {
+                        (STATUS_SUCCESS, report_header_raw.clone())
+                    }
+                    (CMD_SCALE_REPORT_HEADER, ACTION_UPDATE) => {
+                        if payload.len() >= 2 {
+                            report_header_raw = payload;
                             (STATUS_SUCCESS, vec![])
                         } else {
                             (-1108, vec![])
@@ -1723,6 +1869,20 @@ mod tests {
         let mp = driver.read_machine_parameters().await.unwrap();
         assert_eq!(mp.default_barcode_id, 7);
         assert_eq!(mp.label_print_speed, 80);
+
+        let mut np = driver.read_network_parameters().await.unwrap();
+        assert_eq!(np.operator_role_id, 9);
+        assert!(np.report_config_item_totals);
+        np.max_manual_tare = 5000;
+        np.scale_report_header = "SUCURSAL NORTE".to_string();
+        np.transaction_buffer_config = 2;
+        np.transaction_filter = 9;
+        driver.write_network_parameters(&np).await.unwrap();
+        let np2 = driver.read_network_parameters().await.unwrap();
+        assert_eq!(np2.max_manual_tare, 5000);
+        assert_eq!(np2.scale_report_header, "SUCURSAL NORTE");
+        assert_eq!(np2.transaction_buffer_config, 2);
+        assert_eq!(np2.transaction_filter, 9);
 
         let media = driver.read_media_asset(0).await.unwrap().unwrap();
         assert_eq!(media.name, "logo");

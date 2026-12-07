@@ -1,9 +1,11 @@
 import {
   type MachineParametersWireDto,
+  type NetworkParametersWireDto,
   type Scale,
   type ScaleSettings748,
   decode1BppBitmapToRgba,
   normalizeMachineDefaults,
+  normalizeNetworkDefaults,
 } from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
+import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
 
 interface ServiceWeightReading {
   raw: string;
@@ -27,6 +30,7 @@ interface LcdFrameDto {
 }
 
 type MachineParametersDto = MachineParametersWireDto;
+type NetworkParametersDto = NetworkParametersWireDto;
 
 interface ServiceConsoleViewProps {
   scales: Scale[];
@@ -40,6 +44,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
   const [settings748, setSettings748] = useState<ScaleSettings748 | null>(null);
   const [settings748Baseline, setSettings748Baseline] = useState<ScaleSettings748 | null>(null);
   const [machineParams, setMachineParams] = useState<MachineParametersDto | null>(null);
+  const [networkParams, setNetworkParams] = useState<NetworkParametersDto | null>(null);
   const [diagLog, setDiagLog] = useState<string[]>([]);
   const [scanCode, setScanCode] = useState("1");
   const [keyMode, setKeyMode] = useState<"tap" | "down" | "up">("tap");
@@ -449,6 +454,62 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
             value={machineParams}
             onChange={(key, nextVal) =>
               setMachineParams((prev) => (prev ? { ...prev, [key]: nextVal } : prev))
+            }
+          />
+        )}
+      </div>
+
+      {/* NETWORK_PARAMETERS (CMD 86 + 71 + 126) */}
+      <div className="space-y-3 rounded-md border border-border bg-card p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold">
+            NETWORK_PARAMETERS (CMD 86 / 71 / 126 — Parámetros de Red)
+          </h3>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void runSafe(async () => {
+                  const params = await invoke<NetworkParametersDto>("xs_read_network_params", {
+                    host,
+                    port: null,
+                  });
+                  setNetworkParams({
+                    ...normalizeNetworkDefaults(params),
+                    raw_network: params.raw_network,
+                    raw_audit: params.raw_audit,
+                  });
+                  onStatus("Loaded NETWORK_PARAMETERS (CMD 86/71/126).");
+                })
+              }
+            >
+              Read Network Params
+            </Button>
+            {networkParams && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  void runSafe(async () => {
+                    await invoke("xs_write_network_params", {
+                      host,
+                      port: null,
+                      params: networkParams,
+                    });
+                    onStatus("Wrote NETWORK_PARAMETERS (CMD 86/71/126) safely.");
+                  })
+                }
+              >
+                Write Network Params
+              </Button>
+            )}
+          </div>
+        </div>
+        {networkParams && (
+          <ScaleNetworkDefaultsEditor
+            value={networkParams}
+            onChange={(key, nextVal) =>
+              setNetworkParams((prev) => (prev ? { ...prev, [key]: nextVal } : prev))
             }
           />
         )}

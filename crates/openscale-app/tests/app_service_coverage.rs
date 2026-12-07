@@ -361,6 +361,7 @@ async fn service_settings_profiles_branches_scales_and_ip_ops() {
         target_id: "default".to_string(),
         family: "avery_berkel_xs".to_string(),
         machine_params_json: Some(r#"{"auto_sync":true}"#.to_string()),
+        network_params_json: Some(r#"{"operator_role_id":9}"#.to_string()),
         banks_748_json: None,
         overrides_json: "[]".to_string(),
         updated_at: Utc::now().to_rfc3339(),

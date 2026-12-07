@@ -2,14 +2,19 @@ import {
   type Branch,
   DEFAULT_BANKS_748,
   DEFAULT_MACHINE_DEFAULTS,
+  DEFAULT_NETWORK_DEFAULTS,
   type InstallCheckResult,
   type InstallKind,
   type MachineDefaultKey,
   type MachineDefaultsConfig,
   type MachineParametersWireDto,
+  type NetworkDefaultKey,
+  type NetworkDefaultsConfig,
+  type NetworkParametersWireDto,
   type Scale,
   type ScaleSettings748,
   normalizeMachineDefaults,
+  normalizeNetworkDefaults,
 } from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,6 +24,7 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  Network,
   RefreshCw,
   Save,
   Send,
@@ -28,9 +34,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
+import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
 
 export type GlobalMachineParamsConfig = MachineDefaultsConfig;
 export const DEFAULT_GLOBAL_MACHINE_PARAMS: GlobalMachineParamsConfig = DEFAULT_MACHINE_DEFAULTS;
+export type GlobalNetworkParamsConfig = NetworkDefaultsConfig;
+export const DEFAULT_GLOBAL_NETWORK_PARAMS: GlobalNetworkParamsConfig = DEFAULT_NETWORK_DEFAULTS;
 
 interface ScaleConfigProfileDto {
   id: string;
@@ -39,6 +48,7 @@ interface ScaleConfigProfileDto {
   target_id: string;
   family: string;
   machine_params_json: string | null;
+  network_params_json: string | null;
   banks_748_json: string | null;
   overrides_json: string;
   updated_at: string;
@@ -128,13 +138,19 @@ interface ScaleSettingsViewProps {
 }
 
 export function ScaleSettingsView({ scales, branches, storeId, onStatus }: ScaleSettingsViewProps) {
-  const [subTab, setSubTab] = useState<"machine" | "banks" | "app">("machine");
+  const [subTab, setSubTab] = useState<"machine" | "network" | "banks" | "app">("machine");
   const [profileId, setProfileId] = useState<string>(() => crypto.randomUUID());
   const [machineParams, setMachineParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
   );
   const [savedMachineParams, setSavedMachineParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
+  );
+  const [networkParams, setNetworkParams] = useState<GlobalNetworkParamsConfig>(
+    DEFAULT_GLOBAL_NETWORK_PARAMS,
+  );
+  const [savedNetworkParams, setSavedNetworkParams] = useState<GlobalNetworkParamsConfig>(
+    DEFAULT_GLOBAL_NETWORK_PARAMS,
   );
   const [banks748, setBanks748] = useState<ScaleSettings748>(DEFAULT_BANKS_748);
   const [savedBanks748, setSavedBanks748] = useState<ScaleSettings748>(DEFAULT_BANKS_748);
@@ -256,6 +272,13 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             setMachineParams(loaded);
             setSavedMachineParams(loaded);
           }
+          if (profile.network_params_json) {
+            const loadedNet = normalizeNetworkDefaults(
+              JSON.parse(profile.network_params_json) as Partial<GlobalNetworkParamsConfig>,
+            );
+            setNetworkParams(loadedNet);
+            setSavedNetworkParams(loadedNet);
+          }
           if (profile.banks_748_json) {
             const parsed = JSON.parse(profile.banks_748_json) as ScaleSettings748;
             setBanks748(parsed);
@@ -293,6 +316,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
           target_id: "global",
           family: "avery_berkel_xs",
           machine_params_json: JSON.stringify(machineParams),
+          network_params_json: JSON.stringify(networkParams),
           banks_748_json: JSON.stringify(banks748),
           overrides_json: "[]",
           updated_at: new Date().toISOString(),
@@ -307,6 +331,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
         }),
       });
       setSavedMachineParams(machineParams);
+      setSavedNetworkParams(networkParams);
       setSavedBanks748(banks748);
       onStatus("Configuración global guardada correctamente.");
     } catch (err) {
@@ -340,6 +365,9 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
           const indivParams = indiv?.machine_params_json
             ? (JSON.parse(indiv.machine_params_json) as Partial<GlobalMachineParamsConfig>)
             : {};
+          const indivNetParams = indiv?.network_params_json
+            ? (JSON.parse(indiv.network_params_json) as Partial<GlobalNetworkParamsConfig>)
+            : {};
 
           // Read live 80-byte MACHINE_PARAMETERS first to preserve unknown bytes safely
           const liveParams = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
@@ -360,6 +388,25 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             host: scale.ip_address,
             port: scale.data_port,
             params: merged,
+          });
+
+          // Read live NETWORK_PARAMETERS (CMD 86/71/126), merge global + per-scale overrides, and write
+          const liveNet = await invoke<NetworkParametersWireDto>("xs_read_network_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+          });
+          const mergedNet = { ...liveNet };
+          for (const key of Object.keys(DEFAULT_GLOBAL_NETWORK_PARAMS) as NetworkDefaultKey[]) {
+            const val =
+              overrideKeys.has(`net:${key}`) && indivNetParams[key] !== undefined
+                ? indivNetParams[key]
+                : networkParams[key];
+            (mergedNet as Record<string, unknown>)[key] = val;
+          }
+          await invoke("xs_write_network_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+            params: mergedNet,
           });
 
           if (applyBanks && !overrideKeys.has("banks_748")) {
@@ -393,6 +440,13 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             onClick={() => setSubTab("machine")}
           >
             <Sliders className="h-3.5 w-3.5" /> Parámetros Globales (CMD 24)
+          </Button>
+          <Button
+            size="sm"
+            variant={subTab === "network" ? "default" : "outline"}
+            onClick={() => setSubTab("network")}
+          >
+            <Network className="h-3.5 w-3.5" /> Parámetros de Red (CMD 86)
           </Button>
           <Button
             size="sm"
@@ -435,6 +489,26 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
             value={machineParams}
             baseline={savedMachineParams}
             onChange={(key, nextVal) => setMachineParams((prev) => ({ ...prev, [key]: nextVal }))}
+          />
+        </div>
+      )}
+
+      {subTab === "network" && (
+        <div className="space-y-4 rounded-md border border-border bg-card p-4 text-sm">
+          <div>
+            <h3 className="font-semibold">
+              Valores Predeterminados de Parámetros de Red (SYS · CMD 86 / 71 / 126)
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Replica las 4 categorías de MXBusiness (General, Ticket, Informes y Avanzado). Todas
+              las básculas heredan estos valores salvo que tengan ajustes personalizados en su
+              configuración individual.
+            </p>
+          </div>
+          <ScaleNetworkDefaultsEditor
+            value={networkParams}
+            baseline={savedNetworkParams}
+            onChange={(key, nextVal) => setNetworkParams((prev) => ({ ...prev, [key]: nextVal }))}
           />
         </div>
       )}
@@ -739,7 +813,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              Enviar Parámetros (CMD 24)
+              Enviar Parámetros (CMD 24 + Red)
             </Button>
             <Button
               size="sm"
@@ -751,7 +825,7 @@ export function ScaleSettingsView({ scales, branches, storeId, onStatus }: Scale
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              Enviar Parámetros + Bancos #748
+              Enviar Todo (+ Bancos #748)
             </Button>
           </div>
         </div>

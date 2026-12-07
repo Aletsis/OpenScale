@@ -154,3 +154,55 @@ Referencia completa de los **80 bytes** del comando `MACHINE_PARAMETERS` (`CMD 2
 | `0x4F` | `u8` | `EFTID` | Avanzado | ID de sistema EFT | `0–10` |
 
 > **Parámetros de referencia de perfil MXBusiness** (persistidos en el perfil de configuración de OpenScale, fuera de la trama binaria `CMD 24`): `DID` (ID de departamento), `AID` (ID anuncio), `KDIDD` (Diseño teclado teclas dedicadas), `KDIDTK` (Diseño teclado TK), `KDIDU` (Diseño teclado funciones de usuario) y `STTIDMM` (Categoría mensaje de máquina = `14`).
+
+---
+
+# Valores Predeterminados de Parámetros de Red (`SYS`, `CMD 86 / 71 / 126`)
+
+Referencia completa de los **24 parámetros de red** de **MXBusiness** (`Scales/Capabilities/Database/XS Series_8.0.0.0.xml`, tabla `SYS`, layout `SYSDEFAULTS_XS SERIES.xml`), verificada contra `MosNetworkParametersP7700` en `mos.dll` sobre `MSeriesProtocol` TCP `3001`.
+
+MXBusiness transmite esta configuración mediante **3 comandos** consecutivos:
+
+1. **`CMD = 86` (`0x56`), `CVN = 7700` (`0x1E14`)** — `NETWORK_PARAMETERS` (**21 bytes** en `Q`/`U`).
+2. **`CMD = 71` (`0x47`), `CVN = 6200` (`0x1838`)** — `AUDIT_CONFIG` (**4 bytes** en `Q` con `[0,0,0,0]` y `U`).
+3. **`CMD = 126` (`0x7E`), `CVN = 7200` (`0x1C20`)** — `SCALE_REPORT_HEADER` (**202 bytes** en `U`: `0x01` + cadena CP1252 NUL-terminada de hasta 200 caracteres).
+
+## Trama principal (`CMD = 86`, `CVN = 7700`, 21 bytes)
+
+| Offset | Tipo | Código | Categoría MXBusiness | Configuración | Valores / Notas |
+|-------:|:----:|:------:|----------------------|---------------|-----------------|
+| `0x00` | `u8` | `AE` | General → General | Entrada de cuenta | `0`: Libre, `1`: Validado |
+| `0x01` | `u8` | `RCTP` | Informes → Informes | Informe de config de dos periodos | `0`: Un periodo, `1`: Dos periodos |
+| `0x02` | `u8` | `RCFCU` | Informes → Informes | Informe de config de cómputo de efectivo total | `0`: No, `1`: Sí, `2`: Auto |
+| `0x03` | `bool` | `RCDC` | Informes → Informes | Informe de config de efectivo detallado | `0`: No, `1`: Sí |
+| `0x04` | `bool` | `RCPT` | Informes → Informes | Informe de config de totales de ART | `0`: No, `1`: Sí *(predeterminado `1`)* |
+| `0x05` | `bool` | `RCPRT` | Informes → Informes | Informe de configuración de totales de tirada de paquete | `0`: No, `1`: Sí |
+| `0x06` | `u8` | `SAOSTR` | Informes → Informes | Informe de totales de venta de balanza | `0`: Imprimir importe de ventas, `1`: Ocultar importe de ventas |
+| `0x07` | `bool` | `TWPOR` | Ticket → General | Impresión del Peso Total en recibo | `0`: No, `1`: Sí |
+| `0x08` | `bool` | `LSD` | Ticket → General | Muestra del último subtotal | `0`: No, `1`: Sí |
+| `0x09` | `bool` | `PPL` | General → General | Bloqueo de ART preenvasado | `0`: No, `1`: Sí |
+| `0x0A` | `u8` | `ORID` | Avanzado → Avanzado | ID del papel de operador | `0–9` *(predeterminado `9`)* |
+| `0x0B` | `u8` | `SR` | Ticket → General | Recibos de resumen | `0`: Sin resumen, `1`: Subtotal resumen, `2`: Recibo detallado |
+| `0x0C` | `u8` | `CNC` | General → General | Control de números de cliente | `0`: Autogenerar, `1`: Entrada manual |
+| `0x0D` | `u8` | `OIT` | General → General | Tiempo de desconexión por inactividad del operador | `0–60` min (`0` = desactivado) |
+| `0x0E` | `u8` *(comp)* | `PPFC` + `PFIDPPL` | General → Promoción | Control + ID formato impresión promocional | `0xFF` si `PPFC=0` (formato del ART), sino `PFIDPPL` (`0–103`) |
+| `0x0F` | `u8` *(comp)* | `PBC` + `BIDPPB` | General → Promoción | Control + ID código de barras promocional | `0x00` si `PBC=0` (código del ART), sino `BIDPPB` (`1–32`, pred. `1`) |
+| `0x10` | `bool` | `PLUTL` | General → Transacciones | Bloqueo de transacción de ART | `0`: Desactivado, `1`: Activado |
+| `0x11..0x14` | `u32 BE` | `MMT` | General → General | Máxima tara manual | `0–995000` |
+
+## Configuración de auditoría y transacciones (`CMD = 71`, `CVN = 6200`, 4 bytes)
+
+| Offset | Tipo | Código | Categoría MXBusiness | Configuración | Valores / Notas |
+|-------:|:----:|:------:|----------------------|---------------|-----------------|
+| `0x00` | `u8` *(inv)* | `AMC` | General → Transacciones | Configuración del modo auditoría | `0`: Activado (wire `1`), `1`: Desactivado (wire `0`) |
+| `0x01`, `0x03` | `u8` *(par)* | `TBC` | General → Transacciones | Transacción de Configuración Buffer | `0` Circular → `(1, 1)`; `1` Lineal → `(2, 0)`; `2` Lineal con anulación → `(2, 1)` |
+| `0x02` | `u8` *(map)* | `TFL` | General → Transacciones | Filtro de transacción | Remapeo wire: `0→0`, `1(Recibo)→2`, `2(Etiqueta)→1`, `3→3`, `4(Ventas)→0`, `5(Stock)→5`, `6(Stock/Ventas)→0`, `7(Cuenta)→6`, `8(Cuenta minorista)→4`, `9(Tirada paquete)→7`, `10(Subtotales)→8` |
+
+## Encabezado de informe (`CMD = 126`, `CVN = 7200`, 202 bytes)
+
+| Offset | Tipo | Código | Categoría MXBusiness | Configuración | Valores / Notas |
+|-------:|:----:|:------:|----------------------|---------------|-----------------|
+| `0x00` | `u8` | — | Cabecera | ID de registro | Siempre `0x01` |
+| `0x01..0xC9` | `cstr` | `SRH` | Informes → General | Encabezado del informe de balanza | Cadena CP1252 terminada en `0x00`, máx. 200 caracteres |
+
+

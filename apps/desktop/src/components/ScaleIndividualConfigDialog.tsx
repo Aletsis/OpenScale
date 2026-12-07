@@ -1,9 +1,11 @@
 import {
   DEFAULT_BANKS_748,
   type MachineParametersWireDto,
+  type NetworkParametersWireDto,
   type Scale,
   type ScaleSettings748,
   normalizeMachineDefaults,
+  normalizeNetworkDefaults,
 } from "@openscale/client";
 import { Badge, Button, Dialog } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,9 +14,12 @@ import { useEffect, useState } from "react";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
+import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
 import {
   DEFAULT_GLOBAL_MACHINE_PARAMS,
+  DEFAULT_GLOBAL_NETWORK_PARAMS,
   type GlobalMachineParamsConfig,
+  type GlobalNetworkParamsConfig,
 } from "./ScaleSettingsView.js";
 
 interface ScaleConfigProfileDto {
@@ -24,6 +29,7 @@ interface ScaleConfigProfileDto {
   target_id: string;
   family: string;
   machine_params_json: string | null;
+  network_params_json: string | null;
   banks_748_json: string | null;
   overrides_json: string;
   updated_at: string;
@@ -44,18 +50,28 @@ export function ScaleIndividualConfigDialog({
   onClose,
   onStatus,
 }: ScaleIndividualConfigDialogProps) {
-  const [tab, setTab] = useState<"machine" | "banks">("machine");
+  const [tab, setTab] = useState<"machine" | "network" | "banks">("machine");
   const [profileId, setProfileId] = useState<string>(() => crypto.randomUUID());
   const [globalParams, setGlobalParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
+  );
+  const [globalNetParams, setGlobalNetParams] = useState<GlobalNetworkParamsConfig>(
+    DEFAULT_GLOBAL_NETWORK_PARAMS,
   );
   const [globalBanks, setGlobalBanks] = useState<ScaleSettings748>(DEFAULT_BANKS_748);
   const [localParams, setLocalParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
   );
+  const [localNetParams, setLocalNetParams] = useState<GlobalNetworkParamsConfig>(
+    DEFAULT_GLOBAL_NETWORK_PARAMS,
+  );
   const [localBanks, setLocalBanks] = useState<ScaleSettings748>(DEFAULT_BANKS_748);
   const [overrides, setOverrides] = useState<Set<string>>(new Set());
   const [liveRawParams, setLiveRawParams] = useState<number[] | null>(null);
+  const [liveRawNetwork, setLiveRawNetwork] = useState<{
+    raw_network: number[];
+    raw_audit: number[];
+  } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
 
   useEffect(() => {
@@ -83,11 +99,17 @@ export function ScaleIndividualConfigDialog({
             ? (JSON.parse(gProf.machine_params_json) as Partial<GlobalMachineParamsConfig>)
             : {}),
         };
+        const gNetParams: GlobalNetworkParamsConfig = normalizeNetworkDefaults(
+          gProf?.network_params_json
+            ? (JSON.parse(gProf.network_params_json) as Partial<GlobalNetworkParamsConfig>)
+            : null,
+        );
         const gBanks: ScaleSettings748 = gProf?.banks_748_json
           ? (JSON.parse(gProf.banks_748_json) as ScaleSettings748)
           : DEFAULT_BANKS_748;
 
         setGlobalParams(gParams);
+        setGlobalNetParams(gNetParams);
         setGlobalBanks(gBanks);
 
         if (sProf) {
@@ -99,7 +121,11 @@ export function ScaleIndividualConfigDialog({
           const sParams = sProf.machine_params_json
             ? (JSON.parse(sProf.machine_params_json) as Partial<GlobalMachineParamsConfig>)
             : {};
+          const sNetParams = sProf.network_params_json
+            ? (JSON.parse(sProf.network_params_json) as Partial<GlobalNetworkParamsConfig>)
+            : {};
           setLocalParams({ ...gParams, ...sParams });
+          setLocalNetParams(normalizeNetworkDefaults({ ...gNetParams, ...sNetParams }));
           setLocalBanks(
             ov.has("banks_748") && sProf.banks_748_json
               ? (JSON.parse(sProf.banks_748_json) as ScaleSettings748)
@@ -109,6 +135,7 @@ export function ScaleIndividualConfigDialog({
           setProfileId(crypto.randomUUID());
           setOverrides(new Set());
           setLocalParams(gParams);
+          setLocalNetParams(gNetParams);
           setLocalBanks(gBanks);
         }
       } catch {
@@ -135,6 +162,23 @@ export function ScaleIndividualConfigDialog({
     });
   };
 
+  const setNetParam = <K extends keyof GlobalNetworkParamsConfig>(
+    key: K,
+    val: GlobalNetworkParamsConfig[K],
+  ) => {
+    setLocalNetParams((prev) => ({ ...prev, [key]: val }));
+    setOverrides((prev) => new Set(prev).add(`net:${key}`));
+  };
+
+  const resetNetParamToGlobal = <K extends keyof GlobalNetworkParamsConfig>(key: K) => {
+    setLocalNetParams((prev) => ({ ...prev, [key]: globalNetParams[key] }));
+    setOverrides((prev) => {
+      const next = new Set(prev);
+      next.delete(`net:${key}`);
+      return next;
+    });
+  };
+
   const handleReadLive = async () => {
     if (!scale) return;
     setIsBusy(true);
@@ -146,6 +190,15 @@ export function ScaleIndividualConfigDialog({
       setLiveRawParams(liveM.raw);
       const { raw: _raw, trace_code: _traceCode, ...wireFields } = liveM;
       setLocalParams((prev) => normalizeMachineDefaults({ ...prev, ...wireFields }));
+
+      const liveNet = await invoke<NetworkParametersWireDto>("xs_read_network_params", {
+        host: scale.ip_address,
+        port: scale.data_port,
+      });
+      setLiveRawNetwork({ raw_network: liveNet.raw_network, raw_audit: liveNet.raw_audit });
+      const { raw_network: _rn, raw_audit: _ra, ...netWireFields } = liveNet;
+      setLocalNetParams((prev) => normalizeNetworkDefaults({ ...prev, ...netWireFields }));
+
       const liveB = await invoke<ScaleSettings748>("xs_service_read_settings", {
         host: scale.ip_address,
         port: scale.service_port,
@@ -171,6 +224,7 @@ export function ScaleIndividualConfigDialog({
           target_id: scale.id,
           family: scale.family,
           machine_params_json: JSON.stringify(localParams),
+          network_params_json: JSON.stringify(localNetParams),
           banks_748_json: JSON.stringify(localBanks),
           overrides_json: JSON.stringify(Array.from(overrides)),
           updated_at: new Date().toISOString(),
@@ -203,6 +257,23 @@ export function ScaleIndividualConfigDialog({
         host: scale.ip_address,
         port: scale.data_port,
         params: { ...localParams, raw },
+      });
+
+      const rawNet =
+        liveRawNetwork ??
+        (await invoke<NetworkParametersWireDto>("xs_read_network_params", {
+          host: scale.ip_address,
+          port: scale.data_port,
+        }));
+
+      await invoke("xs_write_network_params", {
+        host: scale.ip_address,
+        port: scale.data_port,
+        params: {
+          ...localNetParams,
+          raw_network: rawNet.raw_network,
+          raw_audit: rawNet.raw_audit,
+        },
       });
 
       if (tab === "banks" || overrides.has("banks_748")) {
@@ -301,6 +372,13 @@ export function ScaleIndividualConfigDialog({
             </Button>
             <Button
               size="sm"
+              variant={tab === "network" ? "default" : "outline"}
+              onClick={() => setTab("network")}
+            >
+              Parámetros de Red (CMD 86)
+            </Button>
+            <Button
+              size="sm"
               variant={tab === "banks" ? "default" : "outline"}
               onClick={() => setTab("banks")}
             >
@@ -317,6 +395,16 @@ export function ScaleIndividualConfigDialog({
             overrides={overrides}
             onChange={(key, val) => setParam(key, val)}
             onResetOverride={(key) => resetParamToGlobal(key)}
+            compact
+          />
+        ) : tab === "network" ? (
+          <ScaleNetworkDefaultsEditor
+            value={localNetParams}
+            baseline={globalNetParams}
+            overrides={overrides}
+            overridePrefix="net:"
+            onChange={(key, val) => setNetParam(key, val)}
+            onResetOverride={(key) => resetNetParamToGlobal(key)}
             compact
           />
         ) : (
