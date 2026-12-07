@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, Scale, ScaleFamily,
-    ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare, TaxRate,
+    BarcodeFormat, Department, KeyboardDeployPayload, LabelFormat, MoneyCents, Plu, PluKey, Scale,
+    ScaleFamily, ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare, TaxRate,
 };
 use openscale_driver::{
     ConnectionState, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleEvent,
@@ -49,6 +49,7 @@ enum ScaleCommand {
     UpsertBarcodeFormat(BarcodeFormat, oneshot::Sender<Result<(), DriverError>>),
     SetDefaultBarcodeFormat(u16, oneshot::Sender<Result<(), DriverError>>),
     UpsertLabelFormat(LabelFormat, oneshot::Sender<Result<(), DriverError>>),
+    UploadKeyboardDesign(KeyboardDeployPayload, oneshot::Sender<Result<usize, DriverError>>),
     ListDepartments(oneshot::Sender<Result<Vec<Department>, DriverError>>),
     ListTares(oneshot::Sender<Result<Vec<Tare>, DriverError>>),
     ListTaxRates(oneshot::Sender<Result<Vec<TaxRate>, DriverError>>),
@@ -276,6 +277,18 @@ impl ScaleHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(ScaleCommand::UpsertLabelFormat(fmt, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn upload_keyboard_design(
+        &self,
+        payload: KeyboardDeployPayload,
+    ) -> Result<usize, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::UploadKeyboardDesign(payload, tx))
             .await
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
@@ -598,6 +611,9 @@ async fn run_scale_actor(
             }
             ScaleCommand::UpsertLabelFormat(fmt, reply) => {
                 let _ = reply.send(driver.upsert_label_format(&fmt).await);
+            }
+            ScaleCommand::UploadKeyboardDesign(payload, reply) => {
+                let _ = reply.send(driver.upload_keyboard_design(&payload).await);
             }
             ScaleCommand::ListDepartments(reply) => {
                 let _ = reply.send(driver.list_departments().await);

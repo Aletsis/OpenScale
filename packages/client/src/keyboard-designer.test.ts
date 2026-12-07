@@ -12,6 +12,7 @@ import {
   argbIntToHex,
   assignSubMenuToKey,
   autoFitKeyFontSize,
+  buildKeyboardDeployPayload,
   canGroupKeys,
   clearKeyOperation,
   clearKeyStyle,
@@ -20,6 +21,7 @@ import {
   createKeyboardDesign,
   createSubMenuInDesign,
   deleteSubMenuFromDesign,
+  filterScalesForKeyboardTarget,
   findCapabilityByTypeOrFile,
   getKeyboardCapabilityProfile,
   getKeyboardOperation,
@@ -469,5 +471,95 @@ describe("keyboard-designer", () => {
     const xm = createKeyboardDesign("xm_5200_main", "XM Print", 1);
     const xmCap = getKeyboardCapabilityProfile(xm.capabilityId);
     expect(getNaturalOverlayWidthMm(mustKb(xm), xmCap)).toBeGreaterThan(200);
+  });
+
+  it("builds wire deploy payload for XS and XTi and filters target scales by all 4 modes", () => {
+    const design = createKeyboardDesign("xs_9100_58key", "Teclado Carnicería", 3);
+    const kb = mustKb(design);
+    const k0 = mustKey(kb, 0);
+    const k1 = mustKey(kb, 1);
+    kb.keys[0] = {
+      ...k0,
+      operationId: 300,
+      reference1: 2,
+      reference2: 105,
+      mainText: "Pollo",
+      pluNumber: "105",
+    };
+    kb.keys[1] = {
+      ...k1,
+      operationId: 101, // Tare (xsScaleCode = 57)
+      mainText: "Tara",
+    };
+
+    const fullPayload = buildKeyboardDeployPayload(design);
+    expect(fullPayload.menu_id).toBe(3);
+    expect(fullPayload.keyboard_type).toBe(54);
+    expect(fullPayload.xml).toContain("<menu ");
+    expect(fullPayload.keys.length).toBe(kb.keys.length);
+    expect(fullPayload.keys[0]).toMatchObject({
+      key_position: k0.id,
+      operation_id: 300,
+      reference1: 2,
+      reference2: 105,
+      active: true,
+    });
+    expect(fullPayload.keys[1]).toMatchObject({
+      key_position: k1.id,
+      operation_id: 101,
+      xs_scale_code: 57,
+      active: true,
+    });
+
+    const assignedOnly = buildKeyboardDeployPayload(design, { includeUnassigned: false });
+    expect(assignedOnly.keys).toHaveLength(2);
+
+    const mkScale = (id: string, branch_id: string | null, department_id: string | null) => ({
+      id,
+      branch_id,
+      department_id,
+      group_id: null,
+      name: id,
+      family: "avery_berkel_xs" as const,
+      ip_address: "192.168.1.10",
+      data_port: 3001,
+      service_port: 28822,
+      serial_number: null,
+      model: "XS200",
+      firmware_version: null,
+      mac_address: null,
+      status: "online" as const,
+      last_seen_at: null,
+      meta: { store_id: "s", sync_version: 1, updated_at: "", deleted_at: null },
+    });
+
+    const scales = [
+      mkScale("s1", "b1", "d1"),
+      mkScale("s2", "b1", "d2"),
+      mkScale("s3", "b2", "d1"),
+      mkScale("s4", null, null),
+    ];
+
+    expect(
+      filterScalesForKeyboardTarget(scales, { mode: "branch", branch_id: "b1" }).map((s) => s.id),
+    ).toEqual(["s1", "s2"]);
+    expect(
+      filterScalesForKeyboardTarget(scales, { mode: "department", department_id: "d1" }).map(
+        (s) => s.id,
+      ),
+    ).toEqual(["s1", "s3"]);
+    expect(
+      filterScalesForKeyboardTarget(scales, {
+        mode: "branch_department",
+        branch_id: "b1",
+        department_id: "d1",
+      }).map((s) => s.id),
+    ).toEqual(["s1"]);
+    expect(
+      filterScalesForKeyboardTarget(scales, {
+        mode: "individual",
+        scale_ids: ["s4", "s2", "s4", "missing"],
+      }).map((s) => s.id),
+    ).toEqual(["s4", "s2"]);
   });
 });

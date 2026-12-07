@@ -1,4 +1,11 @@
-import type { Department, Plu } from "./types.js";
+import type {
+  Department,
+  KeyboardDeployPayload,
+  KeyboardDeployTarget,
+  KeyboardKeyProgram,
+  Plu,
+  Scale,
+} from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Enums & Constants (matching MXBusiness KDE_Capability.xsd & KDE_Design.xsd)
@@ -3158,4 +3165,89 @@ export function renderKeyboardPrintHtml(
   </div>
 </body>
 </html>`;
+}
+
+// ---------------------------------------------------------------------------
+// Scale Deployment Helpers (XS CMD 68 + XTi DKYB:WRITE + Target Resolution)
+// ---------------------------------------------------------------------------
+
+/**
+ * Converts a `KeyboardDesignModel` into a wire-ready `KeyboardDeployPayload`
+ * for both Avery Berkel XS (`CMD_KEY_PROGRAM`, key-by-key) and XTi (`DKYB:WRITE`, XML).
+ *
+ * Only non-absorbed (visible) keys are emitted. When `includeUnassigned` is true
+ * (default), unassigned keys are also sent with `operation_id = 0` so previously
+ * programmed slots on the scale are cleanly cleared.
+ */
+export function buildKeyboardDeployPayload(
+  design: KeyboardDesignModel,
+  options?: { includeUnassigned?: boolean },
+): KeyboardDeployPayload {
+  const includeUnassigned = options?.includeUnassigned ?? true;
+  const capability = getKeyboardCapabilityProfile(design.capabilityId);
+  const kty = capability.keyboardType;
+  const keys: KeyboardKeyProgram[] = [];
+
+  for (const kb of design.keyboards) {
+    const keyboardId = kb.reference || design.menuId || 1;
+    const absorbedIds = new Set(kb.keys.flatMap((key) => key.contains));
+    for (const k of kb.keys) {
+      if (absorbedIds.has(k.id)) continue;
+      if (!includeUnassigned && k.operationId === 0) continue;
+
+      const op = k.operationId > 0 ? getKeyboardOperation(k.operationId) : undefined;
+      keys.push({
+        keyboard_id: keyboardId,
+        keyboard_type: kty,
+        key_position: k.id,
+        operation_id: k.operationId,
+        xs_scale_code: op?.xsScaleCode ?? null,
+        reference1: k.reference1 ?? 0,
+        reference2: k.reference2 ?? 0,
+        active: k.enabled && k.operationId > 0,
+      });
+    }
+  }
+
+  return {
+    design_id: design.id,
+    design_name: design.name,
+    menu_id: design.menuId || 1,
+    keyboard_type: kty,
+    keys,
+    xml: serializeKeyboardDesignToXml(design),
+  };
+}
+
+/**
+ * Filters a list of registered scales according to a `KeyboardDeployTarget`
+ * (`branch`, `department`, `branch_department`, or `individual`).
+ * Mirrors `OpenScaleApp::resolve_keyboard_target_scales` on the Rust backend.
+ */
+export function filterScalesForKeyboardTarget(
+  scales: readonly Scale[],
+  target: KeyboardDeployTarget,
+): Scale[] {
+  switch (target.mode) {
+    case "branch":
+      return scales.filter((s) => s.branch_id === target.branch_id);
+    case "department":
+      return scales.filter((s) => s.department_id === target.department_id);
+    case "branch_department":
+      return scales.filter(
+        (s) => s.branch_id === target.branch_id && s.department_id === target.department_id,
+      );
+    case "individual": {
+      const seen = new Set<string>();
+      const byId = new Map(scales.map((s) => [s.id, s]));
+      const out: Scale[] = [];
+      for (const id of target.scale_ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const found = byId.get(id);
+        if (found) out.push(found);
+      }
+      return out;
+    }
+  }
 }

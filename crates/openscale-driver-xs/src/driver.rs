@@ -3,9 +3,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use openscale_domain::types::{XS_MAX_DID, XS_MAX_PLU_NUMBER, new_id};
 use openscale_domain::{
-    BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, LabelFormat, MachTotals,
-    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, ScaleFamily,
-    ScaleOperatorRecord, StoredText, SyncMetadata, Tare, TaxRate,
+    BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
+    LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
+    ScaleFamily, ScaleOperatorRecord, StoredText, SyncMetadata, Tare, TaxRate,
 };
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -17,6 +17,7 @@ use crate::codec::{
     decode_version_details, encode_change_price, encode_datetime, encode_plu_search_header,
     encode_plu_write,
 };
+use crate::keyboard::encode_key_program_payload;
 use crate::label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 use crate::machine_params::MachineParameters;
 use crate::master_tables::{
@@ -31,14 +32,15 @@ use crate::network_params::NetworkParameters;
 use crate::protocol::{
     ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ASSETINFO, CMD_AUDIT_CONFIG,
     CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS,
-    CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS,
-    CMD_MACHNETCONFIG, CMD_MEDIA, CMD_NETWORK_PARAMETERS, CMD_OPERATOR_TOTALS, CMD_OPERATORS,
-    CMD_PLU_RECORD, CMD_PLU_TOTALS, CMD_SCALE_REPORT_HEADER, CMD_STORED_TARE, CMD_STORED_TEXT,
-    CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO, CVN_AUDIT_CONFIG, CVN_BARCODE_FORMATS,
-    CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES, CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS,
-    CVN_MACHNETCONFIG, CVN_MEDIA, CVN_NETWORK_PARAMETERS, CVN_OPERATORS, CVN_PLU_RECORD,
-    CVN_PLU_TOTALS, CVN_SCALE_REPORT_HEADER, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES,
-    CVN_TOTALS_BASIC, CVN_VERSION_DETAILS, HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND,
+    CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_KEY_PROGRAM, CMD_LABEL_FORMATS, CMD_MACH_TOTALS,
+    CMD_MACHINE_PARAMETERS, CMD_MACHNETCONFIG, CMD_MEDIA, CMD_NETWORK_PARAMETERS,
+    CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD, CMD_PLU_TOTALS, CMD_SCALE_REPORT_HEADER,
+    CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO,
+    CVN_AUDIT_CONFIG, CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES,
+    CVN_KEY_PROGRAM, CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA,
+    CVN_NETWORK_PARAMETERS, CVN_OPERATORS, CVN_PLU_RECORD, CVN_PLU_TOTALS,
+    CVN_SCALE_REPORT_HEADER, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES, CVN_TOTALS_BASIC,
+    CVN_VERSION_DETAILS, HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND,
     STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
 };
 use crate::sales::{
@@ -1092,6 +1094,30 @@ impl ScaleDriver for XsDriver {
     async fn upsert_label_format(&mut self, fmt: &LabelFormat) -> Result<(), DriverError> {
         let rec = domain_label_format_to_record(fmt)?;
         Self::write_label_format(self, &rec).await
+    }
+
+    async fn upload_keyboard_design(
+        &mut self,
+        payload: &KeyboardDeployPayload,
+    ) -> Result<usize, DriverError> {
+        let mut written = 0usize;
+        for key in &payload.keys {
+            let wire = encode_key_program_payload(key)?;
+            let (status, _) = self
+                .send_command(CMD_KEY_PROGRAM, ACTION_UPDATE, CVN_KEY_PROGRAM, &wire)
+                .await?;
+            if status != STATUS_SUCCESS {
+                return Err(DriverError::Protocol {
+                    code: Some(i32::from(status)),
+                    message: format!(
+                        "KEY:WRITE failed for key {} (status {status})",
+                        key.key_position
+                    ),
+                });
+            }
+            written += 1;
+        }
+        Ok(written)
     }
 
     async fn list_departments(&mut self) -> Result<Vec<Department>, DriverError> {

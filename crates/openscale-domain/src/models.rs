@@ -617,6 +617,78 @@ pub struct AuditLog {
     pub created_at: DateTime<Utc>,
 }
 
+/// A single key assignment to program on a scale keyboard (`KEY:WRITE` / `CMD 68` on XS).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardKeyProgram {
+    /// Keyboard / menu ID (`1..=999999`). For physical XS keyboards (`KTY 54/55`), wire `KID = 1`.
+    pub keyboard_id: u32,
+    /// MXBusiness keyboard type (`54` = XS 58-key, `55` = XS TK 104-key, `16`/`17` = dynamic).
+    pub keyboard_type: u8,
+    /// 1-based logical key position on the overlay.
+    pub key_position: u16,
+    /// MXBusiness operation ID (`0` = unassigned, `300` = PLU, `301`/`316` = Dept, `302` = Op,
+    /// `303` = Tare, `144` = Proportional Tare, `209` = Discount, `146` = Payment, `500` = Sub-menu).
+    pub operation_id: u16,
+    /// Optional Avery Berkel XS simple-key wire code (from `xskeyp8000.def` / `xskeyp9100.def`).
+    #[serde(default)]
+    pub xs_scale_code: Option<u8>,
+    /// Primary reference (Department ID, Operator ID, Tare ID, Discount ID, Payment ID, Sub-menu ID).
+    #[serde(default)]
+    pub reference1: u32,
+    /// Secondary reference (PLU number for operation 300).
+    #[serde(default)]
+    pub reference2: u64,
+    /// Key status (`true` = active, `false` = inactive/cleared).
+    #[serde(default = "default_true")]
+    pub active: bool,
+}
+
+/// Wire-ready keyboard design payload supporting both XS (`CMD 68` key-by-key) and XTi (`DKYB:WRITE` XML).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardDeployPayload {
+    pub design_id: String,
+    pub design_name: String,
+    pub menu_id: u32,
+    pub keyboard_type: u8,
+    pub keys: Vec<KeyboardKeyProgram>,
+    pub xml: String,
+}
+
+/// Target selection scope for sending a keyboard design to scales.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum KeyboardDeployTarget {
+    Branch { branch_id: Uuid },
+    Department { department_id: Uuid },
+    BranchDepartment { branch_id: Uuid, department_id: Uuid },
+    Individual { scale_ids: Vec<Uuid> },
+}
+
+/// Per-scale result of deploying a keyboard design.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardScaleDeployResult {
+    pub scale_id: Uuid,
+    pub scale_name: String,
+    pub scale_family: ScaleFamily,
+    pub keys_sent: usize,
+    pub keys_failed: usize,
+    pub success: bool,
+    pub error: Option<String>,
+    pub aborted_offline: bool,
+}
+
+/// Aggregated report returned after deploying a keyboard design to a set of scales.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardDeployReport {
+    pub design_id: String,
+    pub design_name: String,
+    pub target: KeyboardDeployTarget,
+    pub total_scales: usize,
+    pub succeeded_scales: usize,
+    pub failed_scales: usize,
+    pub results: Vec<KeyboardScaleDeployResult>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

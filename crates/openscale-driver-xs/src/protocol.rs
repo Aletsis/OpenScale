@@ -39,6 +39,7 @@ pub const CMD_DEPT_TOTALS: u16 = 41;
 pub const CMD_MACH_TOTALS: u16 = 43;
 pub const CMD_VERSION_DETAILS: u16 = 59;
 pub const CMD_OPERATORS: u16 = 60;
+pub const CMD_KEY_PROGRAM: u16 = 68;
 pub const CMD_AUDIT_CONFIG: u16 = 71;
 pub const CMD_GROUP_TOTALS: u16 = 74;
 pub const CMD_NETWORK_PARAMETERS: u16 = 86;
@@ -66,6 +67,7 @@ pub const CVN_NETWORK_PARAMETERS: u16 = 7700;
 pub const CVN_ASSETINFO: u16 = 8000;
 pub const CVN_MACHNETCONFIG: u16 = 8000;
 pub const CVN_MACHINE_PARAMETERS: u16 = 8000;
+pub const CVN_KEY_PROGRAM: u16 = 8000;
 
 pub const STATUS_SUCCESS: i16 = 0;
 pub const STATUS_BUSY: i16 = -1119;

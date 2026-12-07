@@ -661,3 +661,52 @@ export interface InstallCheckResult {
   arch: string;
   manifest: InstallManifest | null;
 }
+
+export interface KeyboardKeyProgram {
+  keyboard_id: number;
+  keyboard_type: number;
+  key_position: number;
+  operation_id: number;
+  xs_scale_code: number | null;
+  reference1: number;
+  reference2: number;
+  active: boolean;
+}
+
+export interface KeyboardDeployPayload {
+  design_id: string;
+  design_name: string;
+  menu_id: number;
+  keyboard_type: number;
+  keys: KeyboardKeyProgram[];
+  xml: string;
+}
+
+export type KeyboardDeployMode = "branch" | "department" | "branch_department" | "individual";
+
+export type KeyboardDeployTarget =
+  | { mode: "branch"; branch_id: string }
+  | { mode: "department"; department_id: string }
+  | { mode: "branch_department"; branch_id: string; department_id: string }
+  | { mode: "individual"; scale_ids: string[] };
+
+export interface KeyboardScaleDeployResult {
+  scale_id: string;
+  scale_name: string;
+  scale_family: ScaleFamily;
+  keys_sent: number;
+  keys_failed: number;
+  success: boolean;
+  error: string | null;
+  aborted_offline: boolean;
+}
+
+export interface KeyboardDeployReport {
+  design_id: string;
+  design_name: string;
+  target: KeyboardDeployTarget;
+  total_scales: number;
+  succeeded_scales: number;
+  failed_scales: number;
+  results: KeyboardScaleDeployResult[];
+}

@@ -8,6 +8,9 @@ import type {
   DiscoveredScaleMatch,
   ImportSelection,
   InstallCheckResult,
+  KeyboardDeployPayload,
+  KeyboardDeployReport,
+  KeyboardDeployTarget,
   Plu,
   PluKey,
   PriceChangeItem,
@@ -98,6 +101,10 @@ export interface OpenScaleTransport {
     sendImmediately: boolean,
     branchId?: string | null,
   ): Promise<PriceChangeReport>;
+  deployKeyboardDesign?(
+    target: KeyboardDeployTarget,
+    payload: KeyboardDeployPayload,
+  ): Promise<KeyboardDeployReport>;
 
   // Installation & version detection
   getInstallInfo?(): Promise<InstallCheckResult>;

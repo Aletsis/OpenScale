@@ -2112,6 +2112,8 @@ export function App() {
           {activeTab === "keyboards" && (
             <div className="h-[calc(100vh-5rem)]">
               <KeyboardDesignerView
+                scales={scales}
+                branches={branches}
                 plus={allPlus}
                 departments={departments}
                 onStatus={(message) => toast({ variant: "info", message })}

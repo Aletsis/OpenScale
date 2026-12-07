@@ -16,9 +16,9 @@ use openscale_app::{
     record_installation_with_fallback,
 };
 use openscale_domain::{
-    BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, LabelFormat, MoneyCents,
-    Plu, PluKey, SalesSnapshot, Scale, ScalePluSyncState, ScaleSalesReport, StoredText, Tare,
-    TaxRate,
+    BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, KeyboardDeployPayload,
+    KeyboardDeployReport, KeyboardDeployTarget, LabelFormat, MoneyCents, Plu, PluKey,
+    SalesSnapshot, Scale, ScalePluSyncState, ScaleSalesReport, StoredText, Tare, TaxRate,
 };
 use openscale_driver::{DiscoveredScale, DriverError, LcdFrame, ScaleDriver};
 use openscale_driver_xs::{
@@ -697,6 +697,25 @@ async fn scale_write_label_format(
         .write_scale_label_format(scale_id, fmt)
         .await
         .map_err(|e| log_cmd_err("scale_write_label_format", &ctx, e))
+}
+
+#[tauri::command]
+async fn deploy_keyboard_design(
+    state: State<'_, DesktopState>,
+    target: KeyboardDeployTarget,
+    payload: KeyboardDeployPayload,
+) -> Result<KeyboardDeployReport, String> {
+    let ctx = format!(
+        "design_id={} menu_id={} keys={} target={target:?}",
+        payload.design_id,
+        payload.menu_id,
+        payload.keys.len()
+    );
+    state
+        .app
+        .deploy_keyboard_design(target, payload)
+        .await
+        .map_err(|e| log_cmd_err("deploy_keyboard_design", &ctx, e))
 }
 
 #[tauri::command]
@@ -1706,6 +1725,7 @@ pub fn run() {
             upsert_label_format,
             scale_list_label_formats,
             scale_write_label_format,
+            deploy_keyboard_design,
             sync_master_tables,
             capture_sales_snapshot,
             list_sales_snapshots,

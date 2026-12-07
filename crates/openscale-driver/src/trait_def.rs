@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use openscale_domain::{
-    BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, LabelFormat, MachTotals,
-    MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals, ScaleOperatorRecord,
-    StoredText, Tare, TaxRate,
+    BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
+    LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
+    ScaleOperatorRecord, StoredText, Tare, TaxRate,
 };
 
 use crate::capabilities::DriverCapabilities;
@@ -155,6 +155,16 @@ pub trait ScaleDriver: Send + Sync {
 
     async fn list_label_formats(&mut self) -> Result<Vec<LabelFormat>, DriverError> {
         Err(DriverError::Unsupported("list_label_formats"))
+    }
+
+    // --- Keyboard Layouts ---
+
+    /// Uploads a keyboard design to the scale and returns the number of keys/pages written.
+    async fn upload_keyboard_design(
+        &mut self,
+        _payload: &KeyboardDeployPayload,
+    ) -> Result<usize, DriverError> {
+        Err(DriverError::Unsupported("upload_keyboard_design"))
     }
 
     // --- Operators (1..=99) ---

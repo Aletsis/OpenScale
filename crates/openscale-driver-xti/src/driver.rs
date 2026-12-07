@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openscale_domain::types::{XTI_MAX_DID, XTI_MAX_PLU_NUMBER};
-use openscale_domain::{MoneyCents, Plu, PluKey, ScaleFamily};
+use openscale_domain::{KeyboardDeployPayload, MoneyCents, Plu, PluKey, ScaleFamily};
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -329,6 +329,21 @@ impl ScaleDriver for XtiDriver {
         ];
         let _ = self.send_instruction("PLU", "DELETEONE", &fields).await?;
         Ok(())
+    }
+
+    async fn upload_keyboard_design(
+        &mut self,
+        payload: &KeyboardDeployPayload,
+    ) -> Result<usize, DriverError> {
+        let kid = payload.menu_id.max(1);
+        let filename = format!("keyboard_{kid}.xml");
+        let fields = vec![
+            ("KID".to_string(), kid.to_string().into_bytes()),
+            ("CLOB".to_string(), payload.xml.as_bytes().to_vec()),
+            ("CLOBFILE".to_string(), filename.into_bytes()),
+        ];
+        let _ = self.send_instruction("DKYB", "WRITE", &fields).await?;
+        Ok(payload.keys.len().max(1))
     }
 }
 

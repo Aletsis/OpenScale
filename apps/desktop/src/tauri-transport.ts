@@ -7,6 +7,9 @@ import type {
   DiscoveredScaleMatch,
   ImportSelection,
   InstallCheckResult,
+  KeyboardDeployPayload,
+  KeyboardDeployReport,
+  KeyboardDeployTarget,
   OpenScaleTransport,
   Plu,
   PluKey,
@@ -200,6 +203,13 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   dismissSyncItem(itemId: string): Promise<boolean> {
     return invoke<boolean>("dismiss_sync_item", { itemId });
+  }
+
+  deployKeyboardDesign(
+    target: KeyboardDeployTarget,
+    payload: KeyboardDeployPayload,
+  ): Promise<KeyboardDeployReport> {
+    return invoke<KeyboardDeployReport>("deploy_keyboard_design", { target, payload });
   }
 
   applyPriceChanges(

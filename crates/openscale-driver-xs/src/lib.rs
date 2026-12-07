@@ -1,6 +1,7 @@
 pub mod codec;
 pub mod discovery;
 pub mod driver;
+pub mod keyboard;
 pub mod label_formats;
 pub mod machine_params;
 pub mod master_tables;
@@ -12,6 +13,7 @@ pub mod service_port;
 pub use codec::{AssetInfo, MachNetConfig, VersionDetails};
 pub use discovery::{XS_ENQ_PAYLOAD, discover_xs_scales, parse_discovery_response};
 pub use driver::{XsDriver, XsDriverConfig};
+pub use keyboard::{KEY_PROGRAM_PAYLOAD_LEN, encode_key_program_payload};
 pub use label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 pub use machine_params::{MACHINE_PARAMS_LEN, MachineParameters};
 pub use master_tables::XsBarcodeFormatDef;

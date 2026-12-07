@@ -1,4 +1,5 @@
 import {
+  type Branch,
   type Department,
   KEYBOARD_CAPABILITY_PROFILES,
   KEYBOARD_OPERATIONS,
@@ -14,6 +15,7 @@ import {
   type KeyboardValidationIssue,
   type PasteSpecialMode,
   type Plu,
+  type Scale,
   addKeyboardColumn,
   addKeyboardRow,
   applyStylePreset,
@@ -77,6 +79,7 @@ import {
   Save,
   Scissors,
   Search,
+  Send,
   Sparkles,
   Strikethrough,
   Trash2,
@@ -98,6 +101,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SendKeyboardDialog } from "./SendKeyboardDialog.js";
+
 const STORAGE_KEY = "openscale.keyboardDesigns";
 const APP_SETTING_KEY = "keyboard_designs";
 const MAX_HISTORY = 40;
@@ -117,6 +122,8 @@ const INPUT_CLS =
   "w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/30";
 
 interface KeyboardDesignerViewProps {
+  scales: Scale[];
+  branches: Branch[];
   plus: Plu[];
   departments: Department[];
   onStatus: (msg: string) => void;
@@ -166,7 +173,13 @@ function saveLocalDesigns(designs: KeyboardDesignModel[]) {
   }
 }
 
-export function KeyboardDesignerView({ plus, departments, onStatus }: KeyboardDesignerViewProps) {
+export function KeyboardDesignerView({
+  scales,
+  branches,
+  plus,
+  departments,
+  onStatus,
+}: KeyboardDesignerViewProps) {
   const { t, i18n } = useTranslation();
   const isEs = i18n.language.startsWith("es");
   const transport = useOpenScaleTransport();
@@ -230,6 +243,7 @@ export function KeyboardDesignerView({ plus, departments, onStatus }: KeyboardDe
 
   const [showSubMenuDialog, setShowSubMenuDialog] = useState(false);
   const [newSubMenuName, setNewSubMenuName] = useState("");
+  const [showSendDialog, setShowSendDialog] = useState(false);
 
   // Marquee selection
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -960,6 +974,15 @@ export function KeyboardDesignerView({ plus, departments, onStatus }: KeyboardDe
           <Button size="sm" variant="default" onClick={() => void handleSave()}>
             <Save className="mr-1 h-3.5 w-3.5" />
             {t("common.save")}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={scales.length === 0}
+            onClick={() => setShowSendDialog(true)}
+          >
+            <Send className="mr-1 h-3.5 w-3.5" />
+            {t("keyboards.sendToScales")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleDuplicateDesign()}>
             <Copy className="mr-1 h-3.5 w-3.5" />
@@ -3023,6 +3046,17 @@ export function KeyboardDesignerView({ plus, departments, onStatus }: KeyboardDe
           </div>
         </div>
       </Dialog>
+
+      <SendKeyboardDialog
+        open={showSendDialog}
+        design={design}
+        scales={scales}
+        branches={branches}
+        departments={departments}
+        plus={plus}
+        onClose={() => setShowSendDialog(false)}
+        onStatus={onStatus}
+      />
     </div>
   );
 }
