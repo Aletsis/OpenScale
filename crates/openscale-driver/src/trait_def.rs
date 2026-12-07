@@ -354,6 +354,7 @@ mod tests {
         };
         let text = StoredText {
             id: new_id(),
+            category_id: 1,
             text_id: 1,
             title: "T".to_string(),
             content: "B".to_string(),
@@ -361,6 +362,7 @@ mod tests {
         };
         let barcode = BarcodeFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             bid: 1,
             name: "EAN13".to_string(),
             definition_json: "{}".to_string(),
@@ -368,12 +370,14 @@ mod tests {
         };
         let label = LabelFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             pfid: 1,
             name: "L1".to_string(),
             width_tenths_mm: 580,
             height_tenths_mm: 400,
             definition_json: "{}".to_string(),
             raw_binary: None,
+            raw_xml: None,
             meta,
         };
         let op = ScaleOperatorRecord {

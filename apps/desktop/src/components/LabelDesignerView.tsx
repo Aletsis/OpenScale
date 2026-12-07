@@ -16,6 +16,7 @@ import {
   STATIONERY_PRESETS,
   type Scale,
   type ScaleCapabilityId,
+  type ScaleFamily,
   type StoredText,
   alignFields,
   convertLabelFormatProfile,
@@ -97,6 +98,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { XtiLabelFormatPanel } from "./XtiLabelFormatPanel.js";
+
 const PX_PER_MM = 5;
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const MANUAL_SCALE_ID = "__manual__";
@@ -149,6 +152,7 @@ function cloneFormatModel(fmt: LabelFormatModel): LabelFormatModel {
 export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const [editorFamily, setEditorFamily] = useState<ScaleFamily>("avery_berkel_xs");
 
   const xsScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xs"), [scales]);
   const defaultScaleId = useMemo(() => {
@@ -249,13 +253,13 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     : manualHost;
 
   const localFormatsQuery = useQuery({
-    queryKey: ["label_formats"],
-    queryFn: () => invoke<LabelFormat[]>("list_label_formats"),
+    queryKey: ["label_formats", "avery_berkel_xs"],
+    queryFn: () => invoke<LabelFormat[]>("list_label_formats", { family: "avery_berkel_xs" }),
   });
 
   const barcodeFormatsQuery = useQuery({
-    queryKey: ["barcode_formats"],
-    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats"),
+    queryKey: ["barcode_formats", "avery_berkel_xs"],
+    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
   });
 
   const storedTextsQuery = useQuery({
@@ -1137,7 +1141,37 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   return (
     <div className="space-y-4">
-      {/* Top Toolbar */}
+      {/* Family selector bar (XS vs XTi) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-muted-foreground">Familia de báscula:</span>
+          <Button
+            size="sm"
+            variant={editorFamily === "avery_berkel_xs" ? "default" : "outline"}
+            onClick={() => setEditorFamily("avery_berkel_xs")}
+          >
+            XS / M-Series (Binario)
+          </Button>
+          <Button
+            size="sm"
+            variant={editorFamily === "avery_berkel_xti" ? "default" : "outline"}
+            onClick={() => setEditorFamily("avery_berkel_xti")}
+          >
+            XTi / XTRA (XML .awx / LFMT)
+          </Button>
+        </div>
+        <Badge variant="default">
+          {editorFamily === "avery_berkel_xti"
+            ? "XTi: Etiquetas XML .awx (TCP 3002)"
+            : "XS: Etiquetas binarias (TCP 3001)"}
+        </Badge>
+      </div>
+
+      {editorFamily === "avery_berkel_xti" ? (
+        <XtiLabelFormatPanel scales={scales} onStatus={onStatus} />
+      ) : (
+        <>
+          {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -2665,6 +2699,8 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -51,6 +51,7 @@ export interface BranchOperator {
   logged_on: boolean;
   key_keyboard_type?: number | null;
   key_position?: number | null;
+  xti_role_id?: number | null;
   meta: SyncMetadata;
 }
 
@@ -110,6 +111,7 @@ export interface Scale {
   serial_number: string | null;
   model: string | null;
   firmware_version: string | null;
+  protocol_version?: string | null;
   mac_address: string | null;
   status: ScaleStatus;
   last_seen_at: string | null;
@@ -310,6 +312,8 @@ export interface ScaleHealthCheckResult {
 
 export type SyncMode = "delta" | "full";
 
+export type ZeroDeptPolicy = { mode: "skip" } | { mode: "remap"; target_did: number };
+
 export type SyncErrorKind = "network" | "protocol" | "other";
 
 export interface SyncItemFailure {
@@ -332,6 +336,9 @@ export interface SyncReport {
   job_id?: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
+  skipped_zero_dept?: number;
+  remapped_zero_dept?: number;
+  warnings?: string[];
 }
 
 export interface SyncJobRecord {
@@ -368,6 +375,7 @@ export interface DeltaSyncPreview {
   modified_plus: Plu[];
   deleted_keys: PluKey[];
   unchanged_count: number;
+  zero_dept_plus?: Plu[];
 }
 
 export interface PriceChangeItem {
@@ -384,6 +392,9 @@ export interface PriceChangeScaleResult {
   error: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
+  skipped_zero_dept?: number;
+  remapped_zero_dept?: number;
+  warnings?: string[];
 }
 
 export interface PriceChangeReport {
@@ -421,6 +432,7 @@ export interface TaxRate {
 
 export interface StoredText {
   id: string;
+  category_id?: number;
   text_id: number;
   title: string;
   content: string;
@@ -429,6 +441,7 @@ export interface StoredText {
 
 export interface BarcodeFormat {
   id: string;
+  family?: ScaleFamily;
   bid: number;
   name: string;
   definition_json: string;
@@ -453,12 +466,14 @@ export interface BarcodeDeployReport {
 
 export interface LabelFormat {
   id: string;
+  family?: ScaleFamily;
   pfid: number;
   name: string;
   width_tenths_mm: number;
   height_tenths_mm: number;
   definition_json: string;
   raw_binary: number[] | null;
+  raw_xml?: string | null;
   meta: SyncMetadata;
 }
 
@@ -713,4 +728,38 @@ export interface KeyboardDeployReport {
   succeeded_scales: number;
   failed_scales: number;
   results: KeyboardScaleDeployResult[];
+}
+
+// --- XTi / XTRA (`XtraDataPort` TCP 3002) DTOs ---
+
+export interface XtiMachineParamsDto {
+  fields: Record<string, string>;
+}
+
+export interface XtiNetworkParamsDto {
+  fields: Record<string, string>;
+}
+
+export interface XtiLocalPrinterConfigDto {
+  fields: Record<string, string>;
+}
+
+export interface XtiPrinterRecordDto {
+  fields: Record<string, string>;
+}
+
+export interface XtiAssetInfoDto {
+  raw_xml: string;
+  fields: Record<string, string>;
+}
+
+export interface XtiDiagnosticsDto {
+  fields: Record<string, string>;
+}
+
+export type XtiRebootType = "warm" | "cold" | "extended";
+
+export interface XtiOperatorRoleDto {
+  role_id: number;
+  description: string;
 }

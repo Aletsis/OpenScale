@@ -84,6 +84,8 @@ pub struct Scale {
     pub serial_number: Option<String>,
     pub model: Option<String>,
     pub firmware_version: Option<String>,
+    #[serde(default)]
+    pub protocol_version: Option<String>,
     pub mac_address: Option<String>,
     pub status: ScaleStatus,
     pub last_seen_at: Option<DateTime<Utc>>,
@@ -131,6 +133,10 @@ pub struct BranchOperator {
     /// Optional 1-based physical key position (`1..=58` for XS standard, `1..=104` for XS TK).
     #[serde(default)]
     pub key_position: Option<u16>,
+    /// Optional explicit XTi operator role ID (`ORID` in `ORL` table). When `None`,
+    /// `openscale-driver-xti` maps `security_level` (`0->1`, `1->2`, `2..3->3`).
+    #[serde(default)]
+    pub xti_role_id: Option<u32>,
     pub meta: SyncMetadata,
 }
 
@@ -522,9 +528,19 @@ pub struct TaxRate {
     pub meta: SyncMetadata,
 }
 
+fn default_stored_text_category() -> u16 {
+    1
+}
+
+fn default_xs_family() -> ScaleFamily {
+    ScaleFamily::AveryBerkelXs
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredText {
     pub id: Uuid,
+    #[serde(default = "default_stored_text_category")]
+    pub category_id: u16,
     pub text_id: u32,
     pub title: String,
     pub content: String,
@@ -544,6 +560,8 @@ pub struct MediaAsset {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BarcodeFormat {
     pub id: Uuid,
+    #[serde(default = "default_xs_family")]
+    pub family: ScaleFamily,
     pub bid: u16,
     pub name: String,
     pub definition_json: String,
@@ -553,12 +571,16 @@ pub struct BarcodeFormat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelFormat {
     pub id: Uuid,
+    #[serde(default = "default_xs_family")]
+    pub family: ScaleFamily,
     pub pfid: u16,
     pub name: String,
     pub width_tenths_mm: u16,
     pub height_tenths_mm: u16,
     pub definition_json: String,
     pub raw_binary: Option<Vec<u8>>,
+    #[serde(default)]
+    pub raw_xml: Option<String>,
     pub meta: SyncMetadata,
 }
 

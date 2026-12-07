@@ -52,6 +52,7 @@ import { useTranslation } from "react-i18next";
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
+import { XtiProfileSettingsPanel } from "./XtiProfileSettingsPanel.js";
 
 export type GlobalMachineParamsConfig = MachineDefaultsConfig;
 export const DEFAULT_GLOBAL_MACHINE_PARAMS: GlobalMachineParamsConfig = DEFAULT_MACHINE_DEFAULTS;
@@ -122,7 +123,7 @@ export function ScaleSettingsView({
   onProfilesChanged,
 }: ScaleSettingsViewProps) {
   const { t } = useTranslation();
-  const [subTab, setSubTab] = useState<"machine" | "network" | "banks" | "app">("machine");
+  const [subTab, setSubTab] = useState<"machine" | "network" | "banks" | "xti" | "app">("machine");
 
   const formatLogChannelLabel = (channel: string): string =>
     t(`settings.app.channels.${channel}`, { defaultValue: channel });
@@ -788,24 +789,43 @@ export function ScaleSettingsView({
           </Button>
           <Button
             size="sm"
+            variant={subTab === "xti" ? "default" : "outline"}
+            onClick={() => setSubTab("xti")}
+          >
+            <Sliders className="h-3.5 w-3.5" /> XTi / XTRA
+          </Button>
+          <Button
+            size="sm"
             variant={subTab === "app" ? "default" : "outline"}
             onClick={() => setSubTab("app")}
           >
             <Globe className="h-3.5 w-3.5" /> {t("settings.tabs.app")}
           </Button>
         </div>
-        <Button size="sm" disabled={isSaving} onClick={() => void handleSave()}>
-          {isSaving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Save className="h-3.5 w-3.5" />
-          )}
-          {subTab === "app" ? t("settings.saveApp") : t("settings.saveTemplate")}
-        </Button>
+        {subTab !== "xti" && (
+          <Button size="sm" disabled={isSaving} onClick={() => void handleSave()}>
+            {isSaving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            {subTab === "app" ? t("settings.saveApp") : t("settings.saveTemplate")}
+          </Button>
+        )}
       </div>
 
+      {subTab === "xti" && (
+        <XtiProfileSettingsPanel
+          scales={scales}
+          branches={branches}
+          storeId={storeId}
+          onStatus={onStatus}
+          onProfilesChanged={onProfilesChanged}
+        />
+      )}
+
       {/* Template Scope Selector Bar (Global / Branch / Department) */}
-      {subTab !== "app" && (
+      {subTab !== "app" && subTab !== "xti" && (
         <div className="space-y-2.5 rounded-md border border-border bg-card p-3.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1236,7 +1256,7 @@ export function ScaleSettingsView({
       )}
 
       {/* Tracking Matrix + Push Resolved Config to Selected Scales */}
-      {subTab !== "app" && (
+      {subTab !== "app" && subTab !== "xti" && (
         <div className="space-y-3 rounded-md border border-border bg-card p-4 text-xs">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>

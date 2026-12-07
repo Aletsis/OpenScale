@@ -300,6 +300,7 @@ fn make_scale(name: &str, ip: &str, family: ScaleFamily, branch_id: Option<uuid:
         },
         service_port: Some(1500),
         serial_number: None,
+        protocol_version: None,
         mac_address: None,
         firmware_version: None,
         status: ScaleStatus::Offline,
@@ -364,6 +365,7 @@ async fn service_settings_profiles_branches_scales_and_ip_ops() {
         family: "avery_berkel_xs".to_string(),
         machine_params_json: Some(r#"{"auto_sync":true}"#.to_string()),
         network_params_json: Some(r#"{"operator_role_id":9}"#.to_string()),
+            printer_params_json: None,
         banks_748_json: None,
         overrides_json: "[]".to_string(),
         updated_at: Utc::now().to_rfc3339(),
@@ -592,6 +594,7 @@ async fn service_master_tables_barcodes_labels_and_sales() {
     .unwrap();
     app.upsert_stored_text(StoredText {
         id: new_id(),
+            category_id: 1,
         text_id: 1,
         title: "Ing".to_string(),
         content: "Sal".to_string(),
@@ -601,6 +604,7 @@ async fn service_master_tables_barcodes_labels_and_sales() {
     .unwrap();
     let bc = BarcodeFormat {
         id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
         bid: 3,
         name: "EAN13".to_string(),
         definition_json: "{}".to_string(),
@@ -609,12 +613,14 @@ async fn service_master_tables_barcodes_labels_and_sales() {
     app.upsert_barcode_format(bc.clone()).await.unwrap();
     let lbl = LabelFormat {
         id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
         pfid: 2,
         name: "Lbl".to_string(),
         width_tenths_mm: 580,
         height_tenths_mm: 400,
         definition_json: "{}".to_string(),
         raw_binary: None,
+            raw_xml: None,
         meta: meta.clone(),
     };
     app.upsert_label_format(lbl.clone()).await.unwrap();
@@ -740,6 +746,7 @@ async fn service_operators_crud_import_and_sync_branches() {
         logged_on: true,
         key_keyboard_type: None,
         key_position: None,
+            xti_role_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert!(app.upsert_branch_operator(bad_op.clone()).await.is_err());
@@ -780,6 +787,7 @@ async fn service_operators_crud_import_and_sync_branches() {
         logged_on: true,
         key_keyboard_type: Some(54),
         key_position: Some(12),
+            xti_role_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     let saved = app.upsert_branch_operator(op1).await.unwrap();
@@ -802,6 +810,7 @@ async fn service_operators_crud_import_and_sync_branches() {
         logged_on: true,
         key_keyboard_type: None,
         key_position: None,
+            xti_role_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert_eq!(

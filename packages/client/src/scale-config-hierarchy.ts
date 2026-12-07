@@ -30,6 +30,7 @@ export interface ScaleConfigProfile {
   family: string;
   machine_params_json: string | null;
   network_params_json: string | null;
+  printer_params_json?: string | null;
   banks_748_json: string | null;
   overrides_json: string;
   updated_at: string;

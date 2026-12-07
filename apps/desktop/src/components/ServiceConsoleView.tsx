@@ -2,20 +2,40 @@ import {
   type MachineParametersWireDto,
   type NetworkParametersWireDto,
   type Scale,
+  type ScaleFamily,
   type ScaleSettings748,
+  type XtiAssetInfoDto,
+  type XtiDiagnosticsDto,
+  type XtiLocalPrinterConfigDto,
+  type XtiMachineParamsDto,
+  type XtiNetworkParamsDto,
+  type XtiOperatorRoleDto,
+  type XtiRebootType,
   decode1BppBitmapToRgba,
   normalizeMachineDefaults,
   normalizeNetworkDefaults,
 } from "@openscale/client";
 import { Badge, Button } from "@openscale/ui";
 import { invoke } from "@tauri-apps/api/core";
-import { Monitor, Power, Printer, RefreshCw, Scale as ScaleIcon, Wrench } from "lucide-react";
+import {
+  Cpu,
+  Download,
+  Monitor,
+  Power,
+  Printer,
+  RefreshCw,
+  Scale as ScaleIcon,
+  Send,
+  Shield,
+  Wrench,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
+import { XtiConfigEditor } from "./XtiConfigEditor.js";
 
 interface ServiceWeightReading {
   raw: string;
@@ -40,8 +60,26 @@ interface ServiceConsoleViewProps {
 
 export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps) {
   const { t } = useTranslation();
-  const xsScales = scales.filter((s) => s.family === "avery_berkel_xs");
-  const [host, setHost] = useState<string>(xsScales[0]?.ip_address ?? "192.168.9.113");
+  const [host, setHost] = useState<string>(scales[0]?.ip_address ?? "192.168.9.113");
+  const matchedScale = scales.find((s) => s.ip_address === host) ?? null;
+  const [manualFamily, setManualFamily] = useState<ScaleFamily>(
+    scales[0]?.family ?? "avery_berkel_xs",
+  );
+  const activeFamily: ScaleFamily = matchedScale?.family ?? manualFamily;
+  const isXti = activeFamily === "avery_berkel_xti";
+
+  // XTi live state (TCP 3002)
+  const [xtiAsset, setXtiAsset] = useState<XtiAssetInfoDto | null>(null);
+  const [xtiDiag, setXtiDiag] = useState<XtiDiagnosticsDto | null>(null);
+  const [xtiRoles, setXtiRoles] = useState<XtiOperatorRoleDto[]>([]);
+  const [xtiMach, setXtiMach] = useState<Record<string, string>>({});
+  const [xtiSys, setXtiSys] = useState<Record<string, string>>({});
+  const [xtiLpc, setXtiLpc] = useState<Record<string, string>>({});
+  const [xtiDirtyMach, setXtiDirtyMach] = useState<Record<string, string>>({});
+  const [xtiDirtySys, setXtiDirtySys] = useState<Record<string, string>>({});
+  const [xtiDirtyLpc, setXtiDirtyLpc] = useState<Record<string, string>>({});
+
+  // XS live state (TCP 28822 + 3001)
   const [weight, setWeight] = useState<ServiceWeightReading | null>(null);
   const [settings748, setSettings748] = useState<ScaleSettings748 | null>(null);
   const [settings748Baseline, setSettings748Baseline] = useState<ScaleSettings748 | null>(null);
@@ -151,12 +189,12 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           onChange={(ev) => setHost(ev.target.value)}
           className="rounded-md border border-border bg-background px-2 py-1 text-sm"
         >
-          {xsScales.map((s) => (
+          {scales.map((s) => (
             <option key={s.id} value={s.ip_address}>
-              {s.name} ({s.ip_address})
+              [{s.family === "avery_berkel_xti" ? "XTi" : "XS"}] {s.name} ({s.ip_address})
             </option>
           ))}
-          {!xsScales.some((s) => s.ip_address === host) && <option value={host}>{host}</option>}
+          {!scales.some((s) => s.ip_address === host) && <option value={host}>{host}</option>}
         </select>
         <input
           type="text"
@@ -165,8 +203,264 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           placeholder={t("service.hostPlaceholder")}
           className="w-44 rounded-md border border-border bg-background px-2 py-1 text-sm"
         />
-        <Badge variant="default">{t("service.portsBadge")}</Badge>
+        {!matchedScale && (
+          <select
+            aria-label="Familia de báscula"
+            value={manualFamily}
+            onChange={(ev) => setManualFamily(ev.target.value as ScaleFamily)}
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+          >
+            <option value="avery_berkel_xs">XS / M-Series</option>
+            <option value="avery_berkel_xti">XTi / XTRA</option>
+          </select>
+        )}
+        <Badge variant="default">
+          {isXti ? "XTi · XtraDataPort TCP 3002" : t("service.portsBadge")}
+        </Badge>
       </div>
+
+      {isXti ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-3 rounded-md border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <Cpu className="h-4 w-4" /> Inventario y Diagnóstico (XTi TCP 3002)
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void runSafe(async () => {
+                        const info = await invoke<XtiAssetInfoDto>("xti_read_asset_info", {
+                          host,
+                          port: matchedScale?.data_port ?? null,
+                        });
+                        setXtiAsset(info);
+                        onStatus(`ASSET leído desde ${host} (${Object.keys(info.fields).length} campos)`);
+                      })
+                    }
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Asset
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void runSafe(async () => {
+                        const diag = await invoke<XtiDiagnosticsDto>("xti_read_diagnostics", {
+                          host,
+                          port: matchedScale?.data_port ?? null,
+                        });
+                        setXtiDiag(diag);
+                        onStatus(`DIAG leído desde ${host}`);
+                      })
+                    }
+                  >
+                    Diagnóstico
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void runSafe(async () => {
+                        const roles = await invoke<XtiOperatorRoleDto[]>("xti_list_operator_roles", {
+                          host,
+                          port: matchedScale?.data_port ?? null,
+                        });
+                        setXtiRoles(roles);
+                        onStatus(`${roles.length} roles de operador leídos desde ${host}`);
+                      })
+                    }
+                  >
+                    <Shield className="h-3.5 w-3.5" /> Roles (ORL)
+                  </Button>
+                </div>
+              </div>
+
+              {xtiAsset && (
+                <div className="max-h-44 overflow-y-auto rounded bg-muted p-2.5 font-mono text-[11px]">
+                  {Object.keys(xtiAsset.fields).length > 0 ? (
+                    Object.entries(xtiAsset.fields).map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-2">
+                        <span className="text-muted-foreground">{k}:</span>
+                        <span>{v}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <pre className="whitespace-pre-wrap">{xtiAsset.raw_xml}</pre>
+                  )}
+                </div>
+              )}
+
+              {xtiDiag && (
+                <div className="rounded bg-muted p-2.5 font-mono text-[11px]">
+                  {Object.entries(xtiDiag.fields).map(([k, v]) => (
+                    <div key={k} className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">{k}:</span>
+                      <span>{v}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {xtiRoles.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {xtiRoles.map((r) => (
+                    <Badge key={r.role_id} variant="default">
+                      ORID {r.role_id}: {r.description}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-3 rounded-md border border-border bg-card p-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Power className="h-4 w-4 text-destructive" /> Control Remoto XTi (`REB:WRITE`)
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Las básculas XTi no utilizan el puerto de servicio XS (`28822`). Todo el
+                mantenimiento, reinicio y lectura de parámetros opera sobre `XtraDataPort` TCP
+                `3002`.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["warm", "Reinicio en caliente (Warm)"],
+                    ["cold", "Reinicio completo (Cold)"],
+                  ] as Array<[XtiRebootType, string]>
+                ).map(([rt, label]) => (
+                  <Button
+                    key={rt}
+                    size="sm"
+                    variant={rt === "cold" ? "destructive" : "outline"}
+                    onClick={() =>
+                      void runSafe(async () => {
+                        await invoke("xti_reboot_scale", {
+                          host,
+                          port: matchedScale?.data_port ?? null,
+                          rebootType: rt,
+                        });
+                        onStatus(`Comando REB (${rt}) enviado a ${host}`);
+                      })
+                    }
+                  >
+                    <Power className="h-3.5 w-3.5" /> {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-md border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">
+                Configuración en vivo XTi (`MACH` / `SYS` / `LPC`)
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void runSafe(async () => {
+                      const port = matchedScale?.data_port ?? null;
+                      const [m, s, lpcList] = await Promise.all([
+                        invoke<XtiMachineParamsDto>("xti_read_machine_params", {
+                          host,
+                          port,
+                          machineId: null,
+                        }),
+                        invoke<XtiNetworkParamsDto>("xti_read_network_params", { host, port }),
+                        invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
+                          host,
+                          port,
+                        }),
+                      ]);
+                      setXtiMach(m.fields);
+                      setXtiSys(s.fields);
+                      setXtiLpc(lpcList[0]?.fields ?? {});
+                      setXtiDirtyMach({});
+                      setXtiDirtySys({});
+                      setXtiDirtyLpc({});
+                      onStatus(
+                        `Configuración XTi leída desde ${host} (MACH=${Object.keys(m.fields).length}, SYS=${Object.keys(s.fields).length})`,
+                      );
+                    })
+                  }
+                >
+                  <Download className="h-3.5 w-3.5" /> Leer desde báscula
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={
+                    Object.keys(xtiDirtyMach).length === 0 &&
+                    Object.keys(xtiDirtySys).length === 0 &&
+                    Object.keys(xtiDirtyLpc).length === 0
+                  }
+                  onClick={() =>
+                    void runSafe(async () => {
+                      const port = matchedScale?.data_port ?? null;
+                      if (Object.keys(xtiDirtyMach).length > 0) {
+                        const updated = await invoke<XtiMachineParamsDto>(
+                          "xti_write_machine_params",
+                          {
+                            host,
+                            port,
+                            machineId: xtiMach.MID ?? null,
+                            patch: xtiDirtyMach,
+                          },
+                        );
+                        setXtiMach(updated.fields);
+                        setXtiDirtyMach({});
+                      }
+                      if (Object.keys(xtiDirtySys).length > 0) {
+                        const updated = await invoke<XtiNetworkParamsDto>(
+                          "xti_write_network_params",
+                          { host, port, patch: xtiDirtySys },
+                        );
+                        setXtiSys(updated.fields);
+                        setXtiDirtySys({});
+                      }
+                      if (Object.keys(xtiDirtyLpc).length > 0) {
+                        const pid = Number(xtiLpc.PID || "1") || 1;
+                        const updated = await invoke<XtiLocalPrinterConfigDto>(
+                          "xti_write_local_printer",
+                          { host, port, printerId: pid, patch: xtiDirtyLpc },
+                        );
+                        setXtiLpc(updated.fields);
+                        setXtiDirtyLpc({});
+                      }
+                      onStatus(`Cambios aplicados en XTi ${host}`);
+                    })
+                  }
+                >
+                  <Send className="h-3.5 w-3.5" /> Aplicar cambios en XTi
+                </Button>
+              </div>
+            </div>
+            <XtiConfigEditor
+              machFields={xtiMach}
+              sysFields={xtiSys}
+              lpcFields={xtiLpc}
+              onChangeMach={(k, v) => {
+                setXtiMach((prev) => ({ ...prev, [k]: v }));
+                setXtiDirtyMach((prev) => ({ ...prev, [k]: v }));
+              }}
+              onChangeSys={(k, v) => {
+                setXtiSys((prev) => ({ ...prev, [k]: v }));
+                setXtiDirtySys((prev) => ({ ...prev, [k]: v }));
+              }}
+              onChangeLpc={(k, v) => {
+                setXtiLpc((prev) => ({ ...prev, [k]: v }));
+                setXtiDirtyLpc((prev) => ({ ...prev, [k]: v }));
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Live Weight + Hardware Actions */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -556,6 +850,8 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
           </pre>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

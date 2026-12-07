@@ -177,6 +177,7 @@ mod tests {
             serial_number: serial.map(str::to_string),
             model: Some("XS200".to_string()),
             firmware_version: Some("APP. v4.1.7.0".to_string()),
+            protocol_version: None,
             mac_address: None,
             status: ScaleStatus::Online,
             last_seen_at: None,

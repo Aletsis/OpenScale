@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, ScalePluSyncState,
+    BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, ScaleFamily, ScalePluSyncState,
 };
 use openscale_storage::Database;
 use openscale_storage::repos::{
-    BranchRepository, PluRepository, ScaleRepository, SyncJobItemRecord, SyncJobRecord,
-    SyncJobRepository,
+    BranchRepository, MasterTablesRepository, PluRepository, ScaleRepository, SyncJobItemRecord,
+    SyncJobRecord, SyncJobRepository,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -22,6 +22,18 @@ use crate::scale_manager::ScaleManager;
 pub enum SyncMode {
     Delta,
     Full,
+}
+
+/// Controls how `SyncEngine` handles catalog PLUs with `DID = 0` (valid on XS, unsupported on XTi)
+/// when synchronizing to an Avery Berkel XTi scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ZeroDeptPolicy {
+    /// Skip PLUs with `DID = 0` and record warnings (safe default; avoids key collisions).
+    #[default]
+    Skip,
+    /// Remap `DID = 0` to `target_did` (`>= 1`) in flight for XTi, warning on every remap and collision.
+    Remap { target_did: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +80,12 @@ pub struct SyncReport {
     pub aborted_offline: bool,
     #[serde(default)]
     pub failures: Vec<SyncItemFailure>,
+    #[serde(default)]
+    pub skipped_zero_dept: usize,
+    #[serde(default)]
+    pub remapped_zero_dept: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +95,9 @@ pub struct DeltaSyncPreview {
     pub modified_plus: Vec<Plu>,
     pub deleted_keys: Vec<PluKey>,
     pub unchanged_count: usize,
+    /// PLUs with `DID = 0` detected when previewing sync for an XTi scale (`DID >= 1` required).
+    #[serde(default)]
+    pub zero_dept_plus: Vec<Plu>,
 }
 
 /// Classifies an `AppError` into `(error_kind, retryable_on_reconnect)`.
@@ -318,13 +339,22 @@ impl SyncEngine {
     ) -> Result<DeltaSyncPreview, AppError> {
         let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
+        let is_xti = ScaleRepository::new(self.db.pool().clone())
+            .get_by_id(store_id, scale_id)
+            .await?
+            .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
 
         let mut new_plus = Vec::new();
         let mut modified_plus = Vec::new();
+        let mut zero_dept_plus = Vec::new();
         let mut unchanged_count = 0usize;
         let mut active_keys = HashSet::with_capacity(catalog.len());
 
         for plu in catalog {
+            if is_xti && plu.key.did == 0 {
+                zero_dept_plus.push(plu);
+                continue;
+            }
             active_keys.insert(plu.key);
             match existing_checksums.get(&plu.key) {
                 None => new_plus.push(plu),
@@ -346,6 +376,7 @@ impl SyncEngine {
             modified_plus,
             deleted_keys,
             unchanged_count,
+            zero_dept_plus,
         })
     }
 
@@ -376,7 +407,41 @@ impl SyncEngine {
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<SyncReport, AppError> {
+        self.sync_to_scale_with_policy(
+            store_id,
+            scale_id,
+            mode,
+            include_deletes,
+            ZeroDeptPolicy::Skip,
+        )
+        .await
+    }
+
+    /// Synchronizes PLUs with explicit [`ZeroDeptPolicy`] for XTi scales (`DID >= 1` requirement)
+    /// and automatic in-flight `tare_id -> tare_grams` resolution for XTi (`CTV`).
+    pub async fn sync_to_scale_with_policy(
+        &self,
+        store_id: Uuid,
+        scale_id: Uuid,
+        mode: SyncMode,
+        include_deletes: bool,
+        zero_dept_policy: ZeroDeptPolicy,
+    ) -> Result<SyncReport, AppError> {
         let handle = self.scales.get(scale_id).await?;
+        let is_xti = ScaleRepository::new(self.db.pool().clone())
+            .get_by_id(store_id, scale_id)
+            .await?
+            .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
+        let tare_weights: HashMap<u16, u32> = if is_xti {
+            MasterTablesRepository::new(self.db.pool().clone())
+                .list_tares(store_id)
+                .await?
+                .into_iter()
+                .map(|t| (t.cid, t.weight_grams))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
         let job_repo = self.job_repo();
@@ -404,19 +469,62 @@ impl SyncEngine {
 
         let mut sent_plus = 0usize;
         let mut skipped_unchanged = 0usize;
+        let mut skipped_zero_dept = 0usize;
+        let mut remapped_zero_dept = 0usize;
         let mut failed_plus = 0usize;
         let mut deleted_plus = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut scale_unreachable_reason: Option<String> = None;
 
         let active_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
 
         for plu in &catalog {
+            let mut outgoing = plu.clone();
+
+            if is_xti && outgoing.key.did == 0 {
+                match zero_dept_policy {
+                    ZeroDeptPolicy::Skip => {
+                        skipped_zero_dept += 1;
+                        warnings.push(format!(
+                            "PLU 0:{} ({}) omitido en XTi: DID=0 no soportado (requiere DID >= 1)",
+                            outgoing.key.plu, outgoing.description
+                        ));
+                        continue;
+                    }
+                    ZeroDeptPolicy::Remap { target_did } => {
+                        let safe_did = target_did.max(1);
+                        let remapped_key = PluKey::new(safe_did, outgoing.key.plu)?;
+                        if active_keys.contains(&remapped_key) {
+                            warnings.push(format!(
+                                "Colisión al remapear PLU 0:{} -> {}:{} en XTi: ya existe un PLU con esa llave en el catálogo",
+                                outgoing.key.plu, safe_did, outgoing.key.plu
+                            ));
+                        } else {
+                            warnings.push(format!(
+                                "PLU 0:{} ({}) remapeado en vuelo a {}:{} para XTi",
+                                outgoing.key.plu, outgoing.description, safe_did, outgoing.key.plu
+                            ));
+                        }
+                        outgoing.key = remapped_key;
+                        remapped_zero_dept += 1;
+                    }
+                }
+            }
+
+            if is_xti
+                && outgoing.tare_grams.is_none()
+                && let Some(cid) = outgoing.tare_id
+                && let Some(&grams) = tare_weights.get(&cid)
+            {
+                outgoing.tare_grams = Some(grams);
+            }
+
             let needs_send = match mode {
                 SyncMode::Full => true,
                 SyncMode::Delta => existing_checksums
-                    .get(&plu.key)
-                    .is_none_or(|hash| hash != &plu.delta_hash),
+                    .get(&outgoing.key)
+                    .is_none_or(|hash| hash != &outgoing.delta_hash),
             };
 
             if !needs_send {
@@ -424,7 +532,7 @@ impl SyncEngine {
                 continue;
             }
 
-            let entity_key = format!("{}:{}", plu.key.did, plu.key.plu);
+            let entity_key = format!("{}:{}", outgoing.key.did, outgoing.key.plu);
 
             if let Some(ref offline_reason) = scale_unreachable_reason {
                 failed_plus += 1;
@@ -456,18 +564,18 @@ impl SyncEngine {
                 continue;
             }
 
-            let upsert_res = match handle.upsert_plu(plu.clone()).await {
+            let upsert_res = match handle.upsert_plu(outgoing.clone()).await {
                 Ok(()) => Ok(()),
                 Err(first_err) if is_transient_network_error(&first_err) => {
                     tracing::warn!(
                         scale_id = %scale_id,
-                        did = plu.key.did,
-                        plu = plu.key.plu,
+                        did = outgoing.key.did,
+                        plu = outgoing.key.plu,
                         error = %first_err,
                         "Transient driver error during PLU sync; reconnecting and retrying once"
                     );
                     match handle.connect().await {
-                        Ok(_) => handle.upsert_plu(plu.clone()).await,
+                        Ok(_) => handle.upsert_plu(outgoing.clone()).await,
                         Err(connect_err) => Err(connect_err),
                     }
                 }
@@ -478,9 +586,9 @@ impl SyncEngine {
                 Ok(()) => {
                     self.record_checksum(
                         scale_id,
-                        plu.key,
-                        &plu.delta_hash,
-                        Some((plu.price_1, plu.price_2, plu.price_3)),
+                        outgoing.key,
+                        &outgoing.delta_hash,
+                        Some((outgoing.price_1, outgoing.price_2, outgoing.price_3)),
                         &now,
                     )
                     .await?;
@@ -683,6 +791,9 @@ impl SyncEngine {
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
+            skipped_zero_dept,
+            remapped_zero_dept,
+            warnings,
         })
     }
 
@@ -714,6 +825,9 @@ impl SyncEngine {
                 job_id: None,
                 aborted_offline: false,
                 failures: Vec::new(),
+                skipped_zero_dept: 0,
+                remapped_zero_dept: 0,
+                warnings: Vec::new(),
             });
         }
 
@@ -1013,6 +1127,9 @@ impl SyncEngine {
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
+            skipped_zero_dept: 0,
+            remapped_zero_dept: 0,
+            warnings: Vec::new(),
         })
     }
 

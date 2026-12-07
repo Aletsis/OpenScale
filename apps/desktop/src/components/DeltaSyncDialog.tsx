@@ -1,6 +1,13 @@
-import type { Branch, DeltaSyncPreview, Scale, SyncReport } from "@openscale/client";
+import type {
+  Branch,
+  DeltaSyncPreview,
+  Department,
+  Scale,
+  SyncReport,
+  ZeroDeptPolicy,
+} from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
-import { CheckCircle2, Loader2, RefreshCw, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -27,8 +34,36 @@ export function DeltaSyncDialog({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [includeDeletes, setIncludeDeletes] = useState(false);
   const [previews, setPreviews] = useState<Record<string, DeltaSyncPreview>>({});
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [zeroDeptMode, setZeroDeptMode] = useState<"skip" | "remap">("skip");
+  const [remapTargetDid, setRemapTargetDid] = useState<number>(1);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isSending, setIsSending] = useState(false);
+
+  const validXtiDepartments = useMemo(
+    () => departments.filter((d) => d.did >= 1).sort((a, b) => a.did - b.did),
+    [departments],
+  );
+
+  useEffect(() => {
+    if (!open || !transport.listDepartments) {
+      return;
+    }
+    void transport
+      .listDepartments()
+      .then((list) => {
+        setDepartments(list);
+        const firstValid = list.filter((d) => d.did >= 1).sort((a, b) => a.did - b.did)[0];
+        if (firstValid) {
+          setRemapTargetDid((prev) =>
+            list.some((d) => d.did === prev && d.did >= 1) ? prev : firstValid.did,
+          );
+        }
+      })
+      .catch(() => {
+        // Fallback to DID 1
+      });
+  }, [open, transport]);
 
   const visibleScales = useMemo(() => {
     if (branchFilter === "all") {
@@ -94,20 +129,38 @@ export function DeltaSyncDialog({
     [visibleScales, selectedIds],
   );
 
+  const selectedZeroDeptPlus = useMemo(() => {
+    const seen = new Map<number, { plu: number; description: string }>();
+    for (const s of selectedList) {
+      const list = previews[s.id]?.zero_dept_plus ?? [];
+      for (const p of list) {
+        seen.set(p.key.plu, { plu: p.key.plu, description: p.description });
+      }
+    }
+    return Array.from(seen.values());
+  }, [selectedList, previews]);
+
+  const activeZeroDeptPolicy: ZeroDeptPolicy =
+    zeroDeptMode === "remap"
+      ? { mode: "remap", target_did: Math.max(1, remapTargetDid) }
+      : { mode: "skip" };
+
   const totalPendingToSend = useMemo(() => {
     return selectedList.reduce((acc, s) => {
       const p = previews[s.id];
       if (!p) {
         return acc;
       }
+      const zeroCount = zeroDeptMode === "remap" ? (p.zero_dept_plus?.length ?? 0) : 0;
       return (
         acc +
         p.new_plus.length +
         p.modified_plus.length +
+        zeroCount +
         (includeDeletes ? p.deleted_keys.length : 0)
       );
     }, 0);
-  }, [selectedList, previews, includeDeletes]);
+  }, [selectedList, previews, includeDeletes, zeroDeptMode]);
 
   const handleSend = async () => {
     if (selectedList.length === 0) {
@@ -121,6 +174,7 @@ export function DeltaSyncDialog({
           selectedList.map((s) => s.id),
           "delta",
           includeDeletes,
+          activeZeroDeptPolicy,
         );
         const byId = new Map(batch.map((r) => [r.scale_id, r]));
         reports = selectedList.map((scale) => ({
@@ -151,7 +205,12 @@ export function DeltaSyncDialog({
           selectedList.map(async (scale): Promise<{ scale: Scale; report: SyncReport }> => {
             try {
               const report = transport.syncScaleWithOptions
-                ? await transport.syncScaleWithOptions(scale.id, "delta", includeDeletes)
+                ? await transport.syncScaleWithOptions(
+                    scale.id,
+                    "delta",
+                    includeDeletes,
+                    activeZeroDeptPolicy,
+                  )
                 : await transport.syncScale(scale.id, "delta");
               return { scale, report };
             } catch (err) {
@@ -265,6 +324,65 @@ export function DeltaSyncDialog({
           </label>
         </div>
 
+        {selectedZeroDeptPlus.length > 0 && (
+          <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  {selectedZeroDeptPlus.length} PLU(s) tienen Departamento 0 (no soportado en XTi;
+                  requiere DID &ge; 1)
+                </p>
+                <p className="text-[11px] opacity-90">
+                  Ejemplos:{" "}
+                  {selectedZeroDeptPlus
+                    .slice(0, 3)
+                    .map((p) => `0:${p.plu} ${p.description}`)
+                    .join(" · ")}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 pl-6">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="xti-zero-dept-policy"
+                  checked={zeroDeptMode === "skip"}
+                  onChange={() => setZeroDeptMode("skip")}
+                  className="accent-primary"
+                />
+                <span>Omitir PLUs con DID = 0 (recomendado)</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="xti-zero-dept-policy"
+                  checked={zeroDeptMode === "remap"}
+                  onChange={() => setZeroDeptMode("remap")}
+                  className="accent-primary"
+                />
+                <span>Remapear en vuelo a:</span>
+                <select
+                  disabled={zeroDeptMode !== "remap"}
+                  value={remapTargetDid}
+                  onChange={(ev) => setRemapTargetDid(Number(ev.target.value) || 1)}
+                  className="rounded border border-amber-400/70 bg-white px-2 py-0.5 text-xs text-slate-900 disabled:opacity-50 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {validXtiDepartments.length > 0 ? (
+                    validXtiDepartments.map((d) => (
+                      <option key={d.id} value={d.did}>
+                        Depto {d.did} — {d.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={1}>Depto 1 (predeterminado)</option>
+                  )}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+
         <div className="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border">
           {visibleScales.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">
@@ -335,6 +453,11 @@ export function DeltaSyncDialog({
                                 {t("scales.deltaSyncDialog.deletedCount", {
                                   count: preview.deleted_keys.length,
                                 })}
+                              </Badge>
+                            )}
+                            {(preview.zero_dept_plus?.length ?? 0) > 0 && (
+                              <Badge variant="warning">
+                                DID=0: {preview.zero_dept_plus?.length}
                               </Badge>
                             )}
                             <span className="text-[11px] text-muted-foreground">

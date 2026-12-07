@@ -40,6 +40,7 @@ async fn sqlite_wal_persistence_lifecycle_e2e() {
             serial_number: Some("99887766".to_string()),
             model: Some("XTi400".to_string()),
             firmware_version: Some("5.3.0.0".to_string()),
+            protocol_version: Some("5.3.0.0".to_string()),
             mac_address: Some("00:11:22:33:44:55".to_string()),
             status: ScaleStatus::Online,
             last_seen_at: Some(Utc::now()),

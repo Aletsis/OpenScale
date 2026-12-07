@@ -10,6 +10,9 @@ import {
   type Scale,
   type ScaleConfigProfile,
   type ScaleSettings748,
+  type XtiLocalPrinterConfigDto,
+  type XtiMachineParamsDto,
+  type XtiNetworkParamsDto,
   configSourceBadgeVariant,
   countBlockOverrides,
   normalizeMachineDefaults,
@@ -25,6 +28,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ScaleBanksEditor } from "./ScaleBanksEditor.js";
 import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
+import { XtiConfigEditor } from "./XtiConfigEditor.js";
 import {
   DEFAULT_GLOBAL_MACHINE_PARAMS,
   DEFAULT_GLOBAL_NETWORK_PARAMS,
@@ -99,7 +103,12 @@ export function ScaleIndividualConfigDialog({
     raw_network: number[];
     raw_audit: number[];
   } | null>(null);
+  const [xtiMach, setXtiMach] = useState<Record<string, string>>({});
+  const [xtiSys, setXtiSys] = useState<Record<string, string>>({});
+  const [xtiLpc, setXtiLpc] = useState<Record<string, string>>({});
   const [isBusy, setIsBusy] = useState(false);
+
+  const isXti = scale?.family === "avery_berkel_xti";
 
   const scaleBranch = useMemo(
     () => (scale?.branch_id ? (branches.find((b) => b.id === scale.branch_id) ?? null) : null),
@@ -167,6 +176,47 @@ export function ScaleIndividualConfigDialog({
         const sProf = allProfiles.find(
           (p) => p.scope === "scale" && p.target_id === scale.id && p.family === scale.family,
         );
+
+        if (scale.family === "avery_berkel_xti") {
+          const parseRec = (raw?: string | null): Record<string, string> => {
+            if (!raw) return {};
+            try {
+              return JSON.parse(raw) as Record<string, string>;
+            } catch {
+              return {};
+            }
+          };
+          const gProf = allProfiles.find(
+            (p) => p.scope === "global" && p.target_id === "global" && p.family === scale.family,
+          );
+          const bProf = scale.branch_id
+            ? allProfiles.find(
+                (p) =>
+                  p.scope === "branch" &&
+                  p.target_id === scale.branch_id &&
+                  p.family === scale.family,
+              )
+            : undefined;
+          setProfileId(sProf?.id ?? crypto.randomUUID());
+          setHasStoredProfile(Boolean(sProf));
+          setXtiMach({
+            ...parseRec(gProf?.machine_params_json),
+            ...parseRec(bProf?.machine_params_json),
+            ...parseRec(sProf?.machine_params_json),
+          });
+          setXtiSys({
+            ...parseRec(gProf?.network_params_json),
+            ...parseRec(bProf?.network_params_json),
+            ...parseRec(sProf?.network_params_json),
+          });
+          setXtiLpc({
+            ...parseRec(gProf?.printer_params_json),
+            ...parseRec(bProf?.printer_params_json),
+            ...parseRec(sProf?.printer_params_json),
+          });
+          setOverrides(sProf ? parseProfileOverrides(sProf) : new Set());
+          return;
+        }
 
         if (sProf) {
           setProfileId(sProf.id);
@@ -286,6 +336,29 @@ export function ScaleIndividualConfigDialog({
     if (!scale) return;
     setIsBusy(true);
     try {
+      if (isXti) {
+        const [m, s, lpcList] = await Promise.all([
+          invoke<XtiMachineParamsDto>("xti_read_machine_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+            machineId: null,
+          }),
+          invoke<XtiNetworkParamsDto>("xti_read_network_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+          }),
+          invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
+            host: scale.ip_address,
+            port: scale.data_port,
+          }),
+        ]);
+        setXtiMach(m.fields);
+        setXtiSys(s.fields);
+        setXtiLpc(lpcList[0]?.fields ?? {});
+        onStatus(`Configuración XTi leída en vivo desde ${scale.name}.`);
+        return;
+      }
+
       const liveM = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
         host: scale.ip_address,
         port: scale.data_port,
@@ -319,6 +392,28 @@ export function ScaleIndividualConfigDialog({
     if (!scale) return;
     setIsBusy(true);
     try {
+      if (isXti) {
+        await invoke("save_scale_config_profile", {
+          profile: {
+            id: profileId,
+            store_id: storeId,
+            scope: "scale",
+            target_id: scale.id,
+            family: scale.family,
+            machine_params_json: JSON.stringify(xtiMach),
+            network_params_json: JSON.stringify(xtiSys),
+            printer_params_json: JSON.stringify(xtiLpc),
+            banks_748_json: null,
+            overrides_json: JSON.stringify(Array.from(overrides)),
+            updated_at: new Date().toISOString(),
+          } satisfies ScaleConfigProfile,
+        });
+        setHasStoredProfile(true);
+        onSaved?.();
+        onStatus(`Perfil individual XTi de ${scale.name} guardado.`);
+        return;
+      }
+
       if (overrides.size === 0 && hasStoredProfile) {
         await invoke("delete_scale_config_profile", {
           scope: "scale",
@@ -384,6 +479,39 @@ export function ScaleIndividualConfigDialog({
     if (!scale) return;
     setIsBusy(true);
     try {
+      if (isXti) {
+        if (Object.keys(xtiMach).length > 0) {
+          const updatedM = await invoke<XtiMachineParamsDto>("xti_write_machine_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+            machineId: xtiMach.MID ?? null,
+            patch: xtiMach,
+          });
+          setXtiMach(updatedM.fields);
+        }
+        if (Object.keys(xtiSys).length > 0) {
+          const updatedS = await invoke<XtiNetworkParamsDto>("xti_write_network_params", {
+            host: scale.ip_address,
+            port: scale.data_port,
+            patch: xtiSys,
+          });
+          setXtiSys(updatedS.fields);
+        }
+        if (Object.keys(xtiLpc).length > 0) {
+          const pid = Number(xtiLpc.PID || "1") || 1;
+          const updatedL = await invoke<XtiLocalPrinterConfigDto>("xti_write_local_printer", {
+            host: scale.ip_address,
+            port: scale.data_port,
+            printerId: pid,
+            patch: xtiLpc,
+          });
+          setXtiLpc(updatedL.fields);
+        }
+        await handleSaveProfile();
+        onStatus(`Configuración XTi enviada correctamente a ${scale.name} (${scale.ip_address}).`);
+        return;
+      }
+
       const raw =
         liveRawParams ??
         (
@@ -546,15 +674,35 @@ export function ScaleIndividualConfigDialog({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            <Button
-              size="sm"
-              variant={tab === "machine" ? "default" : "outline"}
-              onClick={() => setTab("machine")}
-            >
-              Parámetros (CMD 24)
-            </Button>
+        {isXti ? (
+          <XtiConfigEditor
+            machFields={xtiMach}
+            sysFields={xtiSys}
+            lpcFields={xtiLpc}
+            onChangeMach={(k, v) => {
+              setXtiMach((prev) => ({ ...prev, [k]: v }));
+              setOverrides((prev) => new Set(prev).add(`mach:${k}`));
+            }}
+            onChangeSys={(k, v) => {
+              setXtiSys((prev) => ({ ...prev, [k]: v }));
+              setOverrides((prev) => new Set(prev).add(`sys:${k}`));
+            }}
+            onChangeLpc={(k, v) => {
+              setXtiLpc((prev) => ({ ...prev, [k]: v }));
+              setOverrides((prev) => new Set(prev).add(`lpc:${k}`));
+            }}
+          />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant={tab === "machine" ? "default" : "outline"}
+                  onClick={() => setTab("machine")}
+                >
+                  Parámetros (CMD 24)
+                </Button>
             <Button
               size="sm"
               variant={tab === "network" ? "default" : "outline"}
@@ -610,6 +758,8 @@ export function ScaleIndividualConfigDialog({
               setOverrides((prev) => new Set(prev).add("banks_748"));
             }}
           />
+        )}
+          </>
         )}
       </div>
     </Dialog>

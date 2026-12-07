@@ -12,6 +12,7 @@ import {
   type BranchOperator,
   type Plu,
   type Scale,
+  type ScaleFamily,
   type XsBarcodeFormatDef,
   blocksToTemplate,
   encodeBarcodeToBars,
@@ -47,6 +48,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+
+import { XtiBarcodeEditorPanel } from "./XtiBarcodeEditorPanel.js";
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
@@ -97,6 +100,7 @@ interface BarcodeEditorViewProps {
 
 export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeEditorViewProps) {
   const { t } = useTranslation();
+  const [editorFamily, setEditorFamily] = useState<ScaleFamily>("avery_berkel_xs");
   const queryClient = useQueryClient();
   const xsScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xs"), [scales]);
 
@@ -183,8 +187,9 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
   }, [selectedBranchId, branches]);
 
   const localQuery = useQuery({
-    queryKey: ["barcode_formats"],
-    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats"),
+    queryKey: ["barcode_formats", "avery_berkel_xs"],
+    queryFn: () =>
+      invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
   });
 
   const operatorsQuery = useQuery({
@@ -479,7 +484,37 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   return (
     <div className="space-y-4">
-      {/* Top Toolbar */}
+      {/* Family selector bar (XS vs XTi) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-muted-foreground">Familia de báscula:</span>
+          <Button
+            size="sm"
+            variant={editorFamily === "avery_berkel_xs" ? "default" : "outline"}
+            onClick={() => setEditorFamily("avery_berkel_xs")}
+          >
+            XS / M-Series (Binario)
+          </Button>
+          <Button
+            size="sm"
+            variant={editorFamily === "avery_berkel_xti" ? "default" : "outline"}
+            onClick={() => setEditorFamily("avery_berkel_xti")}
+          >
+            XTi / XTRA (Plantillas BFD)
+          </Button>
+        </div>
+        <Badge variant="default">
+          {editorFamily === "avery_berkel_xti"
+            ? "XTi: Expresiones BFD (TCP 3002)"
+            : "XS: Struct fijo (TCP 3001)"}
+        </Badge>
+      </div>
+
+      {editorFamily === "avery_berkel_xti" ? (
+        <XtiBarcodeEditorPanel scales={scales} onStatus={onStatus} />
+      ) : (
+        <>
+          {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <Barcode className="h-4 w-4 text-primary" />
@@ -1235,6 +1270,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

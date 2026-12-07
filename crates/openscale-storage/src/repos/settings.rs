@@ -18,6 +18,8 @@ pub struct ScaleConfigProfile {
     pub machine_params_json: Option<String>,
     #[serde(default)]
     pub network_params_json: Option<String>,
+    #[serde(default)]
+    pub printer_params_json: Option<String>,
     pub banks_748_json: Option<String>,
     /// JSON array of field keys explicitly overridden at this scope (e.g. `["print_mode", "banks_748"]`)
     pub overrides_json: String,
@@ -72,7 +74,7 @@ impl SettingsRepository {
             r#"
             SELECT
                 id, store_id, scope, target_id, family,
-                machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
+                machine_params_json, network_params_json, printer_params_json, banks_748_json, overrides_json, updated_at
             FROM scale_config_profiles
             WHERE store_id = ? AND scope = ? AND target_id = ? AND family = ?
             "#,
@@ -97,7 +99,7 @@ impl SettingsRepository {
                 r#"
                 SELECT
                     id, store_id, scope, target_id, family,
-                    machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
+                    machine_params_json, network_params_json, printer_params_json, banks_748_json, overrides_json, updated_at
                 FROM scale_config_profiles
                 WHERE store_id = ? AND family = ?
                 ORDER BY scope ASC, target_id ASC
@@ -112,7 +114,7 @@ impl SettingsRepository {
                 r#"
                 SELECT
                     id, store_id, scope, target_id, family,
-                    machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
+                    machine_params_json, network_params_json, printer_params_json, banks_748_json, overrides_json, updated_at
                 FROM scale_config_profiles
                 WHERE store_id = ?
                 ORDER BY scope ASC, target_id ASC
@@ -155,11 +157,12 @@ impl SettingsRepository {
             r#"
             INSERT INTO scale_config_profiles (
                 id, store_id, scope, target_id, family,
-                machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                machine_params_json, network_params_json, printer_params_json, banks_748_json, overrides_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(store_id, scope, target_id, family) DO UPDATE SET
                 machine_params_json = excluded.machine_params_json,
                 network_params_json = excluded.network_params_json,
+                printer_params_json = excluded.printer_params_json,
                 banks_748_json = excluded.banks_748_json,
                 overrides_json = excluded.overrides_json,
                 updated_at = excluded.updated_at
@@ -172,6 +175,7 @@ impl SettingsRepository {
         .bind(&profile.family)
         .bind(&profile.machine_params_json)
         .bind(&profile.network_params_json)
+        .bind(&profile.printer_params_json)
         .bind(&profile.banks_748_json)
         .bind(&profile.overrides_json)
         .bind(&now)
@@ -192,6 +196,7 @@ fn row_to_profile(row: sqlx::sqlite::SqliteRow) -> Result<ScaleConfigProfile, St
         family: row.try_get("family")?,
         machine_params_json: row.try_get("machine_params_json")?,
         network_params_json: row.try_get("network_params_json")?,
+        printer_params_json: row.try_get("printer_params_json")?,
         banks_748_json: row.try_get("banks_748_json")?,
         overrides_json: row.try_get("overrides_json")?,
         updated_at: row.try_get("updated_at")?,
@@ -225,6 +230,7 @@ mod tests {
             family: "avery_berkel_xs".to_string(),
             machine_params_json: Some(r#"{"print_mode":2}"#.to_string()),
             network_params_json: Some(r#"{"operator_role_id":5}"#.to_string()),
+            printer_params_json: None,
             banks_748_json: None,
             overrides_json: r#"["print_mode"]"#.to_string(),
             updated_at: Utc::now().to_rfc3339(),

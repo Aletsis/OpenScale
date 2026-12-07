@@ -29,6 +29,7 @@ import type {
   SyncMode,
   SyncReport,
   Unsubscribe,
+  ZeroDeptPolicy,
 } from "@openscale/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -177,16 +178,28 @@ export class TauriIpcTransport implements OpenScaleTransport {
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
+    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport> {
-    return invoke<SyncReport>("sync_scale_with_options", { scaleId, mode, includeDeletes });
+    return invoke<SyncReport>("sync_scale_with_options", {
+      scaleId,
+      mode,
+      includeDeletes,
+      zeroDeptPolicy: zeroDeptPolicy ?? null,
+    });
   }
 
   syncScalesBatch(
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
+    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]> {
-    return invoke<SyncReport[]>("sync_scales_batch", { scaleIds, mode, includeDeletes });
+    return invoke<SyncReport[]>("sync_scales_batch", {
+      scaleIds,
+      mode,
+      includeDeletes,
+      zeroDeptPolicy: zeroDeptPolicy ?? null,
+    });
   }
 
   listSyncJobs(limit?: number): Promise<SyncJobRecord[]> {

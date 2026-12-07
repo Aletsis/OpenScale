@@ -98,6 +98,14 @@ export function SendKeyboardDialog({
     [design.capabilityId],
   );
 
+  // Enforce family compatibility: XM touchscreen XML designs -> XTi scales; XS/M/IM -> XS scales
+  const expectedScaleFamily =
+    capability?.scaleFamily === "XM" ? "avery_berkel_xti" : "avery_berkel_xs";
+  const compatibleScales = useMemo(
+    () => scales.filter((s) => s.family === expectedScaleFamily),
+    [scales, expectedScaleFamily],
+  );
+
   const validationErrors: KeyboardValidationIssue[] = useMemo(() => {
     if (!open) return [];
     return validateKeyboardDesign(design, { plus, departments }).filter(
@@ -140,14 +148,14 @@ export function SendKeyboardDialog({
 
   const targetScales = useMemo(() => {
     if (!activeTarget) return [];
-    return filterScalesForKeyboardTarget(scales, activeTarget);
-  }, [scales, activeTarget]);
+    return filterScalesForKeyboardTarget(compatibleScales, activeTarget);
+  }, [compatibleScales, activeTarget]);
 
   // Filtered scale list for Individual checkbox picker
   const searchableScales = useMemo(() => {
     const q = scaleSearch.trim().toLowerCase();
-    if (!q) return scales;
-    return scales.filter((s) => {
+    if (!q) return compatibleScales;
+    return compatibleScales.filter((s) => {
       const branch = s.branch_id ? branchById.get(s.branch_id) : undefined;
       const dept = s.department_id ? deptById.get(s.department_id) : undefined;
       return (

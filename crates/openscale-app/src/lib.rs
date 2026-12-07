@@ -35,4 +35,5 @@ pub use service::{
 };
 pub use sync_engine::{
     DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
+    ZeroDeptPolicy,
 };

@@ -133,6 +133,7 @@ pub fn decode_stored_text_read(payload: &[u8], store_id: Uuid) -> Result<StoredT
     let text_id = u32::from(payload[0]);
     Ok(StoredText {
         id: new_id(),
+        category_id: 1,
         text_id,
         title: format!("Message {text_id}"),
         content: decode_cp1252_zstr(&payload[1..]),
@@ -185,6 +186,7 @@ pub fn decode_barcode_format_read(
 
     Ok(BarcodeFormat {
         id: new_id(),
+        family: openscale_domain::ScaleFamily::AveryBerkelXs,
         bid,
         name: format!("Barcode {bid}"),
         definition_json,
@@ -405,6 +407,7 @@ mod tests {
         // Barcode Format
         let bf = BarcodeFormat {
             id: new_id(),
+            family: openscale_domain::ScaleFamily::AveryBerkelXs,
             bid: 1,
             name: "EAN-13 Weight".to_string(),
             definition_json: serde_json::to_string(&XsBarcodeFormatDef {
@@ -436,6 +439,7 @@ mod tests {
         assert_eq!(encode_tax_read(2), [0, 0, 0, 0, 2]);
         let st = StoredText {
             id: new_id(),
+            category_id: 1,
             text_id: 3,
             title: "Promo".to_string(),
             content: "GRACIAS POR SU COMPRA".to_string(),
@@ -520,6 +524,7 @@ mod tests {
 
         let bad_bf = BarcodeFormat {
             id: new_id(),
+            family: openscale_domain::ScaleFamily::AveryBerkelXs,
             bid: 1,
             name: "Bad".to_string(),
             definition_json: "not-json".to_string(),

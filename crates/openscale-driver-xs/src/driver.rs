@@ -1073,6 +1073,7 @@ impl ScaleDriver for XsDriver {
                 })?;
                 Ok(Some(LabelFormat {
                     id: new_id(),
+                    family: ScaleFamily::AveryBerkelXs,
                     pfid: u16::from(rec.pfid),
                     name: if rec.name.trim().is_empty() {
                         format!("Label {pfid}")
@@ -1083,6 +1084,7 @@ impl ScaleDriver for XsDriver {
                     height_tenths_mm: 0,
                     definition_json,
                     raw_binary: Some(rec.raw),
+                    raw_xml: None,
                     meta: SyncMetadata::new(self.config.store_id),
                 }))
             }
@@ -2116,6 +2118,7 @@ mod tests {
         };
         let fmt = LabelFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             pfid: 7,
             name: "CARNICERIA".to_string(),
             width_tenths_mm: 590,
@@ -2128,6 +2131,7 @@ mod tests {
             })
             .to_string(),
             raw_binary: Some(raw),
+            raw_xml: None,
             meta: SyncMetadata::new(store_id),
         };
 
@@ -2144,12 +2148,14 @@ mod tests {
         // Fallback when raw_binary is None and width_hundredths_mm omitted in JSON
         let fmt_no_width = LabelFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             pfid: 8,
             name: "FALLBACK".to_string(),
             width_tenths_mm: 590,
             height_tenths_mm: 0,
             definition_json: r#"{"orientation": 1}"#.to_string(),
             raw_binary: None,
+            raw_xml: None,
             meta: SyncMetadata::new(store_id),
         };
         let rec_no_width = domain_label_format_to_record(&fmt_no_width).unwrap();
@@ -2162,12 +2168,14 @@ mod tests {
         // Fallback when definition_json is invalid JSON
         let fmt_bad_json = LabelFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             pfid: 9,
             name: "BADJSON".to_string(),
             width_tenths_mm: 450,
             height_tenths_mm: 0,
             definition_json: "not-json".to_string(),
             raw_binary: Some(vec![0u8; 10]), // Too short -> blank 898-byte fallback
+            raw_xml: None,
             meta: SyncMetadata::new(store_id),
         };
         let rec_bad_json = domain_label_format_to_record(&fmt_bad_json).unwrap();

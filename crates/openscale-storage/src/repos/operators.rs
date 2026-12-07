@@ -26,7 +26,7 @@ impl OperatorRepository {
             SELECT
                 id, store_id, branch_id, operator_id, payroll_number, name,
                 pin, security_level, training_mode, logged_on,
-                key_keyboard_type, key_position,
+                key_keyboard_type, key_position, xti_role_id,
                 sync_version, updated_at, deleted_at
             FROM branch_operators
             WHERE store_id = ? AND branch_id = ? AND deleted_at IS NULL
@@ -50,9 +50,9 @@ impl OperatorRepository {
             INSERT INTO branch_operators (
                 id, store_id, branch_id, operator_id, payroll_number, name,
                 pin, security_level, training_mode, logged_on,
-                key_keyboard_type, key_position,
+                key_keyboard_type, key_position, xti_role_id,
                 sync_version, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(branch_id, operator_id) DO UPDATE SET
                 payroll_number = excluded.payroll_number,
                 name = excluded.name,
@@ -62,6 +62,7 @@ impl OperatorRepository {
                 logged_on = excluded.logged_on,
                 key_keyboard_type = excluded.key_keyboard_type,
                 key_position = excluded.key_position,
+                xti_role_id = excluded.xti_role_id,
                 sync_version = branch_operators.sync_version + 1,
                 updated_at = excluded.updated_at,
                 deleted_at = excluded.deleted_at
@@ -79,6 +80,7 @@ impl OperatorRepository {
         .bind(i64::from(op.logged_on))
         .bind(op.key_keyboard_type.map(i64::from))
         .bind(op.key_position.map(i64::from))
+        .bind(op.xti_role_id.map(i64::from))
         .bind(op.meta.sync_version)
         .bind(updated_at)
         .bind(deleted_at)
@@ -99,9 +101,9 @@ impl OperatorRepository {
                 INSERT INTO branch_operators (
                     id, store_id, branch_id, operator_id, payroll_number, name,
                     pin, security_level, training_mode, logged_on,
-                    key_keyboard_type, key_position,
+                    key_keyboard_type, key_position, xti_role_id,
                     sync_version, updated_at, deleted_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(branch_id, operator_id) DO UPDATE SET
                     payroll_number = excluded.payroll_number,
                     name = excluded.name,
@@ -111,6 +113,7 @@ impl OperatorRepository {
                     logged_on = excluded.logged_on,
                     key_keyboard_type = excluded.key_keyboard_type,
                     key_position = excluded.key_position,
+                    xti_role_id = excluded.xti_role_id,
                     sync_version = branch_operators.sync_version + 1,
                     updated_at = excluded.updated_at,
                     deleted_at = excluded.deleted_at
@@ -128,6 +131,7 @@ impl OperatorRepository {
             .bind(i64::from(op.logged_on))
             .bind(op.key_keyboard_type.map(i64::from))
             .bind(op.key_position.map(i64::from))
+            .bind(op.xti_role_id.map(i64::from))
             .bind(op.meta.sync_version)
             .bind(updated_at)
             .bind(deleted_at)
@@ -181,6 +185,7 @@ impl OperatorRepository {
                 logged_on: op.logged_on,
                 key_keyboard_type: op.key_keyboard_type,
                 key_position: op.key_position,
+                xti_role_id: op.xti_role_id,
                 meta: SyncMetadata {
                     store_id,
                     sync_version: 1,
@@ -203,6 +208,7 @@ fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, Stora
     let logged_on_i: i64 = row.try_get("logged_on")?;
     let key_keyboard_type_i: Option<i64> = row.try_get("key_keyboard_type")?;
     let key_position_i: Option<i64> = row.try_get("key_position")?;
+    let xti_role_id_i: Option<i64> = row.try_get("xti_role_id")?;
     let updated_at_str: String = row.try_get("updated_at")?;
     let deleted_at_str: Option<String> = row.try_get("deleted_at")?;
 
@@ -241,6 +247,14 @@ fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, Stora
         logged_on: logged_on_i != 0,
         key_keyboard_type,
         key_position,
+        xti_role_id: xti_role_id_i
+            .map(|v| {
+                u32::try_from(v).map_err(|_| StorageError::InvalidEnumValue {
+                    column: "xti_role_id",
+                    value: v.to_string(),
+                })
+            })
+            .transpose()?,
         meta: SyncMetadata {
             store_id: Uuid::parse_str(&store_id_str)?,
             sync_version: row.try_get("sync_version")?,
@@ -289,6 +303,7 @@ mod tests {
             logged_on: true,
             key_keyboard_type: Some(54),
             key_position: Some(12),
+            xti_role_id: None,
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         };
         op_repo.upsert(&op1).await.unwrap();

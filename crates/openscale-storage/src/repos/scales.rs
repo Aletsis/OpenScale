@@ -26,9 +26,9 @@ impl ScaleRepository {
             r#"
             INSERT INTO scales (
                 id, store_id, branch_id, department_id, group_id, name, family, ip_address, data_port, service_port,
-                serial_number, model, firmware_version, mac_address, status, last_seen_at,
+                serial_number, model, firmware_version, protocol_version, mac_address, status, last_seen_at,
                 sync_version, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 branch_id = excluded.branch_id,
                 department_id = excluded.department_id,
@@ -41,6 +41,7 @@ impl ScaleRepository {
                 serial_number = excluded.serial_number,
                 model = excluded.model,
                 firmware_version = excluded.firmware_version,
+                protocol_version = excluded.protocol_version,
                 mac_address = excluded.mac_address,
                 status = excluded.status,
                 last_seen_at = excluded.last_seen_at,
@@ -62,6 +63,7 @@ impl ScaleRepository {
         .bind(&scale.serial_number)
         .bind(&scale.model)
         .bind(&scale.firmware_version)
+        .bind(&scale.protocol_version)
         .bind(&scale.mac_address)
         .bind(status)
         .bind(last_seen)
@@ -79,7 +81,7 @@ impl ScaleRepository {
             r#"
             SELECT
                 id, store_id, branch_id, department_id, group_id, name, family, ip_address, data_port, service_port,
-                serial_number, model, firmware_version, mac_address, status, last_seen_at,
+                serial_number, model, firmware_version, protocol_version, mac_address, status, last_seen_at,
                 sync_version, updated_at, deleted_at
             FROM scales
             WHERE store_id = ? AND deleted_at IS NULL
@@ -102,7 +104,7 @@ impl ScaleRepository {
             r#"
             SELECT
                 id, store_id, branch_id, department_id, group_id, name, family, ip_address, data_port, service_port,
-                serial_number, model, firmware_version, mac_address, status, last_seen_at,
+                serial_number, model, firmware_version, protocol_version, mac_address, status, last_seen_at,
                 sync_version, updated_at, deleted_at
             FROM scales
             WHERE store_id = ? AND id = ? AND deleted_at IS NULL
@@ -238,6 +240,7 @@ fn row_to_scale(row: sqlx::sqlite::SqliteRow) -> Result<Scale, StorageError> {
         serial_number: row.try_get("serial_number")?,
         model: row.try_get("model")?,
         firmware_version: row.try_get("firmware_version")?,
+        protocol_version: row.try_get("protocol_version")?,
         mac_address: row.try_get("mac_address")?,
         status: str_to_status(&status_str)?,
         last_seen_at: last_seen_str
@@ -280,6 +283,7 @@ mod tests {
             serial_number: Some("22320310".to_string()),
             model: Some("XS200".to_string()),
             firmware_version: Some("APP. v4.1.7.0".to_string()),
+            protocol_version: None,
             mac_address: None,
             status: ScaleStatus::Online,
             last_seen_at: Some(Utc::now()),
@@ -330,6 +334,7 @@ mod tests {
             serial_number: None,
             model: Some("XS200".to_string()),
             firmware_version: None,
+            protocol_version: None,
             mac_address: None,
             status: ScaleStatus::Online,
             last_seen_at: Some(initial_seen),

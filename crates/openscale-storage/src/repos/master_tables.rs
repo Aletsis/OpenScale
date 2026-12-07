@@ -1,11 +1,29 @@
 use chrono::{DateTime, Utc};
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, StoredText, SyncMetadata, Tare, TaxRate,
+    BarcodeFormat, Department, LabelFormat, ScaleFamily, StoredText, SyncMetadata, Tare, TaxRate,
 };
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
+
+fn family_to_str(f: ScaleFamily) -> &'static str {
+    match f {
+        ScaleFamily::AveryBerkelXs => "avery_berkel_xs",
+        ScaleFamily::AveryBerkelXti => "avery_berkel_xti",
+    }
+}
+
+fn str_to_family(s: &str) -> Result<ScaleFamily, StorageError> {
+    match s {
+        "avery_berkel_xs" => Ok(ScaleFamily::AveryBerkelXs),
+        "avery_berkel_xti" => Ok(ScaleFamily::AveryBerkelXti),
+        other => Err(StorageError::InvalidEnumValue {
+            column: "family",
+            value: other.to_string(),
+        }),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct MasterTablesRepository {
@@ -158,9 +176,10 @@ impl MasterTablesRepository {
     pub async fn upsert_stored_text(&self, text: &StoredText) -> Result<(), StorageError> {
         sqlx::query(
             r#"
-            INSERT INTO stored_texts (id, store_id, text_id, title, content, sync_version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO stored_texts (id, store_id, category_id, text_id, title, content, sync_version, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(store_id, text_id) DO UPDATE SET
+                category_id = excluded.category_id,
                 title = excluded.title,
                 content = excluded.content,
                 sync_version = stored_texts.sync_version + 1,
@@ -170,6 +189,7 @@ impl MasterTablesRepository {
         )
         .bind(text.id.to_string())
         .bind(text.meta.store_id.to_string())
+        .bind(i64::from(text.category_id))
         .bind(i64::from(text.text_id))
         .bind(&text.title)
         .bind(&text.content)
@@ -183,7 +203,7 @@ impl MasterTablesRepository {
 
     pub async fn list_stored_texts(&self, store_id: Uuid) -> Result<Vec<StoredText>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, store_id, text_id, title, content, sync_version, updated_at, deleted_at FROM stored_texts WHERE store_id = ? AND deleted_at IS NULL ORDER BY text_id ASC",
+            "SELECT id, store_id, category_id, text_id, title, content, sync_version, updated_at, deleted_at FROM stored_texts WHERE store_id = ? AND deleted_at IS NULL ORDER BY category_id ASC, text_id ASC",
         )
         .bind(store_id.to_string())
         .fetch_all(&self.pool)
@@ -193,6 +213,7 @@ impl MasterTablesRepository {
             .map(|row| {
                 Ok(StoredText {
                     id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+                    category_id: row.try_get::<i64, _>("category_id")? as u16,
                     text_id: row.try_get::<i64, _>("text_id")? as u32,
                     title: row.try_get("title")?,
                     content: row.try_get("content")?,
@@ -205,9 +226,9 @@ impl MasterTablesRepository {
     pub async fn upsert_barcode_format(&self, fmt: &BarcodeFormat) -> Result<(), StorageError> {
         sqlx::query(
             r#"
-            INSERT INTO barcode_formats (id, store_id, bid, name, definition_json, sync_version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(store_id, bid) DO UPDATE SET
+            INSERT INTO barcode_formats (id, store_id, family, bid, name, definition_json, sync_version, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(store_id, family, bid) DO UPDATE SET
                 name = excluded.name,
                 definition_json = excluded.definition_json,
                 sync_version = barcode_formats.sync_version + 1,
@@ -217,6 +238,7 @@ impl MasterTablesRepository {
         )
         .bind(fmt.id.to_string())
         .bind(fmt.meta.store_id.to_string())
+        .bind(family_to_str(fmt.family))
         .bind(i64::from(fmt.bid))
         .bind(&fmt.name)
         .bind(&fmt.definition_json)
@@ -232,17 +254,37 @@ impl MasterTablesRepository {
         &self,
         store_id: Uuid,
     ) -> Result<Vec<BarcodeFormat>, StorageError> {
-        let rows = sqlx::query(
-            "SELECT id, store_id, bid, name, definition_json, sync_version, updated_at, deleted_at FROM barcode_formats WHERE store_id = ? AND deleted_at IS NULL ORDER BY bid ASC",
-        )
-        .bind(store_id.to_string())
-        .fetch_all(&self.pool)
-        .await?;
+        self.list_barcode_formats_by_family(store_id, None).await
+    }
+
+    pub async fn list_barcode_formats_by_family(
+        &self,
+        store_id: Uuid,
+        family: Option<ScaleFamily>,
+    ) -> Result<Vec<BarcodeFormat>, StorageError> {
+        let rows = if let Some(fam) = family {
+            sqlx::query(
+                "SELECT id, store_id, family, bid, name, definition_json, sync_version, updated_at, deleted_at FROM barcode_formats WHERE store_id = ? AND family = ? AND deleted_at IS NULL ORDER BY bid ASC",
+            )
+            .bind(store_id.to_string())
+            .bind(family_to_str(fam))
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                "SELECT id, store_id, family, bid, name, definition_json, sync_version, updated_at, deleted_at FROM barcode_formats WHERE store_id = ? AND deleted_at IS NULL ORDER BY family ASC, bid ASC",
+            )
+            .bind(store_id.to_string())
+            .fetch_all(&self.pool)
+            .await?
+        };
 
         rows.into_iter()
             .map(|row| {
+                let fam_str: String = row.try_get("family")?;
                 Ok(BarcodeFormat {
                     id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+                    family: str_to_family(&fam_str)?,
                     bid: row.try_get::<i64, _>("bid")? as u16,
                     name: row.try_get("name")?,
                     definition_json: row.try_get("definition_json")?,
@@ -255,14 +297,15 @@ impl MasterTablesRepository {
     pub async fn upsert_label_format(&self, fmt: &LabelFormat) -> Result<(), StorageError> {
         sqlx::query(
             r#"
-            INSERT INTO label_formats (id, store_id, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, sync_version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(store_id, pfid) DO UPDATE SET
+            INSERT INTO label_formats (id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(store_id, family, pfid) DO UPDATE SET
                 name = excluded.name,
                 width_tenths_mm = excluded.width_tenths_mm,
                 height_tenths_mm = excluded.height_tenths_mm,
                 definition_json = excluded.definition_json,
                 raw_binary = excluded.raw_binary,
+                raw_xml = excluded.raw_xml,
                 sync_version = label_formats.sync_version + 1,
                 updated_at = excluded.updated_at,
                 deleted_at = excluded.deleted_at
@@ -270,12 +313,14 @@ impl MasterTablesRepository {
         )
         .bind(fmt.id.to_string())
         .bind(fmt.meta.store_id.to_string())
+        .bind(family_to_str(fmt.family))
         .bind(i64::from(fmt.pfid))
         .bind(&fmt.name)
         .bind(i64::from(fmt.width_tenths_mm))
         .bind(i64::from(fmt.height_tenths_mm))
         .bind(&fmt.definition_json)
         .bind(fmt.raw_binary.as_deref())
+        .bind(fmt.raw_xml.as_deref())
         .bind(fmt.meta.sync_version)
         .bind(fmt.meta.updated_at.to_rfc3339())
         .bind(fmt.meta.deleted_at.map(|d| d.to_rfc3339()))
@@ -288,23 +333,44 @@ impl MasterTablesRepository {
         &self,
         store_id: Uuid,
     ) -> Result<Vec<LabelFormat>, StorageError> {
-        let rows = sqlx::query(
-            "SELECT id, store_id, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, sync_version, updated_at, deleted_at FROM label_formats WHERE store_id = ? AND deleted_at IS NULL ORDER BY pfid ASC",
-        )
-        .bind(store_id.to_string())
-        .fetch_all(&self.pool)
-        .await?;
+        self.list_label_formats_by_family(store_id, None).await
+    }
+
+    pub async fn list_label_formats_by_family(
+        &self,
+        store_id: Uuid,
+        family: Option<ScaleFamily>,
+    ) -> Result<Vec<LabelFormat>, StorageError> {
+        let rows = if let Some(fam) = family {
+            sqlx::query(
+                "SELECT id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at FROM label_formats WHERE store_id = ? AND family = ? AND deleted_at IS NULL ORDER BY pfid ASC",
+            )
+            .bind(store_id.to_string())
+            .bind(family_to_str(fam))
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                "SELECT id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at FROM label_formats WHERE store_id = ? AND deleted_at IS NULL ORDER BY family ASC, pfid ASC",
+            )
+            .bind(store_id.to_string())
+            .fetch_all(&self.pool)
+            .await?
+        };
 
         rows.into_iter()
             .map(|row| {
+                let fam_str: String = row.try_get("family")?;
                 Ok(LabelFormat {
                     id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+                    family: str_to_family(&fam_str)?,
                     pfid: row.try_get::<i64, _>("pfid")? as u16,
                     name: row.try_get("name")?,
                     width_tenths_mm: row.try_get::<i64, _>("width_tenths_mm")? as u16,
                     height_tenths_mm: row.try_get::<i64, _>("height_tenths_mm")? as u16,
                     definition_json: row.try_get("definition_json")?,
                     raw_binary: row.try_get("raw_binary")?,
+                    raw_xml: row.try_get("raw_xml")?,
                     meta: parse_meta(&row)?,
                 })
             })
@@ -387,6 +453,7 @@ mod tests {
 
         repo.upsert_stored_text(&StoredText {
             id: new_id(),
+            category_id: 1,
             text_id: 1,
             title: "Encabezado".to_string(),
             content: "CARNICERIA LA BLANQUITA".to_string(),
@@ -404,9 +471,22 @@ mod tests {
 
         repo.upsert_barcode_format(&BarcodeFormat {
             id: new_id(),
+            family: ScaleFamily::AveryBerkelXs,
             bid: 1,
             name: "EAN-13".to_string(),
             definition_json: r#"{"bmc":0,"bt":3,"bpd":1,"subtype":3,"template":"2NNAAAAWWWWWC"}"#
+                .to_string(),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+        // Same BID=1 for XTi coexists cleanly without overwriting XS!
+        repo.upsert_barcode_format(&BarcodeFormat {
+            id: new_id(),
+            family: ScaleFamily::AveryBerkelXti,
+            bid: 1,
+            name: "XTi EAN-13".to_string(),
+            definition_json: r#"{"family":"avery_berkel_xti","bt":2,"bpd":1,"bfd":"02"}"#
                 .to_string(),
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         })
@@ -417,6 +497,26 @@ mod tests {
                 .await
                 .unwrap()
                 .len(),
+            2
+        );
+        assert_eq!(
+            repo.list_barcode_formats_by_family(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXs)
+            )
+            .await
+            .unwrap()
+            .len(),
+            1
+        );
+        assert_eq!(
+            repo.list_barcode_formats_by_family(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXti)
+            )
+            .await
+            .unwrap()
+            .len(),
             1
         );
     }

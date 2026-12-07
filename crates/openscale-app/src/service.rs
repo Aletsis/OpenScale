@@ -37,7 +37,7 @@ use crate::import_engine::{
 use crate::scale_manager::ScaleManager;
 use crate::sync_engine::{
     DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
-    classify_sync_error, is_transient_network_error,
+    ZeroDeptPolicy, classify_sync_error, is_transient_network_error,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,8 +430,25 @@ impl OpenScaleApp {
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<SyncReport, AppError> {
+        self.sync_scale_with_policy(scale_id, mode, include_deletes, ZeroDeptPolicy::Skip)
+            .await
+    }
+
+    pub async fn sync_scale_with_policy(
+        &self,
+        scale_id: Uuid,
+        mode: SyncMode,
+        include_deletes: bool,
+        zero_dept_policy: ZeroDeptPolicy,
+    ) -> Result<SyncReport, AppError> {
         self.sync
-            .sync_to_scale_with_options(self.store_id, scale_id, mode, include_deletes)
+            .sync_to_scale_with_policy(
+                self.store_id,
+                scale_id,
+                mode,
+                include_deletes,
+                zero_dept_policy,
+            )
             .await
     }
 
@@ -443,13 +460,35 @@ impl OpenScaleApp {
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<Vec<SyncReport>, AppError> {
+        self.sync_scales_batch_with_policy(
+            scale_ids,
+            mode,
+            include_deletes,
+            ZeroDeptPolicy::Skip,
+        )
+        .await
+    }
+
+    pub async fn sync_scales_batch_with_policy(
+        &self,
+        scale_ids: Vec<Uuid>,
+        mode: SyncMode,
+        include_deletes: bool,
+        zero_dept_policy: ZeroDeptPolicy,
+    ) -> Result<Vec<SyncReport>, AppError> {
         let mut join_set = JoinSet::new();
         for (idx, scale_id) in scale_ids.into_iter().enumerate() {
             let sync = self.sync.clone();
             let store_id = self.store_id;
             join_set.spawn(async move {
                 let report = match sync
-                    .sync_to_scale_with_options(store_id, scale_id, mode, include_deletes)
+                    .sync_to_scale_with_policy(
+                        store_id,
+                        scale_id,
+                        mode,
+                        include_deletes,
+                        zero_dept_policy,
+                    )
                     .await
                 {
                     Ok(report) => report,
@@ -473,6 +512,9 @@ impl OpenScaleApp {
                                 error_kind,
                                 retryable,
                             }],
+                            skipped_zero_dept: 0,
+                            remapped_zero_dept: 0,
+                            warnings: Vec::new(),
                         }
                     }
                 };
@@ -970,9 +1012,16 @@ impl OpenScaleApp {
     }
 
     pub async fn list_barcode_formats(&self) -> Result<Vec<BarcodeFormat>, AppError> {
+        self.list_barcode_formats_by_family(None).await
+    }
+
+    pub async fn list_barcode_formats_by_family(
+        &self,
+        family: Option<ScaleFamily>,
+    ) -> Result<Vec<BarcodeFormat>, AppError> {
         Ok(self
             .master_tables_repo()
-            .list_barcode_formats(self.store_id)
+            .list_barcode_formats_by_family(self.store_id, family)
             .await?)
     }
 
@@ -1152,9 +1201,16 @@ impl OpenScaleApp {
     }
 
     pub async fn list_label_formats(&self) -> Result<Vec<LabelFormat>, AppError> {
+        self.list_label_formats_by_family(None).await
+    }
+
+    pub async fn list_label_formats_by_family(
+        &self,
+        family: Option<ScaleFamily>,
+    ) -> Result<Vec<LabelFormat>, AppError> {
         Ok(self
             .master_tables_repo()
-            .list_label_formats(self.store_id)
+            .list_label_formats_by_family(self.store_id, family)
             .await?)
     }
 
@@ -1593,6 +1649,7 @@ impl OpenScaleApp {
                     logged_on: rec.logged_on,
                     key_keyboard_type: prev.key_keyboard_type,
                     key_position: prev.key_position,
+                    xti_role_id: prev.xti_role_id,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: prev.meta.sync_version + 1,
@@ -1619,6 +1676,7 @@ impl OpenScaleApp {
                     logged_on: rec.logged_on,
                     key_keyboard_type: None,
                     key_position: None,
+                    xti_role_id: None,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: 1,
@@ -1939,6 +1997,7 @@ mod keyboard_target_tests {
             serial_number: None,
             model: None,
             firmware_version: None,
+            protocol_version: None,
             mac_address: None,
             status: ScaleStatus::Online,
             last_seen_at: None,

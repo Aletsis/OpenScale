@@ -10,6 +10,8 @@ description = "Avery Berkel XTi / XTRA protocol driver (TCP 3002, UDP 23453) for
 async-trait.workspace = true
 openscale-domain = { path = "../openscale-domain" }
 openscale-driver = { path = "../openscale-driver" }
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

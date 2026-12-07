@@ -27,6 +27,7 @@ import type {
   SyncJobRecord,
   SyncMode,
   SyncReport,
+  ZeroDeptPolicy,
 } from "./types.js";
 
 export type Unsubscribe = () => void;
@@ -85,11 +86,13 @@ export interface OpenScaleTransport {
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
+    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport>;
   syncScalesBatch?(
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
+    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]>;
   listSyncJobs?(limit?: number): Promise<SyncJobRecord[]>;
   listPendingSyncItems?(scaleId?: string | null): Promise<SyncJobItemRecord[]>;

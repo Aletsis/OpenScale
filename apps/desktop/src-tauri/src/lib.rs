@@ -1,6 +1,6 @@
 mod logging;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error as StdError;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,18 +12,23 @@ use openscale_app::{
     ImportSelection, InstallCheckResult, OpenScaleApp, OperatorImportResult, OperatorSyncReport,
     PriceChangeItem, PriceChangeReport, ScaleHealthCheckResult, ScaleImportApplyRequest,
     ScaleImportPreview, ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport,
-    default_system_data_dir, default_user_data_dir, inspect_installation_with_fallback,
-    record_installation_with_fallback,
+    ZeroDeptPolicy, default_system_data_dir, default_user_data_dir,
+    inspect_installation_with_fallback, record_installation_with_fallback,
 };
 use openscale_domain::{
     BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, KeyboardDeployPayload,
     KeyboardDeployReport, KeyboardDeployTarget, LabelFormat, MoneyCents, Plu, PluKey,
-    SalesSnapshot, Scale, ScalePluSyncState, ScaleSalesReport, StoredText, Tare, TaxRate,
+    SalesSnapshot, Scale, ScaleFamily, ScalePluSyncState, ScaleSalesReport, StoredText, Tare,
+    TaxRate,
 };
 use openscale_driver::{DiscoveredScale, DriverError, LcdFrame, ScaleDriver};
 use openscale_driver_xs::{
     LabelFormatRecord, MachineParameters, NetworkParameters, ScaleSettings748,
     ServiceWeightReading, XS_SERVICE_PORT, XsDriver, XsDriverConfig, XsServiceClient,
+};
+use openscale_driver_xti::{
+    XtiAssetInfo, XtiDiagnostics, XtiDriver, XtiDriverConfig, XtiLocalPrinterConfig,
+    XtiMachineParams, XtiNetworkParams, XtiOperatorRole, XtiPrinterRecord, XtiRebootType,
 };
 use openscale_storage::repos::{ScaleConfigProfile, SyncJobItemRecord, SyncJobRecord};
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
@@ -646,12 +651,15 @@ async fn audit_scale_plus(
 }
 
 #[tauri::command]
-async fn list_label_formats(state: State<'_, DesktopState>) -> Result<Vec<LabelFormat>, String> {
+async fn list_label_formats(
+    state: State<'_, DesktopState>,
+    family: Option<ScaleFamily>,
+) -> Result<Vec<LabelFormat>, String> {
     state
         .app
-        .list_label_formats()
+        .list_label_formats_by_family(family)
         .await
-        .map_err(|e| log_cmd_err("list_label_formats", "", e))
+        .map_err(|e| log_cmd_err("list_label_formats", &format!("family={family:?}"), e))
 }
 
 #[tauri::command]
@@ -723,11 +731,13 @@ async fn sync_scale(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
     mode: SyncMode,
+    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let ctx = format!("scale_id={scale_id} mode={mode:?}");
+    let policy = zero_dept_policy.unwrap_or_default();
+    let ctx = format!("scale_id={scale_id} mode={mode:?} policy={policy:?}");
     state
         .app
-        .sync_scale(scale_id, mode)
+        .sync_scale_with_policy(scale_id, mode, false, policy)
         .await
         .map_err(|e| log_cmd_err("sync_scale", &ctx, e))
 }
@@ -750,11 +760,15 @@ async fn sync_scale_with_options(
     scale_id: Uuid,
     mode: SyncMode,
     include_deletes: bool,
+    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let ctx = format!("scale_id={scale_id} mode={mode:?} include_deletes={include_deletes}");
+    let policy = zero_dept_policy.unwrap_or_default();
+    let ctx = format!(
+        "scale_id={scale_id} mode={mode:?} include_deletes={include_deletes} policy={policy:?}"
+    );
     state
         .app
-        .sync_scale_with_options(scale_id, mode, include_deletes)
+        .sync_scale_with_policy(scale_id, mode, include_deletes, policy)
         .await
         .map_err(|e| log_cmd_err("sync_scale_with_options", &ctx, e))
 }
@@ -765,14 +779,16 @@ async fn sync_scales_batch(
     scale_ids: Vec<Uuid>,
     mode: SyncMode,
     include_deletes: bool,
+    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<Vec<SyncReport>, String> {
+    let policy = zero_dept_policy.unwrap_or_default();
     let ctx = format!(
-        "scales={} mode={mode:?} include_deletes={include_deletes}",
+        "scales={} mode={mode:?} include_deletes={include_deletes} policy={policy:?}",
         scale_ids.len()
     );
     state
         .app
-        .sync_scales_batch(scale_ids, mode, include_deletes)
+        .sync_scales_batch_with_policy(scale_ids, mode, include_deletes, policy)
         .await
         .map_err(|e| log_cmd_err("sync_scales_batch", &ctx, e))
 }
@@ -932,12 +948,13 @@ async fn upsert_stored_text(
 #[tauri::command]
 async fn list_barcode_formats(
     state: State<'_, DesktopState>,
+    family: Option<ScaleFamily>,
 ) -> Result<Vec<BarcodeFormat>, String> {
     state
         .app
-        .list_barcode_formats()
+        .list_barcode_formats_by_family(family)
         .await
-        .map_err(|e| log_cmd_err("list_barcode_formats", "", e))
+        .map_err(|e| log_cmd_err("list_barcode_formats", &format!("family={family:?}"), e))
 }
 
 #[tauri::command]
@@ -1241,6 +1258,187 @@ async fn xs_write_network_params(
         .write_network_parameters(&params)
         .await
         .map_err(|e| log_cmd_err("xs_write_network_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+// --- XTi / XTRA (`XtraDataPort` TCP 3002) configuration & control commands ---
+
+async fn connect_xti_driver(
+    cmd: &str,
+    host: String,
+    port: Option<u16>,
+) -> Result<(XtiDriver, String), String> {
+    let ctx = format!("host={host} port={port:?}");
+    let mut cfg = XtiDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    let mut driver = XtiDriver::new(cfg);
+    driver
+        .connect()
+        .await
+        .map_err(|e| log_cmd_err(&format!("{cmd}:connect"), &ctx, e))?;
+    Ok((driver, ctx))
+}
+
+#[tauri::command]
+async fn xti_read_machine_params(
+    host: String,
+    port: Option<u16>,
+    machine_id: Option<String>,
+) -> Result<XtiMachineParams, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_read_machine_params", host, port).await?;
+    let res = driver
+        .read_machine_params(machine_id.as_deref())
+        .await
+        .map_err(|e| log_cmd_err("xti_read_machine_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_write_machine_params(
+    host: String,
+    port: Option<u16>,
+    machine_id: Option<String>,
+    patch: BTreeMap<String, String>,
+) -> Result<XtiMachineParams, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_write_machine_params", host, port).await?;
+    let res = driver
+        .write_machine_params(machine_id.as_deref(), &patch)
+        .await
+        .map_err(|e| log_cmd_err("xti_write_machine_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_read_network_params(
+    host: String,
+    port: Option<u16>,
+) -> Result<XtiNetworkParams, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_read_network_params", host, port).await?;
+    let res = driver
+        .read_network_params()
+        .await
+        .map_err(|e| log_cmd_err("xti_read_network_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_write_network_params(
+    host: String,
+    port: Option<u16>,
+    patch: BTreeMap<String, String>,
+) -> Result<XtiNetworkParams, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_write_network_params", host, port).await?;
+    let res = driver
+        .write_network_params(&patch)
+        .await
+        .map_err(|e| log_cmd_err("xti_write_network_params", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_list_local_printers(
+    host: String,
+    port: Option<u16>,
+) -> Result<Vec<XtiLocalPrinterConfig>, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_list_local_printers", host, port).await?;
+    let res = driver
+        .list_local_printers()
+        .await
+        .map_err(|e| log_cmd_err("xti_list_local_printers", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_write_local_printer(
+    host: String,
+    port: Option<u16>,
+    printer_id: u32,
+    patch: BTreeMap<String, String>,
+) -> Result<XtiLocalPrinterConfig, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_write_local_printer", host, port).await?;
+    let res = driver
+        .write_local_printer(printer_id, &patch)
+        .await
+        .map_err(|e| log_cmd_err("xti_write_local_printer", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_list_printers(
+    host: String,
+    port: Option<u16>,
+) -> Result<Vec<XtiPrinterRecord>, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_list_printers", host, port).await?;
+    let res = driver
+        .list_printers()
+        .await
+        .map_err(|e| log_cmd_err("xti_list_printers", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_read_asset_info(
+    host: String,
+    port: Option<u16>,
+) -> Result<XtiAssetInfo, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_read_asset_info", host, port).await?;
+    let res = driver
+        .read_asset_info()
+        .await
+        .map_err(|e| log_cmd_err("xti_read_asset_info", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_read_diagnostics(
+    host: String,
+    port: Option<u16>,
+) -> Result<XtiDiagnostics, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_read_diagnostics", host, port).await?;
+    let res = driver
+        .read_diagnostics()
+        .await
+        .map_err(|e| log_cmd_err("xti_read_diagnostics", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_reboot_scale(
+    host: String,
+    port: Option<u16>,
+    reboot_type: XtiRebootType,
+) -> Result<(), String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_reboot_scale", host, port).await?;
+    let res = driver
+        .reboot(reboot_type)
+        .await
+        .map_err(|e| log_cmd_err("xti_reboot_scale", &ctx, e));
+    let _ = driver.disconnect().await;
+    res
+}
+
+#[tauri::command]
+async fn xti_list_operator_roles(
+    host: String,
+    port: Option<u16>,
+) -> Result<Vec<XtiOperatorRole>, String> {
+    let (mut driver, ctx) = connect_xti_driver("xti_list_operator_roles", host, port).await?;
+    let res = driver
+        .list_operator_roles()
+        .await
+        .map_err(|e| log_cmd_err("xti_list_operator_roles", &ctx, e));
     let _ = driver.disconnect().await;
     res
 }
@@ -1743,6 +1941,17 @@ pub fn run() {
             xs_write_machine_params,
             xs_read_network_params,
             xs_write_network_params,
+            xti_read_machine_params,
+            xti_write_machine_params,
+            xti_read_network_params,
+            xti_write_network_params,
+            xti_list_local_printers,
+            xti_write_local_printer,
+            xti_list_printers,
+            xti_read_asset_info,
+            xti_read_diagnostics,
+            xti_reboot_scale,
+            xti_list_operator_roles,
             xs_list_label_formats,
             xs_read_label_format,
             xs_write_label_format,
