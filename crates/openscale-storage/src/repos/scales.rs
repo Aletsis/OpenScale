@@ -225,7 +225,10 @@ fn row_to_scale(row: sqlx::sqlite::SqliteRow) -> Result<Scale, StorageError> {
     Ok(Scale {
         id: Uuid::parse_str(&id_str)?,
         branch_id: branch_id_str.as_deref().map(Uuid::parse_str).transpose()?,
-        department_id: department_id_str.as_deref().map(Uuid::parse_str).transpose()?,
+        department_id: department_id_str
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()?,
         group_id: group_id_str.as_deref().map(Uuid::parse_str).transpose()?,
         name: row.try_get("name")?,
         family: str_to_family(&family_str)?,
