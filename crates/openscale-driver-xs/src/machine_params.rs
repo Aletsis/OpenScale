@@ -491,4 +491,77 @@ mod tests {
         p.raw = vec![0u8; 10];
         assert!(p.encode().is_err());
     }
+
+    #[test]
+    fn serde_defaults_match_mxbusiness_spec() {
+        let params: MachineParameters = serde_json::from_str("{}").unwrap();
+        assert_eq!(params.raw, vec![0u8; MACHINE_PARAMS_LEN]);
+        assert!(params.label_detect);
+        assert_eq!(params.print_format_type_p1, 1);
+        assert_eq!(params.print_format_type_p2, 1);
+        assert_eq!(params.header_logo_source_control, 1);
+        assert_eq!(params.footer_logo_source_control, 1);
+        assert_eq!(params.printer2_operation_mode, 1);
+        assert_eq!(params.duplicate_label_count, 1);
+        assert_eq!(params.label_print_speed, 100);
+        assert_eq!(params.receipt_print_speed, 100);
+        assert_eq!(params.printer2_print_speed, 100);
+        assert_eq!(params.receipt_barcode_height, 20);
+        assert!(params.encode().is_ok());
+    }
+
+    #[test]
+    fn decodes_and_encodes_all_boolean_and_composite_zero_states() {
+        // All-zero buffer: every boolean flag must decode to false, and
+        // raw[0x27] == 0 must decode to duplicate_label=false, count=1.
+        let zeros = [0u8; MACHINE_PARAMS_LEN];
+        let p = MachineParameters::decode(&zeros).unwrap();
+        assert!(!p.symbol_printing);
+        assert!(!p.single_item_receipt);
+        assert!(!p.talon_barcode_printing);
+        assert!(!p.talon_printing);
+        assert!(!p.euro_receipt_printing);
+        assert!(!p.euro_warning_printing);
+        assert!(!p.label_detect);
+        assert!(!p.duplicate_receipt);
+        assert!(!p.pos_mode);
+        assert!(!p.drawer_alarm);
+        assert!(!p.network_error_alarm);
+        assert!(!p.self_service_mode);
+        assert!(!p.bag_label_print_control);
+        assert!(!p.one_shot_label_mode);
+        assert!(!p.reprice_total_control);
+        assert!(!p.tear_bar_fitted);
+        assert!(!p.duplicate_label);
+        assert_eq!(p.duplicate_label_count, 1);
+        assert_eq!(p.counter_label_type, 1);
+        assert_eq!(p.label_taken_message_control, 1);
+
+        // Set every boolean byte to 1 and verify decode + roundtrip encode.
+        let mut ones = [0u8; MACHINE_PARAMS_LEN];
+        for offset in [
+            0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x12, 0x13, 0x17, 0x19, 0x1A, 0x1C, 0x20, 0x24, 0x28,
+            0x2C, 0x4E,
+        ] {
+            ones[offset] = 1;
+        }
+        let p = MachineParameters::decode(&ones).unwrap();
+        assert!(p.symbol_printing);
+        assert!(p.single_item_receipt);
+        assert!(p.talon_barcode_printing);
+        assert!(p.talon_printing);
+        assert!(p.euro_receipt_printing);
+        assert!(p.euro_warning_printing);
+        assert!(p.label_detect);
+        assert!(p.duplicate_receipt);
+        assert!(p.pos_mode);
+        assert!(p.drawer_alarm);
+        assert!(p.network_error_alarm);
+        assert!(p.self_service_mode);
+        assert!(p.bag_label_print_control);
+        assert!(p.one_shot_label_mode);
+        assert!(p.reprice_total_control);
+        assert!(p.tear_bar_fitted);
+        assert_eq!(p.encode().unwrap(), ones);
+    }
 }
