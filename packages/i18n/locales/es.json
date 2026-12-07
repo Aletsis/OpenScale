@@ -11,6 +11,7 @@
     "sync": "Sincronización",
     "reports": "Ventas y Reportes",
     "service": "Consola de Servicio",
+    "keyboards": "Diseñador de Teclado",
     "settings": "Configuración"
   },
   "scales": {
@@ -405,6 +406,15 @@
     "heightMm": "Alto (mm)",
     "orientation": "Orientación",
     "clickFieldHint": "Haz clic en cualquier campo del lienzo para editar sus coordenadas en mm, fuente ABML, rotación o referencia DSR."
+  },
+  "keyboards": {
+    "title": "Diseñador de Teclado",
+    "newDesign": "Nuevo",
+    "duplicate": "Duplicar",
+    "import": "Importar",
+    "convert": "Convertir",
+    "print": "Imprimir",
+    "validate": "Validar"
   },
   "updates": {
     "checkNow": "Buscar actualizaciones",

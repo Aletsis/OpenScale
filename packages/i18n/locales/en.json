@@ -11,6 +11,7 @@
     "sync": "Synchronization",
     "reports": "Sales & Reports",
     "service": "Service Console",
+    "keyboards": "Keyboard Designer",
     "settings": "Settings"
   },
   "scales": {
@@ -405,6 +406,15 @@
     "heightMm": "Height (mm)",
     "orientation": "Orientation",
     "clickFieldHint": "Click any field on the canvas to edit its mm coordinates, ABML font, rotation, or DSR reference."
+  },
+  "keyboards": {
+    "title": "Keyboard Designer",
+    "newDesign": "New",
+    "duplicate": "Duplicate",
+    "import": "Import",
+    "convert": "Convert",
+    "print": "Print",
+    "validate": "Validate"
   },
   "updates": {
     "checkNow": "Check for updates",

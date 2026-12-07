@@ -45,6 +45,7 @@ import {
   FileCode2,
   Globe,
   History,
+  Keyboard,
   Layers,
   Moon,
   Pencil,
@@ -72,6 +73,7 @@ import desktopPackage from "../package.json";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
+import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
 import { LabelFormatsView } from "./components/LabelFormatsView.js";
 import { MasterTablesView } from "./components/MasterTablesView.js";
@@ -95,6 +97,7 @@ type Tab =
   | "reports"
   | "service"
   | "labels"
+  | "keyboards"
   | "barcodes"
   | "settings"
   | "sync";
@@ -1837,6 +1840,14 @@ export function App() {
             Label Formats
           </Button>
           <Button
+            variant={activeTab === "keyboards" ? "default" : "ghost"}
+            className="justify-start"
+            onClick={() => setActiveTab("keyboards")}
+          >
+            <Keyboard className="h-4 w-4" />
+            {t("nav.keyboards")}
+          </Button>
+          <Button
             variant={activeTab === "settings" ? "default" : "ghost"}
             className="justify-start"
             onClick={() => setActiveTab("settings")}
@@ -2014,6 +2025,16 @@ export function App() {
                 onStatus={(message) => toast({ variant: "info", message })}
               />
             </>
+          )}
+
+          {activeTab === "keyboards" && (
+            <div className="h-[calc(100vh-5rem)]">
+              <KeyboardDesignerView
+                plus={allPlus}
+                departments={departments}
+                onStatus={(message) => toast({ variant: "info", message })}
+              />
+            </div>
           )}
 
           {activeTab === "labels" && (
