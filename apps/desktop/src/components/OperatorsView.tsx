@@ -529,7 +529,9 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
               }
             >
               <Send className="h-3.5 w-3.5" />
-              {syncMutation.isPending ? t("operators.sync.sending") : t("operators.sync.sendButton")}
+              {syncMutation.isPending
+                ? t("operators.sync.sending")
+                : t("operators.sync.sendButton")}
             </Button>
           </div>
 
@@ -674,7 +676,9 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 <th className="w-16 px-2.5 py-2.5">{t("operators.columns.opNumber")}</th>
                 <th className="w-44 px-2.5 py-2.5">
                   {t("operators.columns.payroll")}{" "}
-                  <span className="font-normal opacity-75">{t("operators.columns.payrollTag")}</span>
+                  <span className="font-normal opacity-75">
+                    {t("operators.columns.payrollTag")}
+                  </span>
                 </th>
                 <th className="min-w-[160px] px-2.5 py-2.5">
                   {t("operators.columns.name")}{" "}

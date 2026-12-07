@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+use crate::audit_engine::{ScalePluAuditReport, audit_scale_plus as audit_scale_plus_impl};
 use crate::discovery::discover_all_scales;
 use crate::error::AppError;
 use crate::health_monitor::{
@@ -27,9 +28,6 @@ use crate::health_monitor::{
     start_health_monitor as start_health_monitor_impl,
 };
 use crate::identity::{DiscoveredScaleMatch, classify_discovered_scales};
-use crate::audit_engine::{
-    ScalePluAuditReport, audit_scale_plus as audit_scale_plus_impl,
-};
 use crate::import_engine::{
     ImportSelection, ScaleImportApplyRequest, ScaleImportPreview, ScaleImportResult,
     apply_scale_import as apply_scale_import_impl,

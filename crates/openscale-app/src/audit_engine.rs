@@ -203,16 +203,38 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
     if family != ScaleFamily::AveryBerkelXs {
         push(
             "button_text",
-            expected.button_text.as_deref().unwrap_or("").trim().to_string(),
-            actual.button_text.as_deref().unwrap_or("").trim().to_string(),
+            expected
+                .button_text
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            actual
+                .button_text
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_string(),
         );
     }
 
-    push("price_1", fmt_money(expected.price_1), fmt_money(actual.price_1));
-    push("price_2", fmt_money(expected.price_2), fmt_money(actual.price_2));
+    push(
+        "price_1",
+        fmt_money(expected.price_1),
+        fmt_money(actual.price_1),
+    );
+    push(
+        "price_2",
+        fmt_money(expected.price_2),
+        fmt_money(actual.price_2),
+    );
 
     if family != ScaleFamily::AveryBerkelXti {
-        push("price_3", fmt_money(expected.price_3), fmt_money(actual.price_3));
+        push(
+            "price_3",
+            fmt_money(expected.price_3),
+            fmt_money(actual.price_3),
+        );
     }
 
     push(
