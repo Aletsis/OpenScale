@@ -1488,6 +1488,7 @@ async fn sync_branch_operators(
     scale_ids: Option<Vec<Uuid>>,
     operator_ids: Option<Vec<u8>>,
     only_configured: Option<bool>,
+    sync_keys: Option<bool>,
 ) -> Result<OperatorSyncReport, String> {
     let ctx = format!("branch_id={branch_id}");
     state
@@ -1497,6 +1498,7 @@ async fn sync_branch_operators(
             scale_ids,
             operator_ids,
             only_configured.unwrap_or(false),
+            sync_keys.unwrap_or(true),
         )
         .await
         .map_err(|e| log_cmd_err("sync_branch_operators", &ctx, e))

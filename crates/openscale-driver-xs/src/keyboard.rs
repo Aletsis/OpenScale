@@ -93,8 +93,8 @@ pub fn encode_key_program_payload(
         500 => (0x3F, u64::from(key.reference1)),
         // Simple key mapped via xskeyp8000.def / xskeyp9100.def
         _ => match key.xs_scale_code {
-            Some(code) if code != 0 => (code, 0),
-            _ => (0x00, 0),
+            Some(code) => (code, 0),
+            None => (0x00, 0),
         },
     };
 
@@ -184,12 +184,102 @@ mod tests {
 
         let cleared = KeyboardKeyProgram {
             operation_id: 0,
-            xs_scale_code: None,
+            xs_scale_code: Some(57),
             ..tare_key
         };
         let cleared_buf = encode_key_program_payload(&cleared).unwrap();
         assert_eq!(cleared_buf[7], 0);
         assert_eq!(cleared_buf[8], 0);
+    }
+
+    #[test]
+    fn encodes_dynamic_keyboards_and_boundary_positions() {
+        for (kty, kid, expected_kid) in [
+            (KTY_DYNAMIC_PRIMARY, 0u32, 1u32),
+            (KTY_DYNAMIC_SECONDARY, 4u32, 4u32),
+        ] {
+            let key = KeyboardKeyProgram {
+                keyboard_id: kid,
+                keyboard_type: kty,
+                key_position: 12,
+                operation_id: 300,
+                xs_scale_code: None,
+                reference1: 1,
+                reference2: 50,
+                active: true,
+            };
+            let buf = encode_key_program_payload(&key).unwrap();
+            assert_eq!(
+                u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]),
+                expected_kid
+            );
+            assert_eq!(buf[4], 0); // dynamic -> physical_flag = 0
+            assert_eq!(u16::from_be_bytes([buf[5], buf[6]]), 12);
+        }
+
+        // XS standard boundaries: 0 rejected, 1 & 58 accepted, 59 rejected
+        let mut std_key = KeyboardKeyProgram {
+            keyboard_id: 1,
+            keyboard_type: KTY_XS_STANDARD,
+            key_position: 0,
+            operation_id: 300,
+            xs_scale_code: None,
+            reference1: 1,
+            reference2: 1,
+            active: true,
+        };
+        assert!(encode_key_program_payload(&std_key).is_err());
+        std_key.key_position = 58;
+        let buf58 = encode_key_program_payload(&std_key).unwrap();
+        assert_eq!(u16::from_be_bytes([buf58[5], buf58[6]]), 82);
+
+        // XS TK boundaries: 0 rejected, 1 & 104 accepted, 105 rejected
+        let mut tk_key = KeyboardKeyProgram {
+            keyboard_type: KTY_XS_TK,
+            key_position: 0,
+            ..std_key
+        };
+        assert!(encode_key_program_payload(&tk_key).is_err());
+        tk_key.key_position = 1;
+        let buf1 = encode_key_program_payload(&tk_key).unwrap();
+        assert_eq!(u16::from_be_bytes([buf1[5], buf1[6]]), 1);
+        tk_key.key_position = 104;
+        let buf104 = encode_key_program_payload(&tk_key).unwrap();
+        assert_eq!(u16::from_be_bytes([buf104[5], buf104[6]]), 104);
+        tk_key.key_position = 105;
+        assert!(encode_key_program_payload(&tk_key).is_err());
+    }
+
+    #[test]
+    fn encodes_all_parameterized_operation_codes() {
+        let cases: &[(u16, u32, u8, u64)] = &[
+            (302, 7, 0x03, 7),   // Operator
+            (303, 12, 0x04, 12), // Predefined Tare
+            (144, 5, 0x05, 5),   // Proportional Tare
+            (209, 3, 0x12, 3),   // Discount
+            (146, 2, 0x14, 2),   // Payment Method
+            (500, 9, 0x3F, 9),   // Sub-Menu / Keyboard Link
+        ];
+        for &(op_id, ref1, expected_fn, expected_data) in cases {
+            let key = KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_STANDARD,
+                key_position: 5,
+                operation_id: op_id,
+                xs_scale_code: None,
+                reference1: ref1,
+                reference2: 0,
+                active: true,
+            };
+            let buf = encode_key_program_payload(&key).unwrap();
+            assert_eq!(buf[7], expected_fn, "op_id={op_id}");
+            assert_eq!(buf[8], 1, "op_id={op_id}");
+            assert_eq!(
+                u64::from_be_bytes(buf[0x09..0x11].try_into().unwrap()),
+                expected_data,
+                "op_id={op_id}"
+            );
+        }
     }
 
     #[test]

@@ -83,6 +83,10 @@ pub struct OperatorScaleSyncResult {
     pub scale_name: String,
     pub updated: usize,
     pub failed: usize,
+    #[serde(default)]
+    pub keys_updated: usize,
+    #[serde(default)]
+    pub keys_failed: usize,
     pub error: Option<String>,
     #[serde(default)]
     pub aborted_offline: bool,
@@ -1289,8 +1293,7 @@ impl OpenScaleApp {
             }
         }
         indexed.sort_by_key(|(idx, _)| *idx);
-        let results: Vec<KeyboardScaleDeployResult> =
-            indexed.into_iter().map(|(_, r)| r).collect();
+        let results: Vec<KeyboardScaleDeployResult> = indexed.into_iter().map(|(_, r)| r).collect();
 
         let total_scales = results.len();
         let succeeded_scales = results.iter().filter(|r| r.success).count();
@@ -1456,6 +1459,31 @@ impl OpenScaleApp {
                 op.operator_id, op.security_level
             )));
         }
+        match op.key_position {
+            Some(pos) => {
+                let kty = op.key_keyboard_type.unwrap_or(54);
+                let max_pos = match kty {
+                    54 => 58u16,
+                    55 => 104u16,
+                    other => {
+                        return Err(AppError::Validation(format!(
+                            "operator {} key_keyboard_type {} must be 54 (XS 58-key) or 55 (XS TK)",
+                            op.operator_id, other
+                        )));
+                    }
+                };
+                if !(1..=max_pos).contains(&pos) {
+                    return Err(AppError::Validation(format!(
+                        "operator {} key_position {} must be between 1 and {} for keyboard type {}",
+                        op.operator_id, pos, max_pos, kty
+                    )));
+                }
+                op.key_keyboard_type = Some(kty);
+            }
+            None => {
+                op.key_keyboard_type = None;
+            }
+        }
         Ok(())
     }
 
@@ -1563,6 +1591,8 @@ impl OpenScaleApp {
                     security_level: rec.security_level.min(9),
                     training_mode: rec.training_mode,
                     logged_on: rec.logged_on,
+                    key_keyboard_type: prev.key_keyboard_type,
+                    key_position: prev.key_position,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: prev.meta.sync_version + 1,
@@ -1587,6 +1617,8 @@ impl OpenScaleApp {
                     security_level: rec.security_level.min(9),
                     training_mode: rec.training_mode,
                     logged_on: rec.logged_on,
+                    key_keyboard_type: None,
+                    key_position: None,
                     meta: SyncMetadata {
                         store_id: self.store_id,
                         sync_version: 1,
@@ -1617,6 +1649,7 @@ impl OpenScaleApp {
         scale_ids: Option<Vec<Uuid>>,
         operator_ids: Option<Vec<u8>>,
         only_configured: bool,
+        sync_keys: bool,
     ) -> Result<OperatorSyncReport, AppError> {
         let all_scales = self.list_scales().await?;
         let target_scales: Vec<Scale> = match scale_ids {
@@ -1656,6 +1689,7 @@ impl OpenScaleApp {
                             || op.security_level != 0
                             || op.training_mode
                             || !op.logged_on
+                            || op.key_position.is_some()
                     })
                     .map(|op| op.operator_id)
                     .collect();
@@ -1663,6 +1697,29 @@ impl OpenScaleApp {
                 ids
             }
             None => (1u8..=99).collect(),
+        };
+
+        let key_programs: Vec<openscale_domain::KeyboardKeyProgram> = if sync_keys {
+            slots
+                .iter()
+                .filter_map(|op_id| {
+                    let op = branch_ops.get(op_id)?;
+                    let kp = op.key_position?;
+                    let kty = op.key_keyboard_type.unwrap_or(54);
+                    Some(openscale_domain::KeyboardKeyProgram {
+                        keyboard_id: 1,
+                        keyboard_type: kty,
+                        key_position: kp,
+                        operation_id: 302,
+                        xs_scale_code: None,
+                        reference1: u32::from(*op_id),
+                        reference2: 0,
+                        active: true,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
 
         let records: Vec<ScaleOperatorRecord> = slots
@@ -1697,10 +1754,12 @@ impl OpenScaleApp {
             .collect();
 
         let shared_records = std::sync::Arc::new(records);
+        let shared_keys = std::sync::Arc::new(key_programs);
         let mut join_set = JoinSet::new();
         for (idx, scale) in target_scales.into_iter().enumerate() {
             let scales = self.scales.clone();
             let records = std::sync::Arc::clone(&shared_records);
+            let key_programs = std::sync::Arc::clone(&shared_keys);
             join_set.spawn(async move {
                 if scale.family != ScaleFamily::AveryBerkelXs {
                     return (
@@ -1710,6 +1769,8 @@ impl OpenScaleApp {
                             scale_name: scale.name,
                             updated: 0,
                             failed: records.len(),
+                            keys_updated: 0,
+                            keys_failed: key_programs.len(),
                             error: Some(
                                 "Solo básculas serie XS soportan operadores por ahora".to_string(),
                             ),
@@ -1728,6 +1789,8 @@ impl OpenScaleApp {
                                 scale_name: scale.name,
                                 updated: 0,
                                 failed: records.len(),
+                                keys_updated: 0,
+                                keys_failed: key_programs.len(),
                                 error: Some(err.to_string()),
                                 aborted_offline: is_transient_network_error(&err),
                             },
@@ -1745,6 +1808,8 @@ impl OpenScaleApp {
                             scale_name: scale.name,
                             updated: 0,
                             failed: records.len(),
+                            keys_updated: 0,
+                            keys_failed: key_programs.len(),
                             error: Some(err.to_string()),
                             aborted_offline: true,
                         },
@@ -1753,6 +1818,8 @@ impl OpenScaleApp {
 
                 let mut updated = 0usize;
                 let mut failed = 0usize;
+                let mut keys_updated = 0usize;
+                let mut keys_failed = 0usize;
                 let mut last_error = None;
                 let mut aborted_offline = false;
 
@@ -1785,6 +1852,42 @@ impl OpenScaleApp {
                     }
                 }
 
+                if !key_programs.is_empty() {
+                    if aborted_offline {
+                        keys_failed = key_programs.len();
+                    } else {
+                        let kty = key_programs[0].keyboard_type;
+                        let payload = KeyboardDeployPayload {
+                            design_id: format!("operators-{branch_id}"),
+                            design_name: "Operator Keys".to_string(),
+                            menu_id: 1,
+                            keyboard_type: kty,
+                            keys: (*key_programs).clone(),
+                            xml: String::new(),
+                        };
+                        let key_res = match handle.upload_keyboard_design(payload.clone()).await {
+                            Ok(count) => Ok(count),
+                            Err(err) if is_transient_network_error(&err) => {
+                                match handle.connect().await {
+                                    Ok(_) => handle.upload_keyboard_design(payload).await,
+                                    Err(connect_err) => Err(connect_err),
+                                }
+                            }
+                            Err(err) => Err(err),
+                        };
+                        match key_res {
+                            Ok(count) => keys_updated = count,
+                            Err(err) => {
+                                if is_transient_network_error(&err) {
+                                    aborted_offline = true;
+                                }
+                                keys_failed = key_programs.len();
+                                last_error = Some(err.to_string());
+                            }
+                        }
+                    }
+                }
+
                 (
                     idx,
                     OperatorScaleSyncResult {
@@ -1792,6 +1895,8 @@ impl OpenScaleApp {
                         scale_name: scale.name,
                         updated,
                         failed,
+                        keys_updated,
+                        keys_failed,
                         error: last_error,
                         aborted_offline,
                     },
@@ -1820,11 +1925,7 @@ mod keyboard_target_tests {
     use super::*;
     use openscale_domain::ScaleStatus;
 
-    fn make_scale(
-        name: &str,
-        branch_id: Option<Uuid>,
-        department_id: Option<Uuid>,
-    ) -> Scale {
+    fn make_scale(name: &str, branch_id: Option<Uuid>, department_id: Option<Uuid>) -> Scale {
         Scale {
             id: new_id(),
             branch_id,

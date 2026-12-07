@@ -465,6 +465,18 @@ mod tests {
             block_on(drv.list_label_formats()),
             Err(DriverError::Unsupported("list_label_formats"))
         ));
+        let kb_payload = KeyboardDeployPayload {
+            design_id: "d1".to_string(),
+            design_name: "Test".to_string(),
+            menu_id: 1,
+            keyboard_type: 54,
+            xml: String::new(),
+            keys: vec![],
+        };
+        assert!(matches!(
+            block_on(drv.upload_keyboard_design(&kb_payload)),
+            Err(DriverError::Unsupported("upload_keyboard_design"))
+        ));
         assert!(matches!(
             block_on(drv.read_operator(1)),
             Err(DriverError::Unsupported("read_operator"))

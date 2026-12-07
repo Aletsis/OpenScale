@@ -1,18 +1,26 @@
-import type {
-  Branch,
-  BranchOperator,
-  OperatorImportResult,
-  OperatorSyncReport,
-  Scale,
+import {
+  type Branch,
+  type BranchOperator,
+  type KeyboardDeployPayload,
+  type KeyboardDeployReport,
+  type KeyboardDeployTarget,
+  type KeyboardDesignModel,
+  type OperatorImportResult,
+  type OperatorSyncReport,
+  type Scale,
+  applyOperatorKeysToDesign,
+  getKeyboardCapabilityProfile,
 } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
+import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  AlertTriangle,
   Building2,
   Check,
   Copy,
   Download,
+  Keyboard,
   RotateCcw,
   Save,
   Search,
@@ -28,6 +36,33 @@ const MAX_OPERATORS = 99;
 const MAX_SCALE_PAYROLL_LEN = 16;
 const MAX_SCALE_PIN_LEN = 7;
 const SECURITY_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+const KTY_XS_STANDARD = 54;
+const KTY_XS_TK = 55;
+const KEYBOARD_DESIGNS_STORAGE_KEY = "openscale.keyboardDesigns";
+const KEYBOARD_DESIGNS_APP_SETTING_KEY = "keyboard_designs";
+
+function maxKeyPositionForType(kty: number): number {
+  return kty === KTY_XS_TK ? 104 : 58;
+}
+
+function loadLocalKeyboardDesigns(): KeyboardDesignModel[] {
+  try {
+    const raw = window.localStorage.getItem(KEYBOARD_DESIGNS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as KeyboardDesignModel[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalKeyboardDesigns(designs: KeyboardDesignModel[]) {
+  try {
+    window.localStorage.setItem(KEYBOARD_DESIGNS_STORAGE_KEY, JSON.stringify(designs));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface OperatorsViewProps {
   branches: Branch[];
@@ -43,6 +78,8 @@ interface OperatorDraftFields {
   security_level: number;
   training_mode: boolean;
   logged_on: boolean;
+  key_keyboard_type: number | null;
+  key_position: number | null;
 }
 
 interface DraftRow extends OperatorDraftFields {
@@ -65,7 +102,8 @@ function isRowConfigured(row: OperatorDraftFields): boolean {
     row.pin.trim() !== "" ||
     row.security_level !== 0 ||
     row.training_mode ||
-    !row.logged_on
+    !row.logged_on ||
+    row.key_position !== null
   );
 }
 
@@ -76,19 +114,27 @@ function isRowDirty(row: DraftRow): boolean {
   const origSecurity = row.existing?.security_level ?? 0;
   const origTraining = row.existing?.training_mode ?? false;
   const origLoggedOn = row.existing?.logged_on ?? true;
+  const origKeyPos = row.existing?.key_position ?? null;
+  const origKeyType =
+    origKeyPos !== null ? (row.existing?.key_keyboard_type ?? KTY_XS_STANDARD) : null;
+  const curKeyPos = row.key_position;
+  const curKeyType = curKeyPos !== null ? (row.key_keyboard_type ?? KTY_XS_STANDARD) : null;
   return (
     row.payroll_number.trim() !== origPayroll ||
     row.name.trim() !== origName ||
     row.pin.trim() !== origPin ||
     row.security_level !== origSecurity ||
     row.training_mode !== origTraining ||
-    row.logged_on !== origLoggedOn
+    row.logged_on !== origLoggedOn ||
+    curKeyType !== origKeyType ||
+    curKeyPos !== origKeyPos
   );
 }
 
 export function OperatorsView({ branches, scales, onSuccess, onError }: OperatorsViewProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const transport = useOpenScaleTransport();
   const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "");
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
@@ -96,8 +142,13 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const [importScaleId, setImportScaleId] = useState<string>("");
   const [syncTargetScaleId, setSyncTargetScaleId] = useState<string>("all_branch");
   const [onlyConfiguredSync, setOnlyConfiguredSync] = useState<boolean>(false);
+  const [syncKeys, setSyncKeys] = useState<boolean>(true);
   const [copySourceBranchId, setCopySourceBranchId] = useState<string>("");
   const [lastSyncReport, setLastSyncReport] = useState<OperatorSyncReport | null>(null);
+  const [showApplyDesignDialog, setShowApplyDesignDialog] = useState(false);
+  const [savedDesigns, setSavedDesigns] = useState<KeyboardDesignModel[]>([]);
+  const [selectedDesignId, setSelectedDesignId] = useState<string>("");
+  const [isApplyingDesign, setIsApplyingDesign] = useState(false);
 
   useEffect(() => {
     const firstBranchId = branches[0]?.id ?? "";
@@ -181,6 +232,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         security_level: draft ? draft.security_level : (existing?.security_level ?? 0),
         training_mode: draft ? draft.training_mode : (existing?.training_mode ?? false),
         logged_on: draft ? draft.logged_on : (existing?.logged_on ?? true),
+        key_keyboard_type: draft ? draft.key_keyboard_type : (existing?.key_keyboard_type ?? null),
+        key_position: draft ? draft.key_position : (existing?.key_position ?? null),
         existing,
       });
     }
@@ -190,6 +243,22 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const dirtyRows = useMemo(() => rows.filter(isRowDirty), [rows]);
 
   const configuredCount = useMemo(() => rows.filter(isRowConfigured).length, [rows]);
+
+  const assignedKeyRows = useMemo(
+    () => rows.filter((r) => r.key_position !== null && r.key_keyboard_type !== null),
+    [rows],
+  );
+
+  const keyConflicts = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const row of assignedKeyRows) {
+      const key = `${row.key_keyboard_type}:${row.key_position}`;
+      const list = map.get(key) ?? [];
+      list.push(row.operator_id);
+      map.set(key, list);
+    }
+    return map;
+  }, [assignedKeyRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -211,13 +280,18 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       const sessionLabel = (
         row.logged_on ? t("operators.table.sessionOn") : t("operators.table.sessionOff")
       ).toLowerCase();
+      const keyLabel =
+        row.key_position !== null
+          ? `${row.key_keyboard_type === KTY_XS_TK ? "xs tk" : "xs 58"} t${row.key_position} tecla ${row.key_position}`
+          : "";
       return (
         String(row.operator_id).includes(q) ||
         row.payroll_number.toLowerCase().includes(q) ||
         row.name.toLowerCase().includes(q) ||
         row.pin.toLowerCase().includes(q) ||
         modeLabel.includes(q) ||
-        sessionLabel.includes(q)
+        sessionLabel.includes(q) ||
+        keyLabel.includes(q)
       );
     });
   }, [rows, search, filterMode, t]);
@@ -232,6 +306,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         security_level: existing?.security_level ?? 0,
         training_mode: existing?.training_mode ?? false,
         logged_on: existing?.logged_on ?? true,
+        key_keyboard_type: existing?.key_keyboard_type ?? null,
+        key_position: existing?.key_position ?? null,
       };
       return {
         ...prev,
@@ -254,6 +330,19 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         const name = row.name.trim();
         const pin = row.pin.replace(/\D/g, "").slice(0, MAX_SCALE_PIN_LEN);
         const securityLevel = Math.max(0, Math.min(9, Math.trunc(row.security_level)));
+        const keyKeyboardType =
+          row.key_position !== null
+            ? row.key_keyboard_type === KTY_XS_TK
+              ? KTY_XS_TK
+              : KTY_XS_STANDARD
+            : null;
+        const keyPosition =
+          row.key_position !== null && keyKeyboardType !== null
+            ? Math.max(
+                1,
+                Math.min(maxKeyPositionForType(keyKeyboardType), Math.trunc(row.key_position)),
+              )
+            : null;
         const isEmpty = !isRowConfigured({
           payroll_number: payroll,
           name,
@@ -261,6 +350,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           security_level: securityLevel,
           training_mode: row.training_mode,
           logged_on: row.logged_on,
+          key_keyboard_type: keyKeyboardType,
+          key_position: keyPosition,
         });
         if (isEmpty) {
           if (row.existing) {
@@ -277,6 +368,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             security_level: securityLevel,
             training_mode: row.training_mode,
             logged_on: row.logged_on,
+            key_keyboard_type: keyKeyboardType,
+            key_position: keyPosition,
             meta: row.existing
               ? {
                   ...row.existing.meta,
@@ -371,6 +464,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         scaleIds,
         operatorIds: null,
         onlyConfigured: onlyConfiguredSync,
+        syncKeys,
       });
     },
     onSuccess: (report) => {
@@ -380,13 +474,26 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         return;
       }
       const totalUpdated = report.scale_results.reduce((acc, r) => acc + r.updated, 0);
-      const totalFailed = report.scale_results.reduce((acc, r) => acc + r.failed, 0);
+      const totalFailed = report.scale_results.reduce(
+        (acc, r) => acc + r.failed + (r.keys_failed ?? 0),
+        0,
+      );
+      const totalKeysUpdated = report.scale_results.reduce(
+        (acc, r) => acc + (r.keys_updated ?? 0),
+        0,
+      );
       if (totalFailed === 0) {
         onSuccess(
-          t("operators.messages.syncSuccess", {
-            scales: report.scale_results.length,
-            updated: totalUpdated,
-          }),
+          totalKeysUpdated > 0
+            ? t("operators.messages.syncSuccessWithKeys", {
+                scales: report.scale_results.length,
+                updated: totalUpdated,
+                keys: totalKeysUpdated,
+              })
+            : t("operators.messages.syncSuccess", {
+                scales: report.scale_results.length,
+                updated: totalUpdated,
+              }),
         );
       } else {
         onError(
@@ -399,6 +506,160 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
     },
     onError: (err) => onError(String(err)),
   });
+
+  const sendSingleKeyMutation = useMutation({
+    mutationFn: async (row: DraftRow) => {
+      if (!selectedBranchId || row.key_position === null || row.key_keyboard_type === null) {
+        throw new Error(t("operators.messages.selectBranch"));
+      }
+      if (isRowDirty(row)) {
+        await saveAllMutation.mutateAsync([row]);
+      }
+      const target: KeyboardDeployTarget =
+        syncTargetScaleId === "all_branch"
+          ? { mode: "branch", branch_id: selectedBranchId }
+          : { mode: "individual", scale_ids: [syncTargetScaleId] };
+      const kty = row.key_keyboard_type === KTY_XS_TK ? KTY_XS_TK : KTY_XS_STANDARD;
+      const payload: KeyboardDeployPayload = {
+        design_id: `operator-key-${selectedBranchId}-${row.operator_id}`,
+        design_name: `Op. ${row.operator_id}`,
+        menu_id: 1,
+        keyboard_type: kty,
+        keys: [
+          {
+            keyboard_id: 1,
+            keyboard_type: kty,
+            key_position: row.key_position,
+            operation_id: 302,
+            xs_scale_code: null,
+            reference1: row.operator_id,
+            reference2: 0,
+            active: true,
+          },
+        ],
+        xml: "",
+      };
+      const report = transport.deployKeyboardDesign
+        ? await transport.deployKeyboardDesign(target, payload)
+        : await invoke<KeyboardDeployReport>("deploy_keyboard_design", {
+            target,
+            payload,
+          });
+      return { row, report };
+    },
+    onSuccess: ({ row, report }) => {
+      if (report.total_scales === 0) {
+        onError(t("operators.messages.noXsScales"));
+        return;
+      }
+      const keyLabel = `${row.key_keyboard_type === KTY_XS_TK ? "TK" : "XS"} #${row.key_position}`;
+      if (report.failed_scales === 0) {
+        onSuccess(
+          t("operators.messages.keySent", {
+            key: keyLabel,
+            op: row.operator_id,
+            scales: report.succeeded_scales,
+          }),
+        );
+      } else {
+        onError(
+          t("operators.messages.keySendPartialError", {
+            key: keyLabel,
+            op: row.operator_id,
+            succeeded: report.succeeded_scales,
+            failed: report.failed_scales,
+          }),
+        );
+      }
+    },
+    onError: (err) => onError(String(err)),
+  });
+
+  const compatibleDesigns = useMemo(
+    () =>
+      savedDesigns.filter((d) => {
+        const kty = d.keyboardType || getKeyboardCapabilityProfile(d.capabilityId).keyboardType;
+        return kty === KTY_XS_STANDARD || kty === KTY_XS_TK;
+      }),
+    [savedDesigns],
+  );
+
+  const selectedDesign = useMemo(
+    () => compatibleDesigns.find((d) => d.id === selectedDesignId) ?? compatibleDesigns[0] ?? null,
+    [compatibleDesigns, selectedDesignId],
+  );
+
+  const selectedDesignKty = selectedDesign
+    ? selectedDesign.keyboardType ||
+      getKeyboardCapabilityProfile(selectedDesign.capabilityId).keyboardType
+    : null;
+
+  const matchingKeysForSelectedDesign = useMemo(() => {
+    if (selectedDesignKty === null) return 0;
+    return assignedKeyRows.filter((r) => r.key_keyboard_type === selectedDesignKty).length;
+  }, [assignedKeyRows, selectedDesignKty]);
+
+  const openApplyDesignDialog = async () => {
+    let designs = loadLocalKeyboardDesigns();
+    try {
+      const raw = transport.getAppSetting
+        ? await transport.getAppSetting(KEYBOARD_DESIGNS_APP_SETTING_KEY)
+        : await invoke<string | null>("get_app_setting", {
+            key: KEYBOARD_DESIGNS_APP_SETTING_KEY,
+          });
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          designs = parsed as KeyboardDesignModel[];
+        }
+      }
+    } catch {
+      // Fallback to localStorage designs
+    }
+    setSavedDesigns(designs);
+    const firstCompat = designs.find((d) => {
+      const kty = d.keyboardType || getKeyboardCapabilityProfile(d.capabilityId).keyboardType;
+      return kty === KTY_XS_STANDARD || kty === KTY_XS_TK;
+    });
+    setSelectedDesignId(firstCompat?.id ?? "");
+    setShowApplyDesignDialog(true);
+  };
+
+  const handleApplyToDesign = async () => {
+    if (!selectedDesign) return;
+    setIsApplyingDesign(true);
+    try {
+      const assignments = assignedKeyRows.map((row) => ({
+        operatorId: row.operator_id,
+        keyboardType: row.key_keyboard_type ?? KTY_XS_STANDARD,
+        keyPosition: row.key_position ?? 1,
+        label: row.name.trim() || row.payroll_number.trim() || `Op. ${row.operator_id}`,
+      }));
+      const result = applyOperatorKeysToDesign(selectedDesign, assignments);
+      const nextList = savedDesigns.map((d) => (d.id === selectedDesign.id ? result.design : d));
+      setSavedDesigns(nextList);
+      saveLocalKeyboardDesigns(nextList);
+      try {
+        await invoke("set_app_setting", {
+          key: KEYBOARD_DESIGNS_APP_SETTING_KEY,
+          valueJson: JSON.stringify(nextList),
+        });
+      } catch {
+        // Non-Tauri browser preview: localStorage already updated
+      }
+      setShowApplyDesignDialog(false);
+      onSuccess(
+        t("operators.applyDesign.applied", {
+          applied: result.appliedCount,
+          name: selectedDesign.name,
+        }),
+      );
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setIsApplyingDesign(false);
+    }
+  };
 
   const selectedBranch = branches.find((b) => b.id === selectedBranchId);
 
@@ -445,6 +706,15 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void openApplyDesignDialog()}
+              disabled={assignedKeyRows.length === 0}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              {t("operators.applyDesign.button")}
+            </Button>
             {dirtyRows.length > 0 && (
               <Button
                 size="sm"
@@ -518,6 +788,16 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 />
                 {t("operators.sync.onlyConfigured")}
               </label>
+
+              <label className="flex items-center gap-2 pb-1.5 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={syncKeys}
+                  onChange={(ev) => setSyncKeys(ev.target.checked)}
+                  className="h-4 w-4 rounded border-border accent-primary"
+                />
+                {t("operators.sync.includeKeys", { count: assignedKeyRows.length })}
+              </label>
             </div>
 
             <Button
@@ -550,7 +830,14 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                   <span className="font-medium">{res.scale_name}:</span>
                   <span>
                     {t("operators.sync.okCount", { updated: res.updated })}
-                    {res.failed > 0 ? t("operators.sync.failedPart", { failed: res.failed }) : ""}
+                    {(res.keys_updated ?? 0) > 0
+                      ? t("operators.sync.keysOkPart", { keys: res.keys_updated ?? 0 })
+                      : ""}
+                    {res.failed + (res.keys_failed ?? 0) > 0
+                      ? t("operators.sync.failedPart", {
+                          failed: res.failed + (res.keys_failed ?? 0),
+                        })
+                      : ""}
                   </span>
                   {res.error && <span className="opacity-80">({res.error})</span>}
                 </div>
@@ -670,7 +957,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       {/* Operators 1-99 Table */}
       <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
         <div className="max-h-[60vh] overflow-auto">
-          <table className="w-full min-w-[980px] border-collapse text-sm">
+          <table className="w-full min-w-[1160px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
               <tr className="text-left text-xs font-medium text-muted-foreground">
                 <th className="w-16 px-2.5 py-2.5">{t("operators.columns.opNumber")}</th>
@@ -696,14 +983,17 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 <th className="w-40 px-2.5 py-2.5" title={t("operators.columns.sessionTooltip")}>
                   {t("operators.columns.session")}
                 </th>
+                <th className="w-44 px-2.5 py-2.5" title={t("operators.columns.keyTooltip")}>
+                  {t("operators.columns.key")}
+                </th>
                 <th className="w-28 px-2.5 py-2.5">{t("operators.columns.status")}</th>
-                <th className="w-20 px-2.5 py-2.5 text-right">{t("operators.columns.actions")}</th>
+                <th className="w-24 px-2.5 py-2.5 text-right">{t("operators.columns.actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  <td colSpan={10} className="px-4 py-8 text-center text-sm text-muted-foreground">
                     {t("operators.table.empty")}
                   </td>
                 </tr>
@@ -711,6 +1001,13 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 filteredRows.map((row) => {
                   const dirty = isRowDirty(row);
                   const configured = isRowConfigured(row);
+                  const conflictOps =
+                    row.key_keyboard_type !== null && row.key_position !== null
+                      ? (
+                          keyConflicts.get(`${row.key_keyboard_type}:${row.key_position}`) ?? []
+                        ).filter((id) => id !== row.operator_id)
+                      : [];
+                  const maxKeyPos = maxKeyPositionForType(row.key_keyboard_type ?? KTY_XS_STANDARD);
                   return (
                     <tr
                       key={row.operator_id}
@@ -822,6 +1119,77 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                         </select>
                       </td>
                       <td className="px-2.5 py-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            aria-label={`${t("operators.columns.key")} ${row.operator_id}`}
+                            value={row.key_keyboard_type ?? ""}
+                            onChange={(ev) => {
+                              const raw = ev.target.value;
+                              if (!raw) {
+                                updateDraft(row.operator_id, {
+                                  key_keyboard_type: null,
+                                  key_position: null,
+                                });
+                              } else {
+                                const kty = Number(raw);
+                                const maxPos = maxKeyPositionForType(kty);
+                                const nextPos =
+                                  row.key_position !== null
+                                    ? Math.min(row.key_position, maxPos)
+                                    : Math.min(row.operator_id, maxPos);
+                                updateDraft(row.operator_id, {
+                                  key_keyboard_type: kty,
+                                  key_position: nextPos,
+                                });
+                              }
+                            }}
+                            className={`${SELECT_COMPACT_CLASS} w-[88px] shrink-0`}
+                          >
+                            <option value="">{t("operators.table.keyNone")}</option>
+                            <option value={KTY_XS_STANDARD}>{t("operators.table.keyXs58")}</option>
+                            <option value={KTY_XS_TK}>{t("operators.table.keyXsTk")}</option>
+                          </select>
+                          {row.key_keyboard_type !== null && (
+                            <input
+                              type="number"
+                              min={1}
+                              max={maxKeyPos}
+                              value={row.key_position ?? ""}
+                              onChange={(ev) => {
+                                const raw = ev.target.value.trim();
+                                if (!raw) {
+                                  updateDraft(row.operator_id, { key_position: null });
+                                  return;
+                                }
+                                const parsed = Number.parseInt(raw, 10);
+                                if (Number.isFinite(parsed)) {
+                                  const clamped = Math.max(1, Math.min(maxKeyPos, parsed));
+                                  updateDraft(row.operator_id, { key_position: clamped });
+                                }
+                              }}
+                              placeholder={t("operators.table.keyPosPlaceholder", {
+                                max: maxKeyPos,
+                              })}
+                              className={`${INPUT_CLASS} w-16 px-2 py-1 text-xs font-mono tabular-nums ${
+                                conflictOps.length > 0
+                                  ? "border-amber-500 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                                  : ""
+                              }`}
+                            />
+                          )}
+                          {conflictOps.length > 0 && (
+                            <span
+                              title={t("operators.table.keyDuplicateTooltip", {
+                                others: conflictOps.map((id) => `#${id}`).join(", "),
+                              })}
+                              className="text-amber-600 dark:text-amber-400"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-1.5">
                         {dirty ? (
                           <Badge variant="warning" className="text-[11px]">
                             {t("operators.table.statusUnsaved")}
@@ -838,6 +1206,21 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                       </td>
                       <td className="px-2.5 py-1.5 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {row.key_position !== null && row.key_keyboard_type !== null && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title={t("operators.table.sendKeyTitle")}
+                              aria-label={t("operators.table.sendKeyTitle")}
+                              disabled={
+                                sendSingleKeyMutation.isPending ||
+                                (syncTargetScaleId === "all_branch" && branchScalesXs.length === 0)
+                              }
+                              onClick={() => sendSingleKeyMutation.mutate(row)}
+                            >
+                              <Keyboard className="h-3.5 w-3.5 text-primary" />
+                            </Button>
+                          )}
                           {dirty && (
                             <Button
                               size="sm"
@@ -864,6 +1247,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                                   security_level: 0,
                                   training_mode: false,
                                   logged_on: true,
+                                  key_keyboard_type: null,
+                                  key_position: null,
                                 })
                               }
                             >
@@ -880,6 +1265,81 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           </table>
         </div>
       </div>
+
+      <Dialog
+        open={showApplyDesignDialog}
+        onClose={() => setShowApplyDesignDialog(false)}
+        title={t("operators.applyDesign.title")}
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">{t("operators.applyDesign.description")}</p>
+
+          {compatibleDesigns.length === 0 ? (
+            <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+              {t("operators.applyDesign.noDesigns")}
+            </div>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("operators.applyDesign.selectLabel")}
+                </span>
+                <select
+                  value={selectedDesign?.id ?? ""}
+                  onChange={(ev) => setSelectedDesignId(ev.target.value)}
+                  className="rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+                >
+                  {compatibleDesigns.map((d) => {
+                    const kty =
+                      d.keyboardType || getKeyboardCapabilityProfile(d.capabilityId).keyboardType;
+                    return (
+                      <option key={d.id} value={d.id}>
+                        {d.name} (
+                        {kty === KTY_XS_TK
+                          ? t("operators.table.keyXsTk")
+                          : t("operators.table.keyXs58")}
+                        )
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+
+              {selectedDesignKty !== null && (
+                <p className="text-xs text-muted-foreground">
+                  {t("operators.applyDesign.matchingSummary", {
+                    matching: matchingKeysForSelectedDesign,
+                    total: assignedKeyRows.length,
+                    kty:
+                      selectedDesignKty === KTY_XS_TK
+                        ? t("operators.table.keyXsTk")
+                        : t("operators.table.keyXs58"),
+                  })}
+                </p>
+              )}
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowApplyDesignDialog(false)}
+              disabled={isApplyingDesign}
+            >
+              {t("operators.applyDesign.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void handleApplyToDesign()}
+              disabled={isApplyingDesign || !selectedDesign || matchingKeysForSelectedDesign === 0}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              {t("operators.applyDesign.apply")}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

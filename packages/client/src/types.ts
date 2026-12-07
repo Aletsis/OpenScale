@@ -49,6 +49,8 @@ export interface BranchOperator {
   security_level: number;
   training_mode: boolean;
   logged_on: boolean;
+  key_keyboard_type?: number | null;
+  key_position?: number | null;
   meta: SyncMetadata;
 }
 
@@ -84,6 +86,8 @@ export interface OperatorScaleSyncResult {
   scale_name: string;
   updated: number;
   failed: number;
+  keys_updated?: number;
+  keys_failed?: number;
   error: string | null;
   aborted_offline?: boolean;
 }

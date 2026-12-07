@@ -26,6 +26,7 @@ impl OperatorRepository {
             SELECT
                 id, store_id, branch_id, operator_id, payroll_number, name,
                 pin, security_level, training_mode, logged_on,
+                key_keyboard_type, key_position,
                 sync_version, updated_at, deleted_at
             FROM branch_operators
             WHERE store_id = ? AND branch_id = ? AND deleted_at IS NULL
@@ -49,8 +50,9 @@ impl OperatorRepository {
             INSERT INTO branch_operators (
                 id, store_id, branch_id, operator_id, payroll_number, name,
                 pin, security_level, training_mode, logged_on,
+                key_keyboard_type, key_position,
                 sync_version, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(branch_id, operator_id) DO UPDATE SET
                 payroll_number = excluded.payroll_number,
                 name = excluded.name,
@@ -58,6 +60,8 @@ impl OperatorRepository {
                 security_level = excluded.security_level,
                 training_mode = excluded.training_mode,
                 logged_on = excluded.logged_on,
+                key_keyboard_type = excluded.key_keyboard_type,
+                key_position = excluded.key_position,
                 sync_version = branch_operators.sync_version + 1,
                 updated_at = excluded.updated_at,
                 deleted_at = excluded.deleted_at
@@ -73,6 +77,8 @@ impl OperatorRepository {
         .bind(i64::from(op.security_level))
         .bind(i64::from(op.training_mode))
         .bind(i64::from(op.logged_on))
+        .bind(op.key_keyboard_type.map(i64::from))
+        .bind(op.key_position.map(i64::from))
         .bind(op.meta.sync_version)
         .bind(updated_at)
         .bind(deleted_at)
@@ -93,8 +99,9 @@ impl OperatorRepository {
                 INSERT INTO branch_operators (
                     id, store_id, branch_id, operator_id, payroll_number, name,
                     pin, security_level, training_mode, logged_on,
+                    key_keyboard_type, key_position,
                     sync_version, updated_at, deleted_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(branch_id, operator_id) DO UPDATE SET
                     payroll_number = excluded.payroll_number,
                     name = excluded.name,
@@ -102,6 +109,8 @@ impl OperatorRepository {
                     security_level = excluded.security_level,
                     training_mode = excluded.training_mode,
                     logged_on = excluded.logged_on,
+                    key_keyboard_type = excluded.key_keyboard_type,
+                    key_position = excluded.key_position,
                     sync_version = branch_operators.sync_version + 1,
                     updated_at = excluded.updated_at,
                     deleted_at = excluded.deleted_at
@@ -117,6 +126,8 @@ impl OperatorRepository {
             .bind(i64::from(op.security_level))
             .bind(i64::from(op.training_mode))
             .bind(i64::from(op.logged_on))
+            .bind(op.key_keyboard_type.map(i64::from))
+            .bind(op.key_position.map(i64::from))
             .bind(op.meta.sync_version)
             .bind(updated_at)
             .bind(deleted_at)
@@ -168,6 +179,8 @@ impl OperatorRepository {
                 security_level: op.security_level,
                 training_mode: op.training_mode,
                 logged_on: op.logged_on,
+                key_keyboard_type: op.key_keyboard_type,
+                key_position: op.key_position,
                 meta: SyncMetadata {
                     store_id,
                     sync_version: 1,
@@ -188,8 +201,27 @@ fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, Stora
     let sec_level: i64 = row.try_get("security_level")?;
     let training_mode_i: i64 = row.try_get("training_mode")?;
     let logged_on_i: i64 = row.try_get("logged_on")?;
+    let key_keyboard_type_i: Option<i64> = row.try_get("key_keyboard_type")?;
+    let key_position_i: Option<i64> = row.try_get("key_position")?;
     let updated_at_str: String = row.try_get("updated_at")?;
     let deleted_at_str: Option<String> = row.try_get("deleted_at")?;
+
+    let key_keyboard_type = key_keyboard_type_i
+        .map(|v| {
+            u8::try_from(v).map_err(|_| StorageError::InvalidEnumValue {
+                column: "key_keyboard_type",
+                value: v.to_string(),
+            })
+        })
+        .transpose()?;
+    let key_position = key_position_i
+        .map(|v| {
+            u16::try_from(v).map_err(|_| StorageError::InvalidEnumValue {
+                column: "key_position",
+                value: v.to_string(),
+            })
+        })
+        .transpose()?;
 
     Ok(BranchOperator {
         id: Uuid::parse_str(&id_str)?,
@@ -207,6 +239,8 @@ fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, Stora
         })?,
         training_mode: training_mode_i != 0,
         logged_on: logged_on_i != 0,
+        key_keyboard_type,
+        key_position,
         meta: SyncMetadata {
             store_id: Uuid::parse_str(&store_id_str)?,
             sync_version: row.try_get("sync_version")?,
@@ -253,6 +287,8 @@ mod tests {
             security_level: 9,
             training_mode: false,
             logged_on: true,
+            key_keyboard_type: Some(54),
+            key_position: Some(12),
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         };
         op_repo.upsert(&op1).await.unwrap();
@@ -268,6 +304,8 @@ mod tests {
         assert_eq!(list[0].security_level, 9);
         assert!(!list[0].training_mode);
         assert!(list[0].logged_on);
+        assert_eq!(list[0].key_keyboard_type, Some(54));
+        assert_eq!(list[0].key_position, Some(12));
 
         // Upsert same (branch_id, operator_id) updates in place
         let mut op1_updated = op1.clone();
@@ -277,6 +315,8 @@ mod tests {
         op1_updated.security_level = 5;
         op1_updated.training_mode = true;
         op1_updated.logged_on = false;
+        op1_updated.key_keyboard_type = Some(55);
+        op1_updated.key_position = Some(72);
         op_repo.upsert(&op1_updated).await.unwrap();
         let list2 = op_repo
             .list_by_branch(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID)
@@ -288,6 +328,8 @@ mod tests {
         assert_eq!(list2[0].security_level, 5);
         assert!(list2[0].training_mode);
         assert!(!list2[0].logged_on);
+        assert_eq!(list2[0].key_keyboard_type, Some(55));
+        assert_eq!(list2[0].key_position, Some(72));
         assert_eq!(list2[0].meta.sync_version, 2);
 
         // Copy to branch2
@@ -307,6 +349,8 @@ mod tests {
         assert_eq!(list_b2[0].security_level, 5);
         assert!(list_b2[0].training_mode);
         assert!(!list_b2[0].logged_on);
+        assert_eq!(list_b2[0].key_keyboard_type, Some(55));
+        assert_eq!(list_b2[0].key_position, Some(72));
 
         // Delete
         assert!(

@@ -738,6 +738,8 @@ async fn service_operators_crud_import_and_sync_branches() {
         security_level: 0,
         training_mode: false,
         logged_on: true,
+        key_keyboard_type: None,
+        key_position: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert!(app.upsert_branch_operator(bad_op.clone()).await.is_err());
@@ -750,10 +752,20 @@ async fn service_operators_crud_import_and_sync_branches() {
     bad_pin_op.operator_id = 10;
     bad_pin_op.pin = "12345678".to_string();
     assert!(app.upsert_branch_operator(bad_pin_op).await.is_err());
-    let mut bad_sec_op = bad_op;
+    let mut bad_sec_op = bad_op.clone();
     bad_sec_op.operator_id = 10;
     bad_sec_op.security_level = 10;
     assert!(app.upsert_branch_operator(bad_sec_op).await.is_err());
+    let mut bad_kty_op = bad_op.clone();
+    bad_kty_op.operator_id = 10;
+    bad_kty_op.key_keyboard_type = Some(99);
+    bad_kty_op.key_position = Some(1);
+    assert!(app.upsert_branch_operator(bad_kty_op).await.is_err());
+    let mut bad_kp_op = bad_op;
+    bad_kp_op.operator_id = 10;
+    bad_kp_op.key_keyboard_type = Some(54);
+    bad_kp_op.key_position = Some(59);
+    assert!(app.upsert_branch_operator(bad_kp_op).await.is_err());
 
     // Valid CRUD + batch + copy + delete
     let op1 = BranchOperator {
@@ -766,6 +778,8 @@ async fn service_operators_crud_import_and_sync_branches() {
         security_level: 9,
         training_mode: false,
         logged_on: true,
+        key_keyboard_type: Some(54),
+        key_position: Some(12),
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     let saved = app.upsert_branch_operator(op1).await.unwrap();
@@ -773,6 +787,8 @@ async fn service_operators_crud_import_and_sync_branches() {
     assert_eq!(saved.name, "Ana");
     assert_eq!(saved.pin, "4296");
     assert_eq!(saved.security_level, 9);
+    assert_eq!(saved.key_keyboard_type, Some(54));
+    assert_eq!(saved.key_position, Some(12));
 
     let op2 = BranchOperator {
         id: new_id(),
@@ -784,6 +800,8 @@ async fn service_operators_crud_import_and_sync_branches() {
         security_level: 0,
         training_mode: false,
         logged_on: true,
+        key_keyboard_type: None,
+        key_position: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     assert_eq!(
@@ -930,6 +948,7 @@ async fn service_operators_crud_import_and_sync_branches() {
             ]),
             Some(vec![1, 2, 3]),
             false,
+            false,
         )
         .await
         .unwrap();
@@ -963,7 +982,7 @@ async fn service_operators_crud_import_and_sync_branches() {
 
     // Also test only_configured = true and None scale_ids
     let rep2 = app
-        .sync_branch_operators(b1.id, Some(vec![xs_ok.id]), None, true)
+        .sync_branch_operators(b1.id, Some(vec![xs_ok.id]), None, true, false)
         .await
         .unwrap();
     assert_eq!(rep2.scale_results[0].updated, 3);

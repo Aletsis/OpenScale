@@ -439,6 +439,12 @@ mod tests {
                         store.remove(&(did, plu));
                         send_response(&mut socket, "0", &[]).await;
                     }
+                    ("DKYB", "WRITE") => {
+                        assert!(payload.contains_key("KID"));
+                        assert!(payload.contains_key("CLOB"));
+                        assert!(payload.contains_key("CLOBFILE"));
+                        send_response(&mut socket, "0", &[]).await;
+                    }
                     _ => send_response(&mut socket, "1", &[]).await,
                 }
             }
@@ -504,6 +510,37 @@ mod tests {
         assert_eq!(updated.price_2, MoneyCents(4600));
         assert_eq!(updated.button_text.as_deref(), Some("Pollo"));
         assert_eq!(updated.tare_grams, Some(20));
+
+        let kb_payload = KeyboardDeployPayload {
+            design_id: "d1".to_string(),
+            design_name: "Test".to_string(),
+            menu_id: 2,
+            keyboard_type: 54,
+            xml: "<keyboard/>".to_string(),
+            keys: vec![
+                openscale_domain::KeyboardKeyProgram {
+                    keyboard_id: 2,
+                    keyboard_type: 54,
+                    key_position: 1,
+                    operation_id: 300,
+                    xs_scale_code: None,
+                    reference1: 1,
+                    reference2: 100,
+                    active: true,
+                },
+                openscale_domain::KeyboardKeyProgram {
+                    keyboard_id: 2,
+                    keyboard_type: 54,
+                    key_position: 2,
+                    operation_id: 300,
+                    xs_scale_code: None,
+                    reference1: 1,
+                    reference2: 101,
+                    active: true,
+                },
+            ],
+        };
+        assert_eq!(driver.upload_keyboard_design(&kb_payload).await.unwrap(), 2);
 
         driver.delete_plu(key).await.unwrap();
         assert!(driver.read_plu(key).await.unwrap().is_none());

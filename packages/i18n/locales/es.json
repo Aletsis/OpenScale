@@ -933,9 +933,11 @@
       "allBranch": "Todas las XS de {{branch}} ({{count}})",
       "thisBranch": "esta sucursal",
       "onlyConfigured": "Enviar solo configurados (no resetear vacíos)",
+      "includeKeys": "Incluir teclas asignadas ({{count}})",
       "sending": "Enviando...",
       "sendButton": "Enviar a básculas",
       "okCount": "{{updated}} OK",
+      "keysOkPart": " · {{keys}} tecla(s)",
       "failedPart": " · {{failed}} error(es)"
     },
     "import": {
@@ -968,6 +970,8 @@
       "saleModeTooltip": "Venta normal acumula ventas reales; Aprendizaje permite practicar sin afectar totales",
       "session": "Sesión",
       "sessionTooltip": "Estado de sesión del operador en la báscula (Entra en sistema / Abandona sistema)",
+      "key": "Tecla",
+      "keyTooltip": "Tecla física asignada al operador en teclado XS estándar (1–58) o XS TK (1–104)",
       "status": "Estado",
       "actions": "Acciones"
     },
@@ -986,7 +990,24 @@
       "statusConfigured": "Configurado",
       "statusUnassigned": "Sin asignar",
       "saveRowTitle": "Guardar este operador",
-      "resetRowTitle": "Restablecer operador a valores por defecto"
+      "resetRowTitle": "Restablecer operador a valores por defecto",
+      "sendKeyTitle": "Enviar solo la tecla de este operador a las básculas seleccionadas",
+      "keyNone": "Sin tecla",
+      "keyXs58": "XS 58",
+      "keyXsTk": "XS TK",
+      "keyPosPlaceholder": "1–{{max}}",
+      "keyDuplicateTooltip": "Esta tecla también está asignada al operador {{others}}"
+    },
+    "applyDesign": {
+      "button": "Aplicar a diseño",
+      "title": "Aplicar teclas de operadores a un diseño de teclado",
+      "description": "Asigna las teclas configuradas en esta sucursal (Op. 302) dentro de uno de tus diseños guardados del Diseñador de Teclados.",
+      "selectLabel": "Diseño de teclado guardado",
+      "noDesigns": "No hay diseños XS 58 o XS TK guardados. Crea uno en el Diseñador de Teclados primero.",
+      "matchingSummary": "{{matching}} de {{total}} tecla(s) de operador coinciden con este diseño ({{kty}}).",
+      "cancel": "Cancelar",
+      "apply": "Aplicar al diseño",
+      "applied": "Se aplicaron {{applied}} tecla(s) de operador al diseño «{{name}}»."
     },
     "messages": {
       "saved": "Se guardaron {{count}} operador(es) en la sucursal.",
@@ -997,7 +1018,10 @@
       "selectBranch": "Selecciona una sucursal.",
       "noXsScales": "No hay básculas XS asignadas a esta sucursal.",
       "syncSuccess": "Operadores enviados a {{scales}} báscula(s) XS ({{updated}} registros actualizados).",
-      "syncPartialError": "Envío completado con errores: {{updated}} actualizados, {{failed}} con error."
+      "syncSuccessWithKeys": "Operadores enviados a {{scales}} báscula(s) XS ({{updated}} registros y {{keys}} teclas actualizadas).",
+      "syncPartialError": "Envío completado con errores: {{updated}} actualizados, {{failed}} con error.",
+      "keySent": "Tecla {{key}} (Op. {{op}}) enviada a {{scales}} báscula(s) XS.",
+      "keySendPartialError": "Tecla {{key}} (Op. {{op}}) enviada con errores: {{succeeded}} OK, {{failed}} con error."
     }
   },
   "masterTables": {

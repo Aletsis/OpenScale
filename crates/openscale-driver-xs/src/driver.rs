@@ -38,10 +38,10 @@ use crate::protocol::{
     CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO,
     CVN_AUDIT_CONFIG, CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES,
     CVN_KEY_PROGRAM, CVN_LABEL_FORMATS, CVN_MACHINE_PARAMETERS, CVN_MACHNETCONFIG, CVN_MEDIA,
-    CVN_NETWORK_PARAMETERS, CVN_OPERATORS, CVN_PLU_RECORD, CVN_PLU_TOTALS,
-    CVN_SCALE_REPORT_HEADER, CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES, CVN_TOTALS_BASIC,
-    CVN_VERSION_DETAILS, HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND,
-    STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
+    CVN_NETWORK_PARAMETERS, CVN_OPERATORS, CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_SCALE_REPORT_HEADER,
+    CVN_STORED_TARE, CVN_STORED_TEXT, CVN_TAX_RATES, CVN_TOTALS_BASIC, CVN_VERSION_DETAILS,
+    HEADER_LEN, MAX_DATA_BLOCK_SIZE, STATUS_NO_TOTALS_FOUND, STATUS_PLU_LAST_PLU,
+    STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, XS_DATA_PORT,
 };
 use crate::sales::{
     decode_dept_totals, decode_grand_totals, decode_group_totals, decode_mach_totals,
@@ -1792,6 +1792,14 @@ mod tests {
                             (STATUS_NO_TOTALS_FOUND, vec![])
                         }
                     }
+                    (CMD_KEY_PROGRAM, ACTION_UPDATE) => {
+                        if payload.len() == 56 && u16::from_be_bytes([payload[5], payload[6]]) == 99
+                        {
+                            (-1117, vec![])
+                        } else {
+                            (STATUS_SUCCESS, vec![])
+                        }
+                    }
                     _ => (-1117, vec![]),
                 };
 
@@ -1988,6 +1996,63 @@ mod tests {
         assert_eq!(all_ops.len(), 99);
         assert_eq!(all_ops[0].scale_name, "10452");
         assert_eq!(all_ops[98].operator_id, 99);
+
+        // Keyboard design upload (CMD=68, CVN=8000)
+        let kb_payload = KeyboardDeployPayload {
+            design_id: "d1".to_string(),
+            design_name: "Test".to_string(),
+            menu_id: 1,
+            keyboard_type: 54,
+            xml: String::new(),
+            keys: vec![
+                openscale_domain::KeyboardKeyProgram {
+                    keyboard_id: 1,
+                    keyboard_type: 54,
+                    key_position: 1,
+                    operation_id: 300,
+                    xs_scale_code: None,
+                    reference1: 1,
+                    reference2: 100,
+                    active: true,
+                },
+                openscale_domain::KeyboardKeyProgram {
+                    keyboard_id: 1,
+                    keyboard_type: 54,
+                    key_position: 2,
+                    operation_id: 301,
+                    xs_scale_code: None,
+                    reference1: 2,
+                    reference2: 0,
+                    active: true,
+                },
+            ],
+        };
+        assert_eq!(driver.upload_keyboard_design(&kb_payload).await.unwrap(), 2);
+
+        let err_kb_payload = KeyboardDeployPayload {
+            design_id: "d2".to_string(),
+            design_name: "Err".to_string(),
+            menu_id: 1,
+            keyboard_type: 55,
+            xml: String::new(),
+            keys: vec![openscale_domain::KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: 55,
+                key_position: 99,
+                operation_id: 300,
+                xs_scale_code: None,
+                reference1: 1,
+                reference2: 100,
+                active: true,
+            }],
+        };
+        assert!(matches!(
+            driver.upload_keyboard_design(&err_kb_payload).await,
+            Err(DriverError::Protocol {
+                code: Some(-1117),
+                ..
+            })
+        ));
 
         driver.disconnect().await.unwrap();
     }

@@ -3251,3 +3251,80 @@ export function filterScalesForKeyboardTarget(
     }
   }
 }
+
+export interface OperatorKeyAssignmentInput {
+  operatorId: number;
+  keyboardType: number;
+  keyPosition: number;
+  label?: string;
+}
+
+export interface ApplyOperatorKeysResult {
+  design: KeyboardDesignModel;
+  appliedCount: number;
+  skippedCount: number;
+}
+
+/**
+ * Applies operator key assignments (Operation 302) onto a saved `KeyboardDesignModel`'s
+ * primary keyboard when `assignment.keyboardType` matches the design's `keyboardType`.
+ */
+export function applyOperatorKeysToDesign(
+  design: KeyboardDesignModel,
+  assignments: readonly OperatorKeyAssignmentInput[],
+): ApplyOperatorKeysResult {
+  const capability = getKeyboardCapabilityProfile(design.capabilityId);
+  const designKty = design.keyboardType || capability.keyboardType;
+  const primary = design.keyboards[0];
+  if (!primary) {
+    return { design, appliedCount: 0, skippedCount: assignments.length };
+  }
+
+  const absorbedIds = new Set(primary.keys.flatMap((k) => k.contains));
+  const byPos = new Map<number, OperatorKeyAssignmentInput>();
+  let skippedCount = 0;
+
+  for (const a of assignments) {
+    if (a.keyboardType !== designKty) {
+      skippedCount += 1;
+      continue;
+    }
+    if (absorbedIds.has(a.keyPosition)) {
+      skippedCount += 1;
+      continue;
+    }
+    byPos.set(a.keyPosition, a);
+  }
+
+  if (byPos.size === 0) {
+    return { design, appliedCount: 0, skippedCount };
+  }
+
+  let appliedCount = 0;
+  const matchedPositions = new Set<number>();
+  const nextKeys = primary.keys.map((k) => {
+    const a = byPos.get(k.id);
+    if (!a) return k;
+    matchedPositions.add(k.id);
+    appliedCount += 1;
+    const label = a.label?.trim() || `Op. ${a.operatorId}`;
+    return {
+      ...k,
+      operationId: 302,
+      reference1: a.operatorId,
+      reference2: 0,
+      mainText: label,
+      enabled: true,
+    };
+  });
+
+  skippedCount += byPos.size - matchedPositions.size;
+
+  const nextDesign: KeyboardDesignModel = {
+    ...design,
+    updatedAt: new Date().toISOString(),
+    keyboards: [{ ...primary, keys: nextKeys }, ...design.keyboards.slice(1)],
+  };
+
+  return { design: nextDesign, appliedCount, skippedCount };
+}

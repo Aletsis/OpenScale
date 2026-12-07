@@ -8,6 +8,7 @@ import {
   type KeyboardPageModel,
   addKeyboardColumn,
   addKeyboardRow,
+  applyOperatorKeysToDesign,
   applyStylePreset,
   argbIntToHex,
   assignSubMenuToKey,
@@ -561,5 +562,25 @@ describe("keyboard-designer", () => {
         scale_ids: ["s4", "s2", "s4", "missing"],
       }).map((s) => s.id),
     ).toEqual(["s4", "s2"]);
+  });
+
+  it("applies operator key assignments onto matching keyboard design", () => {
+    const design = createKeyboardDesign("xs_9100_58key", "XS 58", 1);
+    const res = applyOperatorKeysToDesign(design, [
+      { operatorId: 3, keyboardType: 54, keyPosition: 5, label: "Ana" },
+      { operatorId: 7, keyboardType: 54, keyPosition: 12 },
+      { operatorId: 9, keyboardType: 55, keyPosition: 72, label: "TK Only" },
+    ]);
+
+    expect(res.appliedCount).toBe(2);
+    expect(res.skippedCount).toBe(1);
+    const k5 = res.design.keyboards[0]?.keys.find((k) => k.id === 5);
+    const k12 = res.design.keyboards[0]?.keys.find((k) => k.id === 12);
+    expect(k5?.operationId).toBe(302);
+    expect(k5?.reference1).toBe(3);
+    expect(k5?.mainText).toBe("Ana");
+    expect(k12?.operationId).toBe(302);
+    expect(k12?.reference1).toBe(7);
+    expect(k12?.mainText).toBe("Op. 7");
   });
 });

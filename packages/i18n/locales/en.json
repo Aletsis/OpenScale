@@ -933,9 +933,11 @@
       "allBranch": "All XS in {{branch}} ({{count}})",
       "thisBranch": "this branch",
       "onlyConfigured": "Send configured only (do not reset empty slots)",
+      "includeKeys": "Include assigned keys ({{count}})",
       "sending": "Sending...",
       "sendButton": "Send to scales",
       "okCount": "{{updated}} OK",
+      "keysOkPart": " · {{keys}} key(s)",
       "failedPart": " · {{failed}} error(s)"
     },
     "import": {
@@ -968,6 +970,8 @@
       "saleModeTooltip": "Normal sale records real sales; Training allows practice without affecting totals",
       "session": "Session",
       "sessionTooltip": "Operator session status on the scale (Signed on / Signed off)",
+      "key": "Key",
+      "keyTooltip": "Physical key assigned to the operator on XS standard (1–58) or XS TK (1–104) keyboard",
       "status": "Status",
       "actions": "Actions"
     },
@@ -986,7 +990,24 @@
       "statusConfigured": "Configured",
       "statusUnassigned": "Unassigned",
       "saveRowTitle": "Save this operator",
-      "resetRowTitle": "Reset operator to default values"
+      "resetRowTitle": "Reset operator to default values",
+      "sendKeyTitle": "Send only this operator's key to the selected scales",
+      "keyNone": "No key",
+      "keyXs58": "XS 58",
+      "keyXsTk": "XS TK",
+      "keyPosPlaceholder": "1–{{max}}",
+      "keyDuplicateTooltip": "This key is also assigned to operator(s) {{others}}"
+    },
+    "applyDesign": {
+      "button": "Apply to design",
+      "title": "Apply operator keys to a keyboard design",
+      "description": "Assigns the operator keys configured in this branch (Op. 302) into one of your saved Keyboard Designer layouts.",
+      "selectLabel": "Saved keyboard design",
+      "noDesigns": "No saved XS 58 or XS TK designs found. Create one in the Keyboard Designer first.",
+      "matchingSummary": "{{matching}} of {{total}} operator key(s) match this design ({{kty}}).",
+      "cancel": "Cancel",
+      "apply": "Apply to design",
+      "applied": "Applied {{applied}} operator key(s) to design “{{name}}”."
     },
     "messages": {
       "saved": "Saved {{count}} operator(s) in the branch.",
@@ -997,7 +1018,10 @@
       "selectBranch": "Select a branch.",
       "noXsScales": "No XS scales assigned to this branch.",
       "syncSuccess": "Operators sent to {{scales}} XS scale(s) ({{updated}} record(s) updated).",
-      "syncPartialError": "Push completed with errors: {{updated}} updated, {{failed}} failed."
+      "syncSuccessWithKeys": "Operators sent to {{scales}} XS scale(s) ({{updated}} record(s) and {{keys}} key(s) updated).",
+      "syncPartialError": "Push completed with errors: {{updated}} updated, {{failed}} failed.",
+      "keySent": "Key {{key}} (Op. {{op}}) sent to {{scales}} XS scale(s).",
+      "keySendPartialError": "Key {{key}} (Op. {{op}}) sent with errors: {{succeeded}} OK, {{failed}} failed."
     }
   },
   "masterTables": {

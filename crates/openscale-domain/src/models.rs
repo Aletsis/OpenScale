@@ -125,6 +125,12 @@ pub struct BranchOperator {
     pub training_mode: bool,
     #[serde(default = "default_operator_logged_on")]
     pub logged_on: bool,
+    /// Optional MXBusiness keyboard type (`54` = XS 58-key standard, `55` = XS TK 104-key).
+    #[serde(default)]
+    pub key_keyboard_type: Option<u8>,
+    /// Optional 1-based physical key position (`1..=58` for XS standard, `1..=104` for XS TK).
+    #[serde(default)]
+    pub key_position: Option<u16>,
     pub meta: SyncMetadata,
 }
 
@@ -658,10 +664,19 @@ pub struct KeyboardDeployPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum KeyboardDeployTarget {
-    Branch { branch_id: Uuid },
-    Department { department_id: Uuid },
-    BranchDepartment { branch_id: Uuid, department_id: Uuid },
-    Individual { scale_ids: Vec<Uuid> },
+    Branch {
+        branch_id: Uuid,
+    },
+    Department {
+        department_id: Uuid,
+    },
+    BranchDepartment {
+        branch_id: Uuid,
+        department_id: Uuid,
+    },
+    Individual {
+        scale_ids: Vec<Uuid>,
+    },
 }
 
 /// Per-scale result of deploying a keyboard design.

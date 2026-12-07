@@ -49,7 +49,10 @@ enum ScaleCommand {
     UpsertBarcodeFormat(BarcodeFormat, oneshot::Sender<Result<(), DriverError>>),
     SetDefaultBarcodeFormat(u16, oneshot::Sender<Result<(), DriverError>>),
     UpsertLabelFormat(LabelFormat, oneshot::Sender<Result<(), DriverError>>),
-    UploadKeyboardDesign(KeyboardDeployPayload, oneshot::Sender<Result<usize, DriverError>>),
+    UploadKeyboardDesign(
+        KeyboardDeployPayload,
+        oneshot::Sender<Result<usize, DriverError>>,
+    ),
     ListDepartments(oneshot::Sender<Result<Vec<Department>, DriverError>>),
     ListTares(oneshot::Sender<Result<Vec<Tare>, DriverError>>),
     ListTaxRates(oneshot::Sender<Result<Vec<TaxRate>, DriverError>>),
