@@ -163,6 +163,72 @@ export interface DriverCapabilities {
   tare_mode: TareMode;
 }
 
+export interface PluExtended {
+  // Principal (Main)
+  info_voucher_id: number;
+
+  // Código de barras (Barcoding)
+  barcode_enabled: boolean;
+  sales_only: boolean;
+
+  // Medio (Media)
+  logo_media_id: number;
+  logo_enabled: boolean;
+  logo_type: number;
+  logo_promo_mode: number;
+
+  // Fijación de precio (Pricing)
+  price_base: number;
+  item_count: number;
+  open_plu: boolean;
+  cost_price: number;
+  margin_basis_points: number;
+
+  // Trazabilidad (Traceability)
+  traceable: boolean;
+  trace_linked: boolean;
+  trace_scheme_id: number;
+  trace_mode: number;
+  gtin: string | null;
+
+  // Cantidad (Weighing)
+  nominal_weight: number;
+  nominal_volume: number;
+  proportional_tare: number;
+  container_tare_type: number;
+
+  // Texto de etiquetas (Label Text)
+  message_id_1: number;
+  message_id_2: number;
+
+  // Nutrición (Nutrition)
+  label_format_type_control: number;
+  nutritional_label_format_id: number;
+
+  // Promociones (Promotions)
+  promo_enabled: boolean;
+  promo_type: number;
+  promo_discount_type: number;
+  promo_discount_percent: number;
+  promo_discount_amount: number;
+  promo_break_price_1: number;
+  promo_break_price_2: number;
+  promo_weight_break_1: number;
+  promo_weight_break_2: number;
+  promo_item_break_1: number;
+  promo_item_break_2: number;
+  promo_items_free: number;
+  promo_weight_free: number;
+  promo_voucher_id: number;
+  promo_voucher_amount: number;
+  promo_time_period_id: number;
+  promo_message_id: number;
+  promo_print_message: number;
+  promo_item_qty_limit: number;
+  promo_weight_qty_limit: number;
+  promo_tx_limit: number;
+}
+
 export interface Plu {
   id: string;
   key: PluKey;
@@ -186,6 +252,7 @@ export interface Plu {
   tax_rate_id_1: number;
   tax_rate_id_2: number;
   text_areas: string[];
+  extended?: PluExtended;
   delta_hash: string;
   meta: SyncMetadata;
 }

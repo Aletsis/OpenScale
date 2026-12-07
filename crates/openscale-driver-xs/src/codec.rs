@@ -1,6 +1,6 @@
 use bytes::{BufMut, BytesMut};
 use openscale_domain::types::new_id;
-use openscale_domain::{MoneyCents, Plu, PluKey, ProductType, SyncMetadata};
+use openscale_domain::{MoneyCents, Plu, PluExtended, PluKey, ProductType, SyncMetadata};
 use openscale_driver::{DriverError, ScaleDateTime};
 use uuid::Uuid;
 
@@ -121,24 +121,73 @@ pub fn encode_plu_write(
     let key_bytes = plu.key.to_xs_bytes()?;
     let search_hdr = encode_plu_search_header(plu.key, plu.key, ean_num, 0, true)?;
 
+    let ext = &plu.extended;
     let mut rec = [0u8; PLU_FIXED_REC_LEN];
     rec[0x00..0x08].copy_from_slice(&key_bytes);
+    rec[0x08..0x0A].copy_from_slice(&ext.proportional_tare.min(9999).to_be_bytes());
+    let nominal_val = if plu.product_type == ProductType::ByVolume {
+        ext.nominal_volume.min(65000)
+    } else {
+        ext.nominal_weight.min(9999)
+    };
+    rec[0x0A..0x0C].copy_from_slice(&nominal_val.to_be_bytes());
     rec[0x0C] = u8::try_from(plu.group_id).unwrap_or(0);
-    rec[0x0D..0x11].copy_from_slice(&plu.price_1.as_u32()?.to_be_bytes());
-    rec[0x11] = 1; // PMN default = 1
+    let wire_p1 = if ext.open_plu {
+        0
+    } else {
+        plu.price_1.as_u32()?
+    };
+    rec[0x0D..0x11].copy_from_slice(&wire_p1.to_be_bytes());
+    rec[0x11] = ext.item_count.clamp(1, 99); // PMN (1..=99, default 1)
     rec[0x12..0x16].copy_from_slice(&plu.price_2.as_u32()?.to_be_bytes());
     rec[0x16..0x1A].copy_from_slice(&plu.price_3.as_u32()?.to_be_bytes());
     rec[0x1A] = plu.tare_id.and_then(|v| u8::try_from(v).ok()).unwrap_or(0);
-    rec[0x1B] = u8::try_from(plu.label_format_id).unwrap_or(0);
+    rec[0x1B] = if (1..=4).contains(&ext.label_format_type_control) {
+        99 + ext.label_format_type_control // 100..=103 for LFTC 1..=4
+    } else {
+        u8::try_from(plu.label_format_id).unwrap_or(0)
+    };
     rec[0x1C..0x24].copy_from_slice(&ean_num.to_be_bytes());
+    rec[0x24] = ext.message_id_1.min(99);
+    rec[0x25] = ext.message_id_2.min(99);
     rec[0x26..0x28].copy_from_slice(&plu.date_offset_1.to_be_bytes());
     rec[0x28] = plu.date_print_control_1;
     rec[0x29..0x2B].copy_from_slice(&plu.date_offset_2.to_be_bytes());
     rec[0x2B] = plu.date_print_control_2;
     rec[0x2D] = ((plu.tax_rate_id_1 & 0x0F) << 4) | (plu.tax_rate_id_2 & 0x0F);
-    rec[0x2F] = 0x02; // Normal: BPC=0 (print barcode), SOPLU=0, PMD=1
+    rec[0x2E] = (ext.promo_message_id.min(99) << 1) | (ext.promo_print_message & 0x01);
+    let mut flags_2f: u8 = 0;
+    if ext.price_base == 4 || ext.price_base == 10 {
+        flags_2f |= 0x01;
+    }
+    if ext.barcode_enabled {
+        flags_2f |= if ext.sales_only { 0x04 } else { 0x02 };
+    }
+    rec[0x2F] = flags_2f;
+    let mut trace_flags: u8 = 0;
+    if ext.traceable {
+        trace_flags |= 0x80;
+        if ext.trace_linked {
+            trace_flags |= 0x40;
+        }
+        if ext.trace_mode != 0 {
+            trace_flags |= 0x20;
+        }
+    }
+    rec[0x30] = trace_flags;
     rec[0x32..0x34].copy_from_slice(&0xFFFFu16.to_be_bytes()); // Trace/Promo Ref default
-    rec[0x40] = 1; // TSID default = 1
+    if !ext.logo_enabled {
+        rec[0x34] = 0;
+        rec[0x35] = 0;
+    } else if ext.logo_type == 0 {
+        rec[0x34] = 1;
+        rec[0x35] = 0;
+    } else {
+        rec[0x34] = if ext.logo_promo_mode != 0 { 3 } else { 2 };
+        rec[0x35] = ext.logo_media_id.min(99);
+    }
+    rec[0x3F] = ext.info_voucher_id.min(99);
+    rec[0x40] = ext.trace_scheme_id.clamp(1, 9);
     rec[0x41] = u8::try_from(plu.barcode_format_id).unwrap_or(0);
     rec[0x46] = product_type_to_xs_byte(plu.product_type);
     if let Some(flags) = preserved_internal_flags {
@@ -204,12 +253,69 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
 
     let strings = decode_cp1252_cstrs(&payload[PLU_MIN_PAYLOAD_LEN..]);
     let description = strings.first().cloned().unwrap_or_default();
-    let mut text_areas = Vec::new();
-    for s in strings.iter().skip(1).take(6) {
-        if !s.is_empty() {
-            text_areas.push(s.clone());
-        }
+    let mut text_areas: Vec<String> = strings.iter().skip(1).take(6).cloned().collect();
+    while text_areas.last().is_some_and(|s| s.is_empty()) {
+        text_areas.pop();
     }
+
+    let product_type = xs_byte_to_product_type(rec[0x46]);
+    let proportional_tare = u16::from_be_bytes([rec[0x08], rec[0x09]]);
+    let nominal_raw = u16::from_be_bytes([rec[0x0A], rec[0x0B]]);
+    let (nominal_weight, nominal_volume) = if product_type == ProductType::ByVolume {
+        (0, nominal_raw)
+    } else {
+        (nominal_raw, 0)
+    };
+    let (label_format_id, label_format_type_control, nutritional_label_format_id) =
+        if (100..=103).contains(&rec[0x1B]) {
+            (0u16, rec[0x1B] - 99, rec[0x1B])
+        } else {
+            (u16::from(rec[0x1B]), 0u8, 100u8)
+        };
+    let flags_2f = rec[0x2F];
+    let price_base = if (flags_2f & 0x01) != 0 { 10 } else { 1 };
+    let barcode_enabled = (flags_2f & 0x06) != 0;
+    let sales_only = (flags_2f & 0x04) != 0;
+    let trace_flags = rec[0x30];
+    let traceable = (trace_flags & 0x80) != 0;
+    let trace_linked = traceable && (trace_flags & 0x40) != 0;
+    let trace_mode = if traceable && (trace_flags & 0x20) != 0 {
+        1
+    } else {
+        0
+    };
+    let (logo_enabled, logo_type, logo_promo_mode, logo_media_id) = match rec[0x34] {
+        1 => (true, 0, 0, 0),
+        2 => (true, 1, 0, rec[0x35]),
+        3 => (true, 1, 1, rec[0x35]),
+        _ => (false, 0, 0, 0),
+    };
+    let extended = PluExtended {
+        info_voucher_id: rec[0x3F],
+        barcode_enabled,
+        sales_only,
+        logo_media_id,
+        logo_enabled,
+        logo_type,
+        logo_promo_mode,
+        price_base,
+        item_count: rec[0x11].clamp(1, 99),
+        open_plu: false,
+        traceable,
+        trace_linked,
+        trace_scheme_id: rec[0x40].clamp(1, 9),
+        trace_mode,
+        nominal_weight,
+        nominal_volume,
+        proportional_tare,
+        message_id_1: rec[0x24],
+        message_id_2: rec[0x25],
+        label_format_type_control,
+        nutritional_label_format_id,
+        promo_message_id: rec[0x2E] >> 1,
+        promo_print_message: rec[0x2E] & 0x01,
+        ..PluExtended::default()
+    };
 
     let mut plu = Plu {
         id: new_id(),
@@ -219,12 +325,12 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
         price_1,
         price_2,
         price_3,
-        product_type: xs_byte_to_product_type(rec[0x46]),
+        product_type,
         ean,
         sku: None,
         group_id: u32::from(rec[0x0C]),
         barcode_format_id: u16::from(rec[0x41]),
-        label_format_id: u16::from(rec[0x1B]),
+        label_format_id,
         tare_id: Some(u16::from(rec[0x1A])),
         tare_grams: None,
         date_offset_1: u16::from_be_bytes([rec[0x26], rec[0x27]]),
@@ -234,6 +340,7 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
         tax_rate_id_1,
         tax_rate_id_2,
         text_areas,
+        extended,
         delta_hash: String::new(),
         meta: SyncMetadata::new(store_id),
     };
@@ -383,6 +490,28 @@ mod tests {
             tax_rate_id_1: 1,
             tax_rate_id_2: 2,
             text_areas: vec!["Pollo marinado".to_string(), "Mantener en frío".to_string()],
+            extended: PluExtended {
+                info_voucher_id: 5,
+                barcode_enabled: true,
+                sales_only: true,
+                logo_media_id: 7,
+                logo_enabled: true,
+                logo_type: 1,
+                logo_promo_mode: 1,
+                price_base: 10,
+                item_count: 3,
+                traceable: true,
+                trace_linked: true,
+                trace_scheme_id: 4,
+                trace_mode: 1,
+                nominal_weight: 500,
+                proportional_tare: 250,
+                message_id_1: 11,
+                message_id_2: 12,
+                promo_message_id: 6,
+                promo_print_message: 1,
+                ..PluExtended::default()
+            },
             delta_hash: String::new(),
             meta: SyncMetadata::new(store_id),
         };
@@ -399,6 +528,25 @@ mod tests {
         assert_eq!(decoded.tax_rate_id_1, 1);
         assert_eq!(decoded.tax_rate_id_2, 2);
         assert_eq!(decoded.text_areas, plu.text_areas);
+        assert_eq!(decoded.extended.info_voucher_id, 5);
+        assert!(decoded.extended.barcode_enabled);
+        assert!(decoded.extended.sales_only);
+        assert!(decoded.extended.logo_enabled);
+        assert_eq!(decoded.extended.logo_type, 1);
+        assert_eq!(decoded.extended.logo_promo_mode, 1);
+        assert_eq!(decoded.extended.logo_media_id, 7);
+        assert_eq!(decoded.extended.price_base, 10);
+        assert_eq!(decoded.extended.item_count, 3);
+        assert!(decoded.extended.traceable);
+        assert!(decoded.extended.trace_linked);
+        assert_eq!(decoded.extended.trace_scheme_id, 4);
+        assert_eq!(decoded.extended.trace_mode, 1);
+        assert_eq!(decoded.extended.nominal_weight, 500);
+        assert_eq!(decoded.extended.proportional_tare, 250);
+        assert_eq!(decoded.extended.message_id_1, 11);
+        assert_eq!(decoded.extended.message_id_2, 12);
+        assert_eq!(decoded.extended.promo_message_id, 6);
+        assert_eq!(decoded.extended.promo_print_message, 1);
         assert_eq!(flags, [0x12, 0x34]);
     }
 

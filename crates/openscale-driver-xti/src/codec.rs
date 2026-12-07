@@ -158,6 +158,7 @@ pub fn xti_record_to_plu(
         tax_rate_id_1: get_u64("TXID1").unwrap_or(0) as u8,
         tax_rate_id_2: get_u64("TXID2").unwrap_or(0) as u8,
         text_areas,
+        extended: Default::default(),
         delta_hash: String::new(),
         meta: SyncMetadata::new(store_id),
     };
@@ -195,6 +196,7 @@ mod tests {
             tax_rate_id_1: 1,
             tax_rate_id_2: 0,
             text_areas: vec!["Ingredientes: pollo".to_string(), "Sin gluten".to_string()],
+            extended: Default::default(),
             delta_hash: String::new(),
             meta: SyncMetadata::new(store_id),
         };
@@ -239,6 +241,7 @@ mod tests {
             tax_rate_id_1: 0,
             tax_rate_id_2: 0,
             text_areas: vec![],
+            extended: Default::default(),
             delta_hash: String::new(),
             meta: SyncMetadata::new(store_id),
         };

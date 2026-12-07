@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use openscale_domain::{MoneyCents, Plu, PluKey, ProductType, SyncMetadata};
+use openscale_domain::{MoneyCents, Plu, PluExtended, PluKey, ProductType, SyncMetadata};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
@@ -22,6 +22,7 @@ impl PluRepository {
             plu.delta_hash.clone()
         };
         let text_areas_json = serde_json::to_string(&plu.text_areas)?;
+        let extended_json = serde_json::to_string(&plu.extended)?;
         let updated_at = plu.meta.updated_at.to_rfc3339();
         let deleted_at = plu.meta.deleted_at.map(|dt| dt.to_rfc3339());
 
@@ -33,14 +34,14 @@ impl PluRepository {
                 ean, sku, group_id, barcode_format_id, label_format_id,
                 tare_id, tare_grams, date_offset_1, date_print_control_1,
                 date_offset_2, date_print_control_2, tax_rate_id_1, tax_rate_id_2,
-                text_areas_json, delta_hash, sync_version, updated_at, deleted_at
+                text_areas_json, extended_json, delta_hash, sync_version, updated_at, deleted_at
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?, ?, ?,
-                ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?
             )
             ON CONFLICT(store_id, did, plu_number) DO UPDATE SET
                 description = excluded.description,
@@ -63,6 +64,7 @@ impl PluRepository {
                 tax_rate_id_1 = excluded.tax_rate_id_1,
                 tax_rate_id_2 = excluded.tax_rate_id_2,
                 text_areas_json = excluded.text_areas_json,
+                extended_json = excluded.extended_json,
                 delta_hash = excluded.delta_hash,
                 sync_version = plus.sync_version + 1,
                 updated_at = excluded.updated_at,
@@ -93,6 +95,7 @@ impl PluRepository {
         .bind(i64::from(plu.tax_rate_id_1))
         .bind(i64::from(plu.tax_rate_id_2))
         .bind(text_areas_json)
+        .bind(extended_json)
         .bind(delta_hash)
         .bind(plu.meta.sync_version)
         .bind(updated_at)
@@ -116,7 +119,7 @@ impl PluRepository {
                 ean, sku, group_id, barcode_format_id, label_format_id,
                 tare_id, tare_grams, date_offset_1, date_print_control_1,
                 date_offset_2, date_print_control_2, tax_rate_id_1, tax_rate_id_2,
-                text_areas_json, delta_hash, sync_version, updated_at, deleted_at
+                text_areas_json, extended_json, delta_hash, sync_version, updated_at, deleted_at
             FROM plus
             WHERE store_id = ? AND did = ? AND plu_number = ? AND deleted_at IS NULL
             "#,
@@ -139,7 +142,7 @@ impl PluRepository {
                 ean, sku, group_id, barcode_format_id, label_format_id,
                 tare_id, tare_grams, date_offset_1, date_print_control_1,
                 date_offset_2, date_print_control_2, tax_rate_id_1, tax_rate_id_2,
-                text_areas_json, delta_hash, sync_version, updated_at, deleted_at
+                text_areas_json, extended_json, delta_hash, sync_version, updated_at, deleted_at
             FROM plus
             WHERE store_id = ? AND deleted_at IS NULL
             ORDER BY did ASC, plu_number ASC
@@ -208,6 +211,12 @@ fn row_to_plu(row: sqlx::sqlite::SqliteRow) -> Result<Plu, StorageError> {
     let plu_number: i64 = row.try_get("plu_number")?;
     let pt_str: String = row.try_get("product_type")?;
     let text_areas_json: String = row.try_get("text_areas_json")?;
+    let extended_json: String = row.try_get("extended_json")?;
+    let extended: PluExtended = if extended_json.trim().is_empty() {
+        PluExtended::default()
+    } else {
+        serde_json::from_str(&extended_json)?
+    };
     let updated_at_str: String = row.try_get("updated_at")?;
     let deleted_at_str: Option<String> = row.try_get("deleted_at")?;
 
@@ -236,6 +245,7 @@ fn row_to_plu(row: sqlx::sqlite::SqliteRow) -> Result<Plu, StorageError> {
         tax_rate_id_1: row.try_get::<i64, _>("tax_rate_id_1")? as u8,
         tax_rate_id_2: row.try_get::<i64, _>("tax_rate_id_2")? as u8,
         text_areas: serde_json::from_str(&text_areas_json)?,
+        extended,
         delta_hash: row.try_get("delta_hash")?,
         meta: SyncMetadata {
             store_id: Uuid::parse_str(&store_id_str)?,
@@ -284,6 +294,13 @@ mod tests {
             tax_rate_id_1: 0,
             tax_rate_id_2: 0,
             text_areas: vec!["Corte fresco".to_string()],
+            extended: PluExtended {
+                info_voucher_id: 3,
+                traceable: true,
+                trace_scheme_id: 2,
+                cost_price: MoneyCents(14000),
+                ..PluExtended::default()
+            },
             delta_hash: String::new(),
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         };
@@ -296,6 +313,10 @@ mod tests {
             .unwrap();
         assert_eq!(fetched.description, "BISTEC DE RES");
         assert_eq!(fetched.price_1, MoneyCents(18900));
+        assert_eq!(fetched.extended.info_voucher_id, 3);
+        assert!(fetched.extended.traceable);
+        assert_eq!(fetched.extended.trace_scheme_id, 2);
+        assert_eq!(fetched.extended.cost_price, MoneyCents(14000));
         assert_eq!(fetched.delta_hash.len(), 64);
 
         let deleted = repo.soft_delete(DEFAULT_LOCAL_STORE_ID, key).await.unwrap();

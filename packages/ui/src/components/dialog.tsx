@@ -11,7 +11,7 @@ export interface DialogProps extends PropsWithChildren {
   title: string;
   description?: string;
   footer?: ReactNode;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
   closeLabel?: string;
 }
 
@@ -19,6 +19,7 @@ const SIZE_CLASSES: Record<NonNullable<DialogProps["size"]>, string> = {
   sm: "max-w-md",
   md: "max-w-lg",
   lg: "max-w-2xl",
+  xl: "max-w-5xl",
 };
 
 export function Dialog({

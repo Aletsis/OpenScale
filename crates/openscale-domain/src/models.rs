@@ -141,6 +141,232 @@ pub struct ScaleOperatorRecord {
     pub logged_on: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_one_u8() -> u8 {
+    1
+}
+
+fn default_pfidnl() -> u8 {
+    100
+}
+
+/// Extended MXBusiness-compatible PLU attributes covering Barcoding, Media, Pricing,
+/// Traceability, Weighing/Quantity, Label Text, Nutrition, and Promotions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluExtended {
+    // Principal (Main)
+    /// `IVID` — Information Voucher ID (`0..=99`).
+    #[serde(default)]
+    pub info_voucher_id: u8,
+
+    // Código de barras (Barcoding)
+    /// `BPC` — Barcode enabled (`true` = `BPC=0` on wire, `false` = `BPC=1` disabled).
+    #[serde(default = "default_true")]
+    pub barcode_enabled: bool,
+    /// `SOPLU` — Sales-only item (`false` = normal, `true` = sales only).
+    #[serde(default)]
+    pub sales_only: bool,
+
+    // Medio (Media)
+    /// `MEID1` — Label image / media ID (`0..=99`).
+    #[serde(default)]
+    pub logo_media_id: u8,
+    /// `PLULC` — Logo enabled.
+    #[serde(default)]
+    pub logo_enabled: bool,
+    /// `PLULT` — Logo type (`0` = safe handling logo, `1` = logo by `MEID1`).
+    #[serde(default)]
+    pub logo_type: u8,
+    /// `PLULPM` — Logo promotion mode (`0` = print always, `1` = only when promo active).
+    #[serde(default)]
+    pub logo_promo_mode: u8,
+
+    // Fijación de precio (Pricing)
+    /// `PMD` — Price base divider (`1` = per kg/lb/unit, `4` = per 1/4 lb, `10` = per 100g).
+    #[serde(default = "default_one_u8")]
+    pub price_base: u8,
+    /// `PMN` — Number of items / price modifier multiplier (`1..=99`).
+    #[serde(default = "default_one_u8")]
+    pub item_count: u8,
+    /// `SPT` — Open PLU (`false` = closed, `true` = open / manual price).
+    #[serde(default)]
+    pub open_plu: bool,
+    /// `CP` — Cost price in cents (administrative).
+    #[serde(default)]
+    pub cost_price: MoneyCents,
+    /// `MARG` — Margin in basis points (`2500` = 25.00%, administrative).
+    #[serde(default)]
+    pub margin_basis_points: i32,
+
+    // Trazabilidad (Traceability)
+    /// `TPLU` — Traceable item.
+    #[serde(default)]
+    pub traceable: bool,
+    /// `TLKP` — Traceability linked item / retained lot.
+    #[serde(default)]
+    pub trace_linked: bool,
+    /// `TSID` — Traceability scheme ID (`1..=9`).
+    #[serde(default = "default_one_u8")]
+    pub trace_scheme_id: u8,
+    /// `NITM` — Traceability mode (`0` = interactive, `1` = non-interactive).
+    #[serde(default)]
+    pub trace_mode: u8,
+    /// `GTIN` — Global Trade Item Number (up to 14 digits).
+    #[serde(default)]
+    pub gtin: Option<String>,
+
+    // Cantidad (Weighing)
+    /// `NWV` — Nominal weight value (`0..=9999` g).
+    #[serde(default)]
+    pub nominal_weight: u16,
+    /// `NV` — Nominal volume (`0..=65000` ml).
+    #[serde(default)]
+    pub nominal_volume: u16,
+    /// `PTV` — Proportional tare value (`0..=9999`, hundredths of %).
+    #[serde(default)]
+    pub proportional_tare: u16,
+    /// `CTTY` — Container tare type (`0` = reference).
+    #[serde(default)]
+    pub container_tare_type: u8,
+
+    // Texto de etiquetas (Label Text)
+    /// `STRID1` — Sales message ID 1 (`0..=99`).
+    #[serde(default)]
+    pub message_id_1: u8,
+    /// `STRID2` — Sales message ID 2 (`0..=99`).
+    #[serde(default)]
+    pub message_id_2: u8,
+
+    // Nutrición (Nutrition)
+    /// `LFTC` — Print format type control (`0` = normal `PFID`, `1..=4` = nutri formats 100..103).
+    #[serde(default)]
+    pub label_format_type_control: u8,
+    /// `PFIDNL` — Nutritional label print format ID (`0..=103`, default `100`).
+    #[serde(default = "default_pfidnl")]
+    pub nutritional_label_format_id: u8,
+
+    // Promociones (Promotions)
+    /// `PC` — Promotion enabled.
+    #[serde(default)]
+    pub promo_enabled: bool,
+    /// `PRT` — Promotion type (`0`, `2`, `3`, `5`, `6`, `7`, `8`, `11`).
+    #[serde(default)]
+    pub promo_type: u8,
+    /// `PLUDT` — Discount type (`1` = percentage, `2` = monetary amount).
+    #[serde(default = "default_one_u8")]
+    pub promo_discount_type: u8,
+    /// `DPT1` — Discount percentage in basis points (`0..=9999`).
+    #[serde(default)]
+    pub promo_discount_percent: u16,
+    /// `DAMO1` — Discount amount in cents.
+    #[serde(default)]
+    pub promo_discount_amount: MoneyCents,
+    /// `PB1` — Retail price break 1 in cents.
+    #[serde(default)]
+    pub promo_break_price_1: MoneyCents,
+    /// `PB2` — Retail price break 2 in cents.
+    #[serde(default)]
+    pub promo_break_price_2: MoneyCents,
+    /// `WBQ1` — Weight break quantity 1 (grams).
+    #[serde(default)]
+    pub promo_weight_break_1: u32,
+    /// `WBQ2` — Weight break quantity 2 (grams).
+    #[serde(default)]
+    pub promo_weight_break_2: u32,
+    /// `IBQ1` — Item break quantity 1 (`0..=999`).
+    #[serde(default)]
+    pub promo_item_break_1: u16,
+    /// `IBQ2` — Item break quantity 2 (`0..=999`).
+    #[serde(default)]
+    pub promo_item_break_2: u16,
+    /// `IF1` — Items free (`0..=999999`).
+    #[serde(default)]
+    pub promo_items_free: u32,
+    /// `WF1` — Weight free (`0..=999999` g).
+    #[serde(default)]
+    pub promo_weight_free: u32,
+    /// `PVID` — Promotion voucher ID (`0..=99`).
+    #[serde(default)]
+    pub promo_voucher_id: u8,
+    /// `VCA` — Voucher amount in cents.
+    #[serde(default)]
+    pub promo_voucher_amount: MoneyCents,
+    /// `TPID` — Time period ID (`0..=99`).
+    #[serde(default)]
+    pub promo_time_period_id: u8,
+    /// `STRIDPM` — Promotion message ID (`0..=99`).
+    #[serde(default)]
+    pub promo_message_id: u8,
+    /// `PPM` — Print promotion message (`0` = always, `1` = only when savings > 0).
+    #[serde(default)]
+    pub promo_print_message: u8,
+    /// `IPQL` — Item promotion quantity limit.
+    #[serde(default)]
+    pub promo_item_qty_limit: u32,
+    /// `WPQL` — Weight promotion quantity limit (grams).
+    #[serde(default)]
+    pub promo_weight_qty_limit: u32,
+    /// `PRTL` — Promotion transaction limit.
+    #[serde(default)]
+    pub promo_tx_limit: u32,
+}
+
+impl Default for PluExtended {
+    fn default() -> Self {
+        Self {
+            info_voucher_id: 0,
+            barcode_enabled: true,
+            sales_only: false,
+            logo_media_id: 0,
+            logo_enabled: false,
+            logo_type: 0,
+            logo_promo_mode: 0,
+            price_base: 1,
+            item_count: 1,
+            open_plu: false,
+            cost_price: MoneyCents(0),
+            margin_basis_points: 0,
+            traceable: false,
+            trace_linked: false,
+            trace_scheme_id: 1,
+            trace_mode: 0,
+            gtin: None,
+            nominal_weight: 0,
+            nominal_volume: 0,
+            proportional_tare: 0,
+            container_tare_type: 0,
+            message_id_1: 0,
+            message_id_2: 0,
+            label_format_type_control: 0,
+            nutritional_label_format_id: 100,
+            promo_enabled: false,
+            promo_type: 0,
+            promo_discount_type: 1,
+            promo_discount_percent: 0,
+            promo_discount_amount: MoneyCents(0),
+            promo_break_price_1: MoneyCents(0),
+            promo_break_price_2: MoneyCents(0),
+            promo_weight_break_1: 0,
+            promo_weight_break_2: 0,
+            promo_item_break_1: 0,
+            promo_item_break_2: 0,
+            promo_items_free: 0,
+            promo_weight_free: 0,
+            promo_voucher_id: 0,
+            promo_voucher_amount: MoneyCents(0),
+            promo_time_period_id: 0,
+            promo_message_id: 0,
+            promo_print_message: 0,
+            promo_item_qty_limit: 0,
+            promo_weight_qty_limit: 0,
+            promo_tx_limit: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plu {
     pub id: Uuid,
@@ -165,6 +391,8 @@ pub struct Plu {
     pub tax_rate_id_1: u8,
     pub tax_rate_id_2: u8,
     pub text_areas: Vec<String>,
+    #[serde(default)]
+    pub extended: PluExtended,
     pub delta_hash: String,
     pub meta: SyncMetadata,
 }
@@ -208,6 +436,56 @@ impl Plu {
             hasher.update(area.as_bytes());
             hasher.update([0u8]);
         }
+        let ext = &self.extended;
+        hasher.update([
+            ext.info_voucher_id,
+            u8::from(ext.barcode_enabled),
+            u8::from(ext.sales_only),
+            ext.logo_media_id,
+            u8::from(ext.logo_enabled),
+            ext.logo_type,
+            ext.logo_promo_mode,
+            ext.price_base,
+            ext.item_count,
+            u8::from(ext.open_plu),
+            u8::from(ext.traceable),
+            u8::from(ext.trace_linked),
+            ext.trace_scheme_id,
+            ext.trace_mode,
+            ext.container_tare_type,
+            ext.message_id_1,
+            ext.message_id_2,
+            ext.label_format_type_control,
+            ext.nutritional_label_format_id,
+            u8::from(ext.promo_enabled),
+            ext.promo_type,
+            ext.promo_discount_type,
+            ext.promo_voucher_id,
+            ext.promo_time_period_id,
+            ext.promo_message_id,
+            ext.promo_print_message,
+        ]);
+        hasher.update(ext.nominal_weight.to_be_bytes());
+        hasher.update(ext.nominal_volume.to_be_bytes());
+        hasher.update(ext.proportional_tare.to_be_bytes());
+        hasher.update(ext.promo_discount_percent.to_be_bytes());
+        hasher.update(ext.promo_discount_amount.0.to_be_bytes());
+        hasher.update(ext.promo_break_price_1.0.to_be_bytes());
+        hasher.update(ext.promo_break_price_2.0.to_be_bytes());
+        hasher.update(ext.promo_weight_break_1.to_be_bytes());
+        hasher.update(ext.promo_weight_break_2.to_be_bytes());
+        hasher.update(ext.promo_item_break_1.to_be_bytes());
+        hasher.update(ext.promo_item_break_2.to_be_bytes());
+        hasher.update(ext.promo_items_free.to_be_bytes());
+        hasher.update(ext.promo_weight_free.to_be_bytes());
+        hasher.update(ext.promo_voucher_amount.0.to_be_bytes());
+        hasher.update(ext.promo_item_qty_limit.to_be_bytes());
+        hasher.update(ext.promo_weight_qty_limit.to_be_bytes());
+        hasher.update(ext.promo_tx_limit.to_be_bytes());
+        if let Some(ref gtin) = ext.gtin {
+            hasher.update(gtin.as_bytes());
+        }
+        hasher.update([0u8]);
         let digest = hasher.finalize();
         let mut hex = String::with_capacity(digest.len() * 2);
         for byte in digest {
@@ -368,6 +646,7 @@ mod tests {
             tax_rate_id_1: 0,
             tax_rate_id_2: 0,
             text_areas: vec!["Mantener refrigerado".to_string()],
+            extended: PluExtended::default(),
             delta_hash: String::new(),
             meta: SyncMetadata::new(store_id),
         };

@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./plu-extended.js";
 export * from "./transport.js";
 export * from "./catalog-io.js";
 export * from "./sales-export.js";

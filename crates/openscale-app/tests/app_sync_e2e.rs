@@ -250,6 +250,7 @@ fn sample_plu(plu_num: u64, desc: &str, cents: i64) -> Plu {
         tax_rate_id_1: 0,
         tax_rate_id_2: 0,
         text_areas: vec![],
+        extended: Default::default(),
         delta_hash: String::new(),
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };

@@ -69,6 +69,7 @@ async fn sqlite_wal_persistence_lifecycle_e2e() {
             tax_rate_id_1: 0,
             tax_rate_id_2: 0,
             text_areas: vec!["Conservar en frío".to_string()],
+            extended: Default::default(),
             delta_hash: String::new(),
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         };

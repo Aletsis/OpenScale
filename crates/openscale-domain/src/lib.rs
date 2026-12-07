@@ -8,8 +8,9 @@ pub use auth::{ApiKey, AuthMode, Permission, Role, User};
 pub use error::DomainError;
 pub use models::{
     AuditLog, BarcodeFormat, Branch, BranchCatalogMode, BranchOperator, BranchPluPrice, Department,
-    LabelFormat, MediaAsset, Plu, SalesSnapshot, Scale, ScaleGroup, ScaleOperatorRecord,
-    ScalePluSyncState, Store, StoredText, SyncJob, SyncJobItem, SyncJobStatus, Tare, TaxRate,
+    LabelFormat, MediaAsset, Plu, PluExtended, SalesSnapshot, Scale, ScaleGroup,
+    ScaleOperatorRecord, ScalePluSyncState, Store, StoredText, SyncJob, SyncJobItem, SyncJobStatus,
+    Tare, TaxRate,
 };
 pub use sales::{
     DeptTotals, GrandTotals, GroupTotals, MachTotals, OperatorTotals, PluTotals, ScaleSalesReport,

@@ -471,6 +471,7 @@ mod tests {
             tax_rate_id_1: 0,
             tax_rate_id_2: 0,
             text_areas: vec!["Fresco".to_string()],
+            extended: Default::default(),
             delta_hash: String::new(),
             meta: SyncMetadata::new(store_id),
         };
