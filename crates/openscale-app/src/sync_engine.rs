@@ -1,17 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
     BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, ScaleFamily, ScalePluSyncState,
 };
 use openscale_storage::Database;
 use openscale_storage::repos::{
-    BranchRepository, MasterTablesRepository, PluRepository, ScaleRepository, SyncJobItemRecord,
-    SyncJobRecord, SyncJobRepository,
+    BranchRepository, MasterTablesRepository, PluRepository, ScaleRepository,
+    ScaleSyncStateRepository, SyncJobItemRecord, SyncJobRecord, SyncJobRepository,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -276,59 +275,8 @@ impl SyncEngine {
         &self,
         store_id: Uuid,
     ) -> Result<Vec<ScalePluSyncState>, AppError> {
-        let rows = sqlx::query(
-            r#"
-            SELECT
-                c.scale_id,
-                c.did,
-                c.plu_number,
-                c.delta_hash,
-                c.synced_price_1_cents,
-                c.synced_price_2_cents,
-                c.synced_price_3_cents,
-                c.synced_at
-            FROM scale_plu_checksums c
-            INNER JOIN scales s ON s.id = c.scale_id
-            WHERE s.store_id = ? AND s.deleted_at IS NULL
-            ORDER BY c.scale_id ASC, c.did ASC, c.plu_number ASC
-            "#,
-        )
-        .bind(store_id.to_string())
-        .fetch_all(self.db.pool())
-        .await?;
-
-        let mut states = Vec::with_capacity(rows.len());
-        for row in rows {
-            let scale_id_str: String = row.try_get("scale_id")?;
-            let did: i64 = row.try_get("did")?;
-            let plu_number: i64 = row.try_get("plu_number")?;
-            let delta_hash: String = row.try_get("delta_hash")?;
-            let p1: Option<i64> = row.try_get("synced_price_1_cents")?;
-            let p2: Option<i64> = row.try_get("synced_price_2_cents")?;
-            let p3: Option<i64> = row.try_get("synced_price_3_cents")?;
-            let synced_at_str: String = row.try_get("synced_at")?;
-
-            let Ok(scale_id) = Uuid::parse_str(&scale_id_str) else {
-                continue;
-            };
-            let Ok(key) = PluKey::new(did as u32, plu_number as u64) else {
-                continue;
-            };
-            let Ok(synced_at) = DateTime::parse_from_rfc3339(&synced_at_str) else {
-                continue;
-            };
-
-            states.push(ScalePluSyncState {
-                scale_id,
-                key,
-                delta_hash,
-                synced_price_1: p1.map(MoneyCents),
-                synced_price_2: p2.map(MoneyCents),
-                synced_price_3: p3.map(MoneyCents),
-                synced_at: synced_at.with_timezone(&Utc),
-            });
-        }
-        Ok(states)
+        let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
+        Ok(repo.list_scale_plu_sync_states(store_id).await?)
     }
 
     /// Previews which PLUs are new, modified, or removed for a specific scale before sending.
@@ -1154,35 +1102,13 @@ impl SyncEngine {
     }
 
     async fn delete_checksum(&self, scale_id: Uuid, key: PluKey) -> Result<(), AppError> {
-        sqlx::query(
-            "DELETE FROM scale_plu_checksums WHERE scale_id = ? AND did = ? AND plu_number = ?",
-        )
-        .bind(scale_id.to_string())
-        .bind(i64::from(key.did))
-        .bind(key.plu as i64)
-        .execute(self.db.pool())
-        .await?;
-        Ok(())
+        let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
+        Ok(repo.delete_plu_checksum(scale_id, key).await?)
     }
 
     async fn load_checksums(&self, scale_id: Uuid) -> Result<HashMap<PluKey, String>, AppError> {
-        let rows = sqlx::query(
-            "SELECT did, plu_number, delta_hash FROM scale_plu_checksums WHERE scale_id = ?",
-        )
-        .bind(scale_id.to_string())
-        .fetch_all(self.db.pool())
-        .await?;
-
-        let mut map = HashMap::with_capacity(rows.len());
-        for row in rows {
-            let did: i64 = row.try_get("did")?;
-            let plu_number: i64 = row.try_get("plu_number")?;
-            let delta_hash: String = row.try_get("delta_hash")?;
-            if let Ok(key) = PluKey::new(did as u32, plu_number as u64) {
-                map.insert(key, delta_hash);
-            }
-        }
-        Ok(map)
+        let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
+        Ok(repo.load_plu_checksums(scale_id).await?)
     }
 
     async fn record_checksum(
@@ -1193,37 +1119,10 @@ impl SyncEngine {
         synced_prices: Option<(MoneyCents, MoneyCents, MoneyCents)>,
         synced_at: &str,
     ) -> Result<(), AppError> {
-        let (p1, p2, p3) = match synced_prices {
-            Some((a, b, c)) => (Some(a.0), Some(b.0), Some(c.0)),
-            None => (None, None, None),
-        };
-        sqlx::query(
-            r#"
-            INSERT INTO scale_plu_checksums (
-                scale_id, did, plu_number, delta_hash,
-                synced_price_1_cents, synced_price_2_cents, synced_price_3_cents,
-                synced_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(scale_id, did, plu_number) DO UPDATE SET
-                delta_hash = excluded.delta_hash,
-                synced_price_1_cents = COALESCE(excluded.synced_price_1_cents, scale_plu_checksums.synced_price_1_cents),
-                synced_price_2_cents = COALESCE(excluded.synced_price_2_cents, scale_plu_checksums.synced_price_2_cents),
-                synced_price_3_cents = COALESCE(excluded.synced_price_3_cents, scale_plu_checksums.synced_price_3_cents),
-                synced_at = excluded.synced_at
-            "#,
-        )
-        .bind(scale_id.to_string())
-        .bind(i64::from(key.did))
-        .bind(key.plu as i64)
-        .bind(delta_hash)
-        .bind(p1)
-        .bind(p2)
-        .bind(p3)
-        .bind(synced_at)
-        .execute(self.db.pool())
-        .await?;
-        Ok(())
+        let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
+        Ok(repo
+            .upsert_plu_checksum(scale_id, key, delta_hash, synced_prices, synced_at)
+            .await?)
     }
 }
 

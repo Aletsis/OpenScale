@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -9,7 +10,7 @@ use openscale_domain::{
     LabelFormat, MoneyCents, Plu, PluKey, SalesSnapshot, Scale, ScaleFamily, ScaleOperatorRecord,
     ScalePluSyncState, ScaleSalesReport, StoredText, SyncMetadata, Tare, TaxRate,
 };
-use openscale_driver::DiscoveredScale;
+use openscale_driver::{DiscoveredScale, ScaleDriverFactory};
 use openscale_storage::repos::{
     AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
     SalesSnapshotRepository, ScaleConfigProfile, ScaleRepository, SettingsRepository,
@@ -21,7 +22,6 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::audit_engine::{ScalePluAuditReport, audit_scale_plus as audit_scale_plus_impl};
-use crate::discovery::discover_all_scales;
 use crate::error::AppError;
 use crate::health_monitor::{
     ScaleHealthCheckResult, check_all_scales_health as check_all_scales_health_impl,
@@ -137,6 +137,17 @@ impl OpenScaleApp {
         }
     }
 
+    pub fn with_driver_factory(db: Database, driver_factory: Arc<dyn ScaleDriverFactory>) -> Self {
+        let scales = ScaleManager::with_driver_factory(driver_factory);
+        let sync = SyncEngine::new(db.clone(), scales.clone());
+        Self {
+            store_id: DEFAULT_LOCAL_STORE_ID,
+            db,
+            scales,
+            sync,
+        }
+    }
+
     pub fn scale_repo(&self) -> ScaleRepository {
         ScaleRepository::new(self.db.pool().clone())
     }
@@ -231,14 +242,22 @@ impl OpenScaleApp {
         &self,
         timeout: Duration,
     ) -> Result<Vec<DiscoveredScale>, AppError> {
-        discover_all_scales(timeout, &[], &[]).await
+        Ok(self
+            .scales
+            .driver_factory()
+            .discover_scales(timeout, &[], &[])
+            .await?)
     }
 
     pub async fn discover_scales_with_identity(
         &self,
         timeout: Duration,
     ) -> Result<Vec<DiscoveredScaleMatch>, AppError> {
-        let found = discover_all_scales(timeout, &[], &[]).await?;
+        let found = self
+            .scales
+            .driver_factory()
+            .discover_scales(timeout, &[], &[])
+            .await?;
         let registered = self.list_scales().await?;
         Ok(classify_discovered_scales(&found, &registered))
     }

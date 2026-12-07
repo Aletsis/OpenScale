@@ -1,7 +1,9 @@
 use openscale_domain::{
-    DeptTotals, GrandTotals, GroupTotals, MachTotals, MoneyCents, OperatorTotals, PluKey, PluTotals,
+    DeptTotals, GrandTotals, GroupTotals, MachTotals, MoneyCents, OperatorTotals, PluTotals,
 };
 use openscale_driver::DriverError;
+
+use crate::codec::decode_xs_plu_key;
 
 fn read_i64_be(buf: &[u8], offset: usize) -> i64 {
     i64::from_be_bytes([
@@ -150,7 +152,7 @@ pub fn decode_plu_totals(period: u8, payload: &[u8]) -> Result<PluTotals, Driver
     }
     let mut key_raw = [0u8; 8];
     key_raw.copy_from_slice(&payload[42..50]);
-    let key = PluKey::from_xs_bytes(key_raw)?;
+    let key = decode_xs_plu_key(key_raw)?;
 
     Ok(PluTotals {
         period,
@@ -168,6 +170,8 @@ pub fn decode_plu_totals(period: u8, payload: &[u8]) -> Result<PluTotals, Driver
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::encode_xs_plu_key;
+    use openscale_domain::PluKey;
 
     #[test]
     fn decodes_grand_dept_and_plu_totals_byte_exact() {
@@ -194,7 +198,7 @@ mod tests {
 
         let mut plu = vec![0u8; 166];
         let key = PluKey::new(1, 1).unwrap();
-        plu[42..50].copy_from_slice(&key.to_xs_bytes().unwrap());
+        plu[42..50].copy_from_slice(&encode_xs_plu_key(key).unwrap());
         plu[50..54].copy_from_slice(&34u32.to_be_bytes());
         plu[54..62].copy_from_slice(&130_480i64.to_be_bytes());
         plu[62..66].copy_from_slice(&18_640u32.to_be_bytes());

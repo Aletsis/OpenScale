@@ -1,3 +1,4 @@
+mod drivers;
 mod logging;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1786,7 +1787,8 @@ pub fn run() {
                         return Err(err);
                     }
                 };
-                let app_core = OpenScaleApp::new(db);
+                let app_core =
+                    OpenScaleApp::with_driver_factory(db, Arc::new(drivers::HardwareDriverFactory));
                 if let Ok(serialized) = serde_json::to_string(&install_info_for_db)
                     && let Err(err) = app_core.set_app_setting("install_state", &serialized).await
                 {

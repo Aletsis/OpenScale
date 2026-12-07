@@ -21,9 +21,6 @@ pub enum AppError {
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
 
-    #[error("database error: {0}")]
-    Sqlx(#[from] sqlx::Error),
-
     #[error("validation error: {0}")]
     Validation(String),
 }

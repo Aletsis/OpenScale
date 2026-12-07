@@ -1,18 +1,18 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::Utc;
 use openscale_domain::{
     BarcodeFormat, Department, KeyboardDeployPayload, LabelFormat, MoneyCents, Plu, PluKey, Scale,
     ScaleFamily, ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare, TaxRate,
 };
 use openscale_driver::{
-    ConnectionState, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleEvent,
-    ScaleInfo,
+    ConnectionState, DiscoveredScale, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver,
+    ScaleDriverFactory, ScaleEvent, ScaleInfo,
 };
-use openscale_driver_xs::{XsDriver, XsDriverConfig};
-use openscale_driver_xti::{XtiDriver, XtiDriverConfig};
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -391,11 +391,107 @@ impl ScaleHandle {
     }
 }
 
+/// Fallback driver used only when `ScaleManager::new()` is constructed without a factory
+/// (for unit tests that subsequently inject mock drivers via `register_driver`).
+struct UnconfiguredDriver {
+    capabilities: DriverCapabilities,
+}
+
+#[async_trait]
+impl ScaleDriver for UnconfiguredDriver {
+    fn capabilities(&self) -> DriverCapabilities {
+        self.capabilities.clone()
+    }
+
+    async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+        Err(DriverError::ConnectionFailed(
+            "no ScaleDriverFactory configured".to_string(),
+        ))
+    }
+
+    async fn disconnect(&mut self) -> Result<(), DriverError> {
+        Ok(())
+    }
+
+    async fn ping(&mut self) -> Result<(), DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn get_datetime(&mut self) -> Result<ScaleDateTime, DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn set_datetime(&mut self, _dt: ScaleDateTime) -> Result<(), DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn read_plu(&mut self, _key: PluKey) -> Result<Option<Plu>, DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn list_plus(
+        &mut self,
+        _from: Option<PluKey>,
+        _to: Option<PluKey>,
+    ) -> Result<Vec<Plu>, DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn count_plus(&mut self) -> Result<u64, DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn upsert_plu(&mut self, _plu: &Plu) -> Result<(), DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn change_price(
+        &mut self,
+        _key: PluKey,
+        _price_1: MoneyCents,
+        _price_2: Option<MoneyCents>,
+        _price_3: Option<MoneyCents>,
+    ) -> Result<(), DriverError> {
+        Err(DriverError::NotConnected)
+    }
+
+    async fn delete_plu(&mut self, _key: PluKey) -> Result<(), DriverError> {
+        Err(DriverError::NotConnected)
+    }
+}
+
+struct UnconfiguredDriverFactory;
+
+#[async_trait]
+impl ScaleDriverFactory for UnconfiguredDriverFactory {
+    fn create_driver(&self, scale: &Scale, _io_timeout: Duration) -> Box<dyn ScaleDriver> {
+        let capabilities = match scale.family {
+            ScaleFamily::AveryBerkelXs => DriverCapabilities::xs_default(),
+            ScaleFamily::AveryBerkelXti => DriverCapabilities::xti_default(),
+        };
+        Box::new(UnconfiguredDriver { capabilities })
+    }
+
+    async fn discover_scales(
+        &self,
+        _timeout: Duration,
+        _extra_xs_targets: &[SocketAddr],
+        _extra_xti_targets: &[SocketAddr],
+    ) -> Result<Vec<DiscoveredScale>, DriverError> {
+        Ok(Vec::new())
+    }
+}
+
 /// Manages a pool of persistent TCP Scale Actors (1 Tokio task per scale).
 #[derive(Clone)]
 pub struct ScaleManager {
     actors: Arc<RwLock<HashMap<Uuid, ScaleHandle>>>,
     events: broadcast::Sender<ScaleEvent>,
+    driver_factory: Arc<dyn ScaleDriverFactory>,
 }
 
 impl Default for ScaleManager {
@@ -406,11 +502,20 @@ impl Default for ScaleManager {
 
 impl ScaleManager {
     pub fn new() -> Self {
+        Self::with_driver_factory(Arc::new(UnconfiguredDriverFactory))
+    }
+
+    pub fn with_driver_factory(driver_factory: Arc<dyn ScaleDriverFactory>) -> Self {
         let (events, _) = broadcast::channel(256);
         Self {
             actors: Arc::new(RwLock::new(HashMap::new())),
             events,
+            driver_factory,
         }
+    }
+
+    pub fn driver_factory(&self) -> &dyn ScaleDriverFactory {
+        self.driver_factory.as_ref()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ScaleEvent> {
@@ -453,22 +558,11 @@ impl ScaleManager {
         });
     }
 
-    /// Registers a scale using its protocol family's real TCP driver (`XS` or `XTi`).
+    /// Registers a scale using the injected `ScaleDriverFactory` port.
     pub async fn register_scale(&self, scale: &Scale) -> ScaleHandle {
-        let driver: Box<dyn ScaleDriver> = match scale.family {
-            ScaleFamily::AveryBerkelXs => {
-                let mut cfg = XsDriverConfig::new(&scale.ip_address, scale.meta.store_id);
-                cfg.port = scale.data_port;
-                cfg.io_timeout = Duration::from_secs(5);
-                Box::new(XsDriver::new(cfg))
-            }
-            ScaleFamily::AveryBerkelXti => {
-                let mut cfg = XtiDriverConfig::new(&scale.ip_address, scale.meta.store_id);
-                cfg.port = scale.data_port;
-                cfg.io_timeout = Duration::from_secs(5);
-                Box::new(XtiDriver::new(cfg))
-            }
-        };
+        let driver = self
+            .driver_factory
+            .create_driver(scale, Duration::from_secs(5));
         self.register_driver(scale.id, driver).await
     }
 

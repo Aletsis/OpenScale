@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use openscale_domain::types::{XTI_MAX_DID, XTI_MAX_PLU_NUMBER};
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
     LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
@@ -37,6 +36,9 @@ use crate::sales::{
     dept_totals_from_xti_record, grand_totals_from_xti_record, group_totals_from_xti_record,
     mach_totals_from_xti_record, operator_totals_from_xti_record, plu_totals_from_xti_record,
 };
+
+const XTI_MAX_DID: u32 = 999_999;
+const XTI_MAX_PLU_NUMBER: u64 = 99_999_999_999_999;
 
 #[derive(Debug, Clone)]
 pub struct XtiDriverConfig {
@@ -278,7 +280,7 @@ impl XtiDriver {
         {
             return Ok(found.clone());
         }
-        Ok(rows.into_iter().next().unwrap())
+        rows.into_iter().next().ok_or(DriverError::NotFound)
     }
 
     /// Safe Read-Modify-Write update for `MACH`:

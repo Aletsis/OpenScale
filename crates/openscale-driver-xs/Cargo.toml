@@ -3,6 +3,7 @@ name = "openscale-driver-xs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 authors.workspace = true
 description = "Avery Berkel XS / M-Series protocol driver (TCP 3001, UDP 23452) for OpenScale."
 

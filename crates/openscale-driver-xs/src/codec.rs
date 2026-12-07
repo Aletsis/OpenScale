@@ -9,6 +9,39 @@ use crate::protocol::{decode_cp1252_cstrs, decode_cp1252_zstr, encode_cp1252_cst
 pub const SEARCH_HEADER_LEN: usize = 41;
 pub const PLU_FIXED_REC_LEN: usize = 83;
 pub const PLU_MIN_PAYLOAD_LEN: usize = SEARCH_HEADER_LEN + PLU_FIXED_REC_LEN; // 124 (0x7C)
+/// Maximum Department ID supported by XS/M-Series.
+pub const XS_MAX_DID: u32 = 99;
+/// Maximum 56-bit PLU number supported by Avery Berkel XS/M-Series (13 digits).
+pub const XS_MAX_PLU_NUMBER: u64 = 9_999_999_999_999;
+
+/// Encodes a domain `PluKey` into the 8-byte Big-Endian key used by XS/M-Series: `((DID << 56) | PLU)`.
+pub fn encode_xs_plu_key(key: PluKey) -> Result<[u8; 8], DriverError> {
+    if key.did > XS_MAX_DID || key.plu > XS_MAX_PLU_NUMBER {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "PLU key {}:{} exceeds XS 8-byte key limits (DID 0..={XS_MAX_DID}, PLU 1..={XS_MAX_PLU_NUMBER})",
+                key.did, key.plu
+            ),
+        });
+    }
+    let encoded: u64 = ((key.did as u64) << 56) | (key.plu & 0x00FF_FFFF_FFFF_FFFF);
+    Ok(encoded.to_be_bytes())
+}
+
+/// Decodes an 8-byte Big-Endian XS/M-Series `PluKey`.
+pub fn decode_xs_plu_key(bytes: [u8; 8]) -> Result<PluKey, DriverError> {
+    let raw = u64::from_be_bytes(bytes);
+    let did = (raw >> 56) as u32;
+    let plu = raw & 0x00FF_FFFF_FFFF_FFFF;
+    if did > XS_MAX_DID || plu == 0 || plu > XS_MAX_PLU_NUMBER {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XS wire PLU key {did}:{plu} out of valid XS range"),
+        });
+    }
+    Ok(PluKey::new(did, plu)?)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionDetails {
@@ -52,8 +85,8 @@ pub fn encode_plu_search_header(
     search_index: u32,
     is_write: bool,
 ) -> Result<[u8; SEARCH_HEADER_LEN], DriverError> {
-    let from_bytes = from.to_xs_bytes()?;
-    let to_bytes = to.to_xs_bytes()?;
+    let from_bytes = encode_xs_plu_key(from)?;
+    let to_bytes = encode_xs_plu_key(to)?;
 
     let mut buf = BytesMut::with_capacity(SEARCH_HEADER_LEN);
     buf.put_slice(&from_bytes); // 0x00..0x07
@@ -118,7 +151,7 @@ pub fn encode_plu_write(
         })?
         .unwrap_or(0);
 
-    let key_bytes = plu.key.to_xs_bytes()?;
+    let key_bytes = encode_xs_plu_key(plu.key)?;
     let search_hdr = encode_plu_search_header(plu.key, plu.key, ean_num, 0, true)?;
 
     let ext = &plu.extended;
@@ -226,7 +259,7 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
     let rec = &payload[SEARCH_HEADER_LEN..PLU_MIN_PAYLOAD_LEN];
     let mut key_raw = [0u8; 8];
     key_raw.copy_from_slice(&rec[0x00..0x08]);
-    let key = PluKey::from_xs_bytes(key_raw)?;
+    let key = decode_xs_plu_key(key_raw)?;
 
     let price_1 = MoneyCents(i64::from(u32::from_be_bytes([
         rec[0x0D], rec[0x0E], rec[0x0F], rec[0x10],
@@ -356,7 +389,7 @@ pub fn encode_change_price(
     price_2: MoneyCents,
     price_3: MoneyCents,
 ) -> Result<[u8; 28], DriverError> {
-    let key_bytes = key.to_xs_bytes()?;
+    let key_bytes = encode_xs_plu_key(key)?;
     let mut out = [0u8; 28];
     out[0..8].copy_from_slice(&key_bytes);
     out[8..16].copy_from_slice(&key_bytes);
@@ -609,5 +642,19 @@ mod tests {
         assert_eq!(info.model, "XS200");
         assert_eq!(info.app_version, "APP. v4.1.7.0");
         assert_eq!(info.protocol, "PROTOCOL 8000");
+    }
+
+    #[test]
+    fn xs_plu_key_roundtrip_and_bounds() {
+        let key = PluKey::new(12, 123_456).unwrap();
+        let bytes = encode_xs_plu_key(key).unwrap();
+        assert_eq!(bytes[0], 12);
+        assert_eq!(decode_xs_plu_key(bytes).unwrap(), key);
+
+        let out_of_range = PluKey::new(100, 1).unwrap();
+        assert!(matches!(
+            encode_xs_plu_key(out_of_range),
+            Err(DriverError::Protocol { .. })
+        ));
     }
 }

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use openscale_domain::types::{XS_MAX_DID, XS_MAX_PLU_NUMBER, new_id};
+use openscale_domain::types::new_id;
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
     LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
@@ -13,9 +13,9 @@ use tokio::net::TcpStream;
 use uuid::Uuid;
 
 use crate::codec::{
-    decode_asset_info, decode_datetime, decode_mach_net_config, decode_plu_read,
-    decode_version_details, encode_change_price, encode_datetime, encode_plu_search_header,
-    encode_plu_write,
+    XS_MAX_DID, XS_MAX_PLU_NUMBER, decode_asset_info, decode_datetime, decode_mach_net_config,
+    decode_plu_read, decode_version_details, encode_change_price, encode_datetime,
+    encode_plu_search_header, encode_plu_write,
 };
 use crate::keyboard::encode_key_program_payload;
 use crate::label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
@@ -1424,6 +1424,7 @@ impl ScaleDriver for XsDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::{decode_xs_plu_key, encode_xs_plu_key};
     use crate::protocol::{KIND_RESPONSE, build_atomic_blocks};
     use openscale_domain::types::new_id;
     use openscale_domain::{ProductType, SyncMetadata};
@@ -1581,8 +1582,8 @@ mod tests {
                         let mut to_raw = [0u8; 8];
                         from_raw.copy_from_slice(&payload[0..8]);
                         to_raw.copy_from_slice(&payload[8..16]);
-                        let from_key = PluKey::from_xs_bytes(from_raw).unwrap();
-                        let to_key = PluKey::from_xs_bytes(to_raw).unwrap();
+                        let from_key = decode_xs_plu_key(from_raw).unwrap();
+                        let to_key = decode_xs_plu_key(to_raw).unwrap();
                         let idx = u32::from_be_bytes([
                             payload[32],
                             payload[33],
@@ -1601,21 +1602,21 @@ mod tests {
                     (CMD_PLU_RECORD, ACTION_UPDATE) => {
                         let mut key_raw = [0u8; 8];
                         key_raw.copy_from_slice(&payload[0..8]);
-                        let key = PluKey::from_xs_bytes(key_raw).unwrap();
+                        let key = decode_xs_plu_key(key_raw).unwrap();
                         plus.insert(key, payload);
                         (STATUS_SUCCESS, vec![])
                     }
                     (CMD_PLU_RECORD, ACTION_CLEAR) => {
                         let mut key_raw = [0u8; 8];
                         key_raw.copy_from_slice(&payload[0..8]);
-                        let key = PluKey::from_xs_bytes(key_raw).unwrap();
+                        let key = decode_xs_plu_key(key_raw).unwrap();
                         plus.remove(&key);
                         (STATUS_SUCCESS, vec![])
                     }
                     (CMD_CHANGE_PRICE, ACTION_UPDATE) => {
                         let mut key_raw = [0u8; 8];
                         key_raw.copy_from_slice(&payload[0..8]);
-                        let key = PluKey::from_xs_bytes(key_raw).unwrap();
+                        let key = decode_xs_plu_key(key_raw).unwrap();
                         if let Some(existing) = plus.get_mut(&key) {
                             existing[41 + 0x0D..41 + 0x11].copy_from_slice(&payload[16..20]);
                             (STATUS_SUCCESS, vec![])
@@ -1786,7 +1787,7 @@ mod tests {
                         if idx == 0 {
                             let mut pt = vec![0u8; 166];
                             let key = PluKey::new(1, 1).unwrap();
-                            pt[42..50].copy_from_slice(&key.to_xs_bytes().unwrap());
+                            pt[42..50].copy_from_slice(&encode_xs_plu_key(key).unwrap());
                             pt[50..54].copy_from_slice(&10u32.to_be_bytes());
                             pt[54..62].copy_from_slice(&50_000i64.to_be_bytes());
                             (STATUS_SUCCESS, pt)

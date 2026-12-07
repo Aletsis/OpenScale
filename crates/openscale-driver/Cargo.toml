@@ -3,6 +3,7 @@ name = "openscale-driver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 authors.workspace = true
 description = "ScaleDriver trait, declarative DriverCapabilities, and connection events for OpenScale."
 

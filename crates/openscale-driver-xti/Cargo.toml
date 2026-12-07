@@ -3,6 +3,7 @@ name = "openscale-driver-xti"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 authors.workspace = true
 description = "Avery Berkel XTi / XTRA protocol driver (TCP 3002, UDP 23453) for OpenScale."
 

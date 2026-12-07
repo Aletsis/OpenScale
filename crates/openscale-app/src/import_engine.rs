@@ -6,7 +6,7 @@ use openscale_domain::{
 };
 use openscale_driver::DriverError;
 use openscale_storage::Database;
-use openscale_storage::repos::{MasterTablesRepository, PluRepository};
+use openscale_storage::repos::{MasterTablesRepository, PluRepository, ScaleSyncStateRepository};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -472,6 +472,7 @@ pub async fn apply_scale_import(
     req: ScaleImportApplyRequest,
 ) -> Result<ScaleImportResult, AppError> {
     let plu_repo = PluRepository::new(db.pool().clone());
+    let sync_state_repo = ScaleSyncStateRepository::new(db.pool().clone());
     let master_repo = MasterTablesRepository::new(db.pool().clone());
     let now = Utc::now().to_rfc3339();
 
@@ -479,32 +480,15 @@ pub async fn apply_scale_import(
     for mut plu in req.plus {
         plu.delta_hash = plu.compute_delta_hash();
         plu_repo.upsert(&plu).await?;
-        sqlx::query(
-            r#"
-            INSERT INTO scale_plu_checksums (
-                scale_id, did, plu_number, delta_hash,
-                synced_price_1_cents, synced_price_2_cents, synced_price_3_cents,
-                synced_at
+        sync_state_repo
+            .upsert_plu_checksum(
+                req.scale_id,
+                plu.key,
+                &plu.delta_hash,
+                Some((plu.price_1, plu.price_2, plu.price_3)),
+                &now,
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(scale_id, did, plu_number) DO UPDATE SET
-                delta_hash = excluded.delta_hash,
-                synced_price_1_cents = excluded.synced_price_1_cents,
-                synced_price_2_cents = excluded.synced_price_2_cents,
-                synced_price_3_cents = excluded.synced_price_3_cents,
-                synced_at = excluded.synced_at
-            "#,
-        )
-        .bind(req.scale_id.to_string())
-        .bind(i64::from(plu.key.did))
-        .bind(plu.key.plu as i64)
-        .bind(&plu.delta_hash)
-        .bind(plu.price_1.0)
-        .bind(plu.price_2.0)
-        .bind(plu.price_3.0)
-        .bind(&now)
-        .execute(db.pool())
-        .await?;
+            .await?;
         imported_plus += 1;
     }
 

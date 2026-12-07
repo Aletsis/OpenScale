@@ -1,5 +1,4 @@
 pub mod audit_engine;
-pub mod discovery;
 pub mod error;
 pub mod health_monitor;
 pub mod identity;
@@ -12,7 +11,6 @@ pub mod sync_engine;
 pub use audit_engine::{
     PluAuditDiff, PluAuditSummary, ScalePluAuditReport, compare_plu_catalogs, diff_plu_for_audit,
 };
-pub use discovery::discover_all_scales;
 pub use error::AppError;
 pub use health_monitor::{DEFAULT_HEALTH_CHECK_INTERVAL, ScaleHealthCheckResult};
 pub use identity::{DiscoveredScaleMatch, ScaleIdentityStatus, classify_discovered_scales};
