@@ -2,6 +2,7 @@ import type { Branch, DeltaSyncPreview, Scale, SyncReport } from "@openscale/cli
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import { CheckCircle2, Loader2, RefreshCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface DeltaSyncDialogProps {
   open: boolean;
@@ -20,6 +21,7 @@ export function DeltaSyncDialog({
   onClose,
   onCompleted,
 }: DeltaSyncDialogProps) {
+  const { t } = useTranslation();
   const transport = useOpenScaleTransport();
   const [branchFilter, setBranchFilter] = useState<string>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -137,7 +139,7 @@ export function DeltaSyncDialog({
                 entity_type: "scale",
                 entity_key: scale.id,
                 action: "sync",
-                error: "No se recibió reporte de sincronización",
+                error: t("scales.deltaSyncDialog.noReportError"),
                 error_kind: "other",
                 retryable: false,
               },
@@ -191,14 +193,14 @@ export function DeltaSyncDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Enviar solo PLUs nuevos o con cambios"
-      description="Compara el catálogo efectivo de cada sucursal contra el último estado enviado a cada báscula y transmite únicamente los cambios."
+      title={t("scales.deltaSyncDialog.title")}
+      description={t("scales.deltaSyncDialog.description")}
       size="lg"
-      closeLabel="Cerrar"
+      closeLabel={t("common.close")}
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={onClose} disabled={isSending}>
-            Cancelar
+            {t("common.cancel")}
           </Button>
           <Button
             size="sm"
@@ -211,8 +213,11 @@ export function DeltaSyncDialog({
               <Send className="h-3.5 w-3.5" />
             )}
             {isSending
-              ? "Enviando cambios..."
-              : `Enviar cambios (${totalPendingToSend} op. a ${selectedList.length} báscula(s))`}
+              ? t("scales.deltaSyncDialog.sending")
+              : t("scales.deltaSyncDialog.sendButton", {
+                  ops: totalPendingToSend,
+                  scales: selectedList.length,
+                })}
           </Button>
         </>
       }
@@ -221,11 +226,12 @@ export function DeltaSyncDialog({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <select
+              aria-label={t("scales.filters.branchAria")}
               value={branchFilter}
               onChange={(ev) => setBranchFilter(ev.target.value)}
               className="rounded-md border border-border bg-background px-2.5 py-1 text-xs"
             >
-              <option value="all">Todas las sucursales</option>
+              <option value="all">{t("scales.deltaSyncDialog.allBranches")}</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>
                   [{b.code}] {b.name}
@@ -237,13 +243,13 @@ export function DeltaSyncDialog({
               variant="outline"
               onClick={() => setSelectedIds(new Set(visibleScales.map((s) => s.id)))}
             >
-              Seleccionar todas
+              {t("scales.deltaSyncDialog.selectAll")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void loadPreviews()}>
               <RefreshCw
                 className={isLoadingPreview ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"}
               />
-              Recalcular
+              {t("scales.deltaSyncDialog.recalculate")}
             </Button>
           </div>
 
@@ -255,14 +261,14 @@ export function DeltaSyncDialog({
               className="h-3.5 w-3.5 accent-primary"
             />
             <Trash2 className="h-3.5 w-3.5 text-destructive" />
-            <span>Eliminar de la báscula los PLUs dados de baja</span>
+            <span>{t("scales.deltaSyncDialog.includeDeletes")}</span>
           </label>
         </div>
 
         <div className="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border">
           {visibleScales.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">
-              No hay básculas en la sucursal seleccionada.
+              {t("scales.deltaSyncDialog.emptyBranch")}
             </div>
           ) : (
             visibleScales.map((scale) => {
@@ -291,7 +297,7 @@ export function DeltaSyncDialog({
                       </div>
                       {preview && preview.new_plus.length + preview.modified_plus.length > 0 && (
                         <p className="text-[11px] text-muted-foreground">
-                          Ejemplos:{" "}
+                          {t("scales.deltaSyncDialog.examples")}{" "}
                           {[...preview.new_plus, ...preview.modified_plus]
                             .slice(0, 3)
                             .map((p) => `${p.key.plu} ${p.description}`)
@@ -307,19 +313,34 @@ export function DeltaSyncDialog({
                       <>
                         {pending === 0 && preview.deleted_keys.length === 0 ? (
                           <Badge variant="success" className="gap-1">
-                            <CheckCircle2 className="h-3 w-3" /> Al día ({preview.unchanged_count})
+                            <CheckCircle2 className="h-3 w-3" />{" "}
+                            {t("scales.deltaSyncDialog.upToDate", {
+                              count: preview.unchanged_count,
+                            })}
                           </Badge>
                         ) : (
                           <>
-                            <Badge variant="default">+{preview.new_plus.length} nuevos</Badge>
+                            <Badge variant="default">
+                              {t("scales.deltaSyncDialog.newCount", {
+                                count: preview.new_plus.length,
+                              })}
+                            </Badge>
                             <Badge variant="warning">
-                              ~{preview.modified_plus.length} modificados
+                              {t("scales.deltaSyncDialog.modifiedCount", {
+                                count: preview.modified_plus.length,
+                              })}
                             </Badge>
                             {preview.deleted_keys.length > 0 && (
-                              <Badge variant="danger">-{preview.deleted_keys.length} bajas</Badge>
+                              <Badge variant="danger">
+                                {t("scales.deltaSyncDialog.deletedCount", {
+                                  count: preview.deleted_keys.length,
+                                })}
+                              </Badge>
                             )}
                             <span className="text-[11px] text-muted-foreground">
-                              ({preview.unchanged_count} sin cambios)
+                              {t("scales.deltaSyncDialog.unchangedCount", {
+                                count: preview.unchanged_count,
+                              })}
                             </span>
                           </>
                         )}

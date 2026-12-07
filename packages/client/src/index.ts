@@ -11,4 +11,5 @@ export * from "./scale-banks-748.js";
 export * from "./scale-machine-defaults.js";
 export * from "./scale-network-defaults.js";
 export * from "./scale-config-hierarchy.js";
+export * from "./scale-config-audit.js";
 export * from "./release-checker.js";

@@ -548,6 +548,30 @@ export interface ScaleImportResult {
   skipped_unchanged: number;
 }
 
+export interface PluAuditSummary {
+  key: PluKey;
+  description: string;
+  price_1: number;
+}
+
+export interface PluAuditDiff {
+  key: PluKey;
+  description: string;
+  expected_price_1: number;
+  actual_price_1: number;
+  diffs: FieldDiff[];
+}
+
+export interface ScalePluAuditReport {
+  scale_id: string;
+  expected_total: number;
+  actual_total: number;
+  matching_count: number;
+  modified_plus: PluAuditDiff[];
+  extra_on_scale_plus: PluAuditSummary[];
+  missing_on_scale_plus: PluAuditSummary[];
+}
+
 export interface GrandTotals {
   period: number;
   counter_sales: number;

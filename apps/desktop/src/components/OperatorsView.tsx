@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const MAX_OPERATORS = 99;
@@ -86,6 +87,7 @@ function isRowDirty(row: DraftRow): boolean {
 }
 
 export function OperatorsView({ branches, scales, onSuccess, onError }: OperatorsViewProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "");
   const [search, setSearch] = useState("");
@@ -203,8 +205,12 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       if (!q) {
         return true;
       }
-      const modeLabel = row.training_mode ? "aprendizaje" : "venta normal";
-      const sessionLabel = row.logged_on ? "entra en sistema" : "abandona sistema";
+      const modeLabel = (
+        row.training_mode ? t("operators.table.modeTraining") : t("operators.table.modeNormal")
+      ).toLowerCase();
+      const sessionLabel = (
+        row.logged_on ? t("operators.table.sessionOn") : t("operators.table.sessionOff")
+      ).toLowerCase();
       return (
         String(row.operator_id).includes(q) ||
         row.payroll_number.toLowerCase().includes(q) ||
@@ -214,7 +220,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         sessionLabel.includes(q)
       );
     });
-  }, [rows, search, filterMode]);
+  }, [rows, search, filterMode, t]);
 
   const updateDraft = (operatorId: number, patch: Partial<OperatorDraftFields>) => {
     const existing = savedBySlot.get(operatorId);
@@ -304,7 +310,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
     onSuccess: (count) => {
       setDrafts({});
       void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
-      onSuccess(`Se guardaron ${count} operador(es) en la sucursal.`);
+      onSuccess(t("operators.messages.saved", { count }));
     },
     onError: (err) => onError(String(err)),
   });
@@ -312,7 +318,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const importMutation = useMutation({
     mutationFn: async () => {
       if (!importScaleId || !selectedBranchId) {
-        throw new Error("Selecciona una báscula XS y una sucursal.");
+        throw new Error(t("operators.messages.selectScaleAndBranch"));
       }
       return invoke<OperatorImportResult>("import_operators_from_scale", {
         scaleId: importScaleId,
@@ -323,7 +329,11 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       setDrafts({});
       void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
       onSuccess(
-        `Importados ${res.imported} operador(es) desde báscula (${res.total_read} leídos, ${res.skipped_default} por defecto omitidos).`,
+        t("operators.messages.imported", {
+          imported: res.imported,
+          total: res.total_read,
+          skipped: res.skipped_default,
+        }),
       );
     },
     onError: (err) => onError(String(err)),
@@ -332,7 +342,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const copyMutation = useMutation({
     mutationFn: async () => {
       if (!copySourceBranchId || !selectedBranchId) {
-        throw new Error("Selecciona la sucursal de origen.");
+        throw new Error(t("operators.messages.selectSourceBranch"));
       }
       return invoke<number>("copy_branch_operators", {
         fromBranchId: copySourceBranchId,
@@ -342,7 +352,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
     onSuccess: (count) => {
       setDrafts({});
       void queryClient.invalidateQueries({ queryKey: ["branch_operators", selectedBranchId] });
-      onSuccess(`Se copiaron ${count} operador(es) a la sucursal actual.`);
+      onSuccess(t("operators.messages.copied", { count }));
     },
     onError: (err) => onError(String(err)),
   });
@@ -350,7 +360,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const syncMutation = useMutation({
     mutationFn: async () => {
       if (!selectedBranchId) {
-        throw new Error("Selecciona una sucursal.");
+        throw new Error(t("operators.messages.selectBranch"));
       }
       if (dirtyRows.length > 0) {
         await saveAllMutation.mutateAsync(dirtyRows);
@@ -366,18 +376,24 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
     onSuccess: (report) => {
       setLastSyncReport(report);
       if (report.scale_results.length === 0) {
-        onError("No hay básculas XS asignadas a esta sucursal.");
+        onError(t("operators.messages.noXsScales"));
         return;
       }
       const totalUpdated = report.scale_results.reduce((acc, r) => acc + r.updated, 0);
       const totalFailed = report.scale_results.reduce((acc, r) => acc + r.failed, 0);
       if (totalFailed === 0) {
         onSuccess(
-          `Operadores enviados a ${report.scale_results.length} báscula(s) XS (${totalUpdated} registros actualizados).`,
+          t("operators.messages.syncSuccess", {
+            scales: report.scale_results.length,
+            updated: totalUpdated,
+          }),
         );
       } else {
         onError(
-          `Envío completado con errores: ${totalUpdated} actualizados, ${totalFailed} con error.`,
+          t("operators.messages.syncPartialError", {
+            updated: totalUpdated,
+            failed: totalFailed,
+          }),
         );
       }
     },
@@ -394,8 +410,9 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-primary" />
-              <span className="text-sm font-medium">Sucursal:</span>
+              <span className="text-sm font-medium">{t("operators.branchLabel")}</span>
               <select
+                aria-label={t("operators.branchLabel")}
                 value={selectedBranchId}
                 onChange={(ev) => setSelectedBranchId(ev.target.value)}
                 className="rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -411,13 +428,18 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="default" className="gap-1">
                 <Users className="h-3 w-3" />
-                {configuredCount} / {MAX_OPERATORS} configurados
+                {t("operators.configuredBadge", {
+                  configured: configuredCount,
+                  max: MAX_OPERATORS,
+                })}
               </Badge>
               <Badge variant={branchScalesXs.length > 0 ? "success" : "default"}>
-                {branchScalesXs.length} báscula(s) XS en sucursal
+                {t("operators.xsScalesBadge", { count: branchScalesXs.length })}
               </Badge>
               {dirtyRows.length > 0 && (
-                <Badge variant="warning">{dirtyRows.length} cambio(s) sin guardar</Badge>
+                <Badge variant="warning">
+                  {t("operators.unsavedBadge", { count: dirtyRows.length })}
+                </Badge>
               )}
             </div>
           </div>
@@ -431,7 +453,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 disabled={saveAllMutation.isPending}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Descartar
+                {t("operators.discard")}
               </Button>
             )}
             <Button
@@ -440,17 +462,21 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
               disabled={dirtyRows.length === 0 || saveAllMutation.isPending}
             >
               <Save className="h-3.5 w-3.5" />
-              {saveAllMutation.isPending ? "Guardando..." : "Guardar cambios"}
+              {saveAllMutation.isPending ? t("operators.saving") : t("operators.saveChanges")}
             </Button>
           </div>
         </div>
 
         <p className="mt-2 text-xs text-muted-foreground">
-          El <strong>Número de nómina</strong> (máx. {MAX_SCALE_PAYROLL_LEN} caracteres),{" "}
-          <strong>PIN</strong> (hasta {MAX_SCALE_PIN_LEN} dígitos),{" "}
-          <strong>Nivel de seguridad</strong> (0–9), <strong>Modo</strong> (Venta normal vs.
-          Aprendizaje) y <strong>Sesión</strong> (Entra/Abandona sistema) se sincronizan directo con
-          la báscula XS. El <strong>Nombre</strong> es administrativo (solo OpenScale).
+          {t("operators.help.prefix")}
+          <strong>{t("operators.help.payroll")}</strong>{" "}
+          {t("operators.help.payrollDetail", { max: MAX_SCALE_PAYROLL_LEN })}{" "}
+          <strong>{t("operators.help.pin")}</strong>{" "}
+          {t("operators.help.pinDetail", { max: MAX_SCALE_PIN_LEN })}{" "}
+          <strong>{t("operators.help.security")}</strong> {t("operators.help.securityDetail")}{" "}
+          <strong>{t("operators.help.mode")}</strong> {t("operators.help.modeDetail")}{" "}
+          <strong>{t("operators.help.session")}</strong> {t("operators.help.sessionDetail")}{" "}
+          <strong>{t("operators.help.name")}</strong> {t("operators.help.nameDetail")}
         </p>
       </div>
 
@@ -462,7 +488,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-muted-foreground">
-                  Enviar operadores a básculas XS
+                  {t("operators.sync.label")}
                 </span>
                 <select
                   value={syncTargetScaleId}
@@ -470,8 +496,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                   className="rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
                 >
                   <option value="all_branch">
-                    Todas las XS de {selectedBranch?.name ?? "esta sucursal"} (
-                    {branchScalesXs.length})
+                    {t("operators.sync.allBranch", {
+                      branch: selectedBranch?.name ?? t("operators.sync.thisBranch"),
+                      count: branchScalesXs.length,
+                    })}
                   </option>
                   {branchScalesXs.map((scale) => (
                     <option key={scale.id} value={scale.id}>
@@ -488,7 +516,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                   onChange={(ev) => setOnlyConfiguredSync(ev.target.checked)}
                   className="h-4 w-4 rounded border-border accent-primary"
                 />
-                Enviar solo configurados (no resetear vacíos)
+                {t("operators.sync.onlyConfigured")}
               </label>
             </div>
 
@@ -501,7 +529,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
               }
             >
               <Send className="h-3.5 w-3.5" />
-              {syncMutation.isPending ? "Enviando..." : "Enviar a básculas"}
+              {syncMutation.isPending ? t("operators.sync.sending") : t("operators.sync.sendButton")}
             </Button>
           </div>
 
@@ -519,7 +547,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                   <Check className="h-3.5 w-3.5" />
                   <span className="font-medium">{res.scale_name}:</span>
                   <span>
-                    {res.updated} OK{res.failed > 0 ? ` · ${res.failed} error(es)` : ""}
+                    {t("operators.sync.okCount", { updated: res.updated })}
+                    {res.failed > 0 ? t("operators.sync.failedPart", { failed: res.failed }) : ""}
                   </span>
                   {res.error && <span className="opacity-80">({res.error})</span>}
                 </div>
@@ -533,7 +562,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           <div className="flex items-end gap-2">
             <label className="flex flex-1 flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">
-                Importar desde báscula XS
+                {t("operators.import.label")}
               </span>
               <select
                 value={importScaleId}
@@ -542,7 +571,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
               >
                 {allXsScales.length === 0 ? (
-                  <option value="">Sin básculas XS registradas</option>
+                  <option value="">{t("operators.import.noScales")}</option>
                 ) : (
                   allXsScales.map((scale) => (
                     <option key={scale.id} value={scale.id}>
@@ -559,7 +588,9 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
               disabled={!importScaleId || importMutation.isPending}
             >
               <Download className="h-3.5 w-3.5" />
-              {importMutation.isPending ? "Leyendo..." : "Importar"}
+              {importMutation.isPending
+                ? t("operators.import.reading")
+                : t("operators.import.button")}
             </Button>
           </div>
 
@@ -567,7 +598,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             <div className="flex items-end gap-2 border-t border-border pt-2">
               <label className="flex flex-1 flex-col gap-1">
                 <span className="text-xs font-medium text-muted-foreground">
-                  Copiar de otra sucursal
+                  {t("operators.copy.label")}
                 </span>
                 <select
                   value={copySourceBranchId}
@@ -588,7 +619,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 disabled={!copySourceBranchId || copyMutation.isPending}
               >
                 <Copy className="h-3.5 w-3.5" />
-                Copiar
+                {t("operators.copy.button")}
               </Button>
             </div>
           )}
@@ -603,7 +634,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             type="text"
             value={search}
             onChange={(ev) => setSearch(ev.target.value)}
-            placeholder="Buscar por #, nómina, nombre, PIN o modo..."
+            placeholder={t("operators.filters.searchPlaceholder")}
             className={`${INPUT_CLASS} pl-8`}
           />
         </div>
@@ -614,14 +645,14 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             variant={filterMode === "all" ? "default" : "outline"}
             onClick={() => setFilterMode("all")}
           >
-            Todos (1–99)
+            {t("operators.filters.all")}
           </Button>
           <Button
             size="sm"
             variant={filterMode === "configured" ? "default" : "outline"}
             onClick={() => setFilterMode("configured")}
           >
-            Configurados ({configuredCount})
+            {t("operators.filters.configured", { count: configuredCount })}
           </Button>
           <Button
             size="sm"
@@ -629,7 +660,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
             onClick={() => setFilterMode("dirty")}
             disabled={dirtyRows.length === 0 && filterMode !== "dirty"}
           >
-            Modificados ({dirtyRows.length})
+            {t("operators.filters.dirty", { count: dirtyRows.length })}
           </Button>
         </div>
       </div>
@@ -640,46 +671,36 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           <table className="w-full min-w-[980px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
               <tr className="text-left text-xs font-medium text-muted-foreground">
-                <th className="w-16 px-2.5 py-2.5">Op. #</th>
+                <th className="w-16 px-2.5 py-2.5">{t("operators.columns.opNumber")}</th>
                 <th className="w-44 px-2.5 py-2.5">
-                  Nómina <span className="font-normal opacity-75">(báscula)</span>
+                  {t("operators.columns.payroll")}{" "}
+                  <span className="font-normal opacity-75">{t("operators.columns.payrollTag")}</span>
                 </th>
                 <th className="min-w-[160px] px-2.5 py-2.5">
-                  Nombre <span className="font-normal opacity-75">(OpenScale)</span>
+                  {t("operators.columns.name")}{" "}
+                  <span className="font-normal opacity-75">{t("operators.columns.nameTag")}</span>
                 </th>
-                <th
-                  className="w-28 px-2.5 py-2.5"
-                  title="Clave numérica del operador en la báscula (0 a 7 dígitos)"
-                >
-                  PIN
+                <th className="w-28 px-2.5 py-2.5" title={t("operators.columns.pinTooltip")}>
+                  {t("operators.columns.pin")}
                 </th>
-                <th
-                  className="w-24 px-2.5 py-2.5"
-                  title="Jerarquía de permisos en la báscula (0 = básico, 9 = supervisor)"
-                >
-                  Seguridad
+                <th className="w-24 px-2.5 py-2.5" title={t("operators.columns.securityTooltip")}>
+                  {t("operators.columns.security")}
                 </th>
-                <th
-                  className="w-36 px-2.5 py-2.5"
-                  title="Venta normal acumula ventas reales; Aprendizaje permite practicar sin afectar totales"
-                >
-                  Modo venta
+                <th className="w-36 px-2.5 py-2.5" title={t("operators.columns.saleModeTooltip")}>
+                  {t("operators.columns.saleMode")}
                 </th>
-                <th
-                  className="w-40 px-2.5 py-2.5"
-                  title="Estado de sesión del operador en la báscula (Entra en sistema / Abandona sistema)"
-                >
-                  Sesión
+                <th className="w-40 px-2.5 py-2.5" title={t("operators.columns.sessionTooltip")}>
+                  {t("operators.columns.session")}
                 </th>
-                <th className="w-28 px-2.5 py-2.5">Estado</th>
-                <th className="w-20 px-2.5 py-2.5 text-right">Acciones</th>
+                <th className="w-28 px-2.5 py-2.5">{t("operators.columns.status")}</th>
+                <th className="w-20 px-2.5 py-2.5 text-right">{t("operators.columns.actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                    No hay operadores que coincidan con el filtro actual.
+                    {t("operators.table.empty")}
                   </td>
                 </tr>
               ) : (
@@ -708,7 +729,9 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           onChange={(ev) =>
                             updateDraft(row.operator_id, { payroll_number: ev.target.value })
                           }
-                          placeholder={`Operador ${row.operator_id}`}
+                          placeholder={t("operators.table.payrollPlaceholder", {
+                            id: row.operator_id,
+                          })}
                           className={`${INPUT_CLASS} font-mono`}
                         />
                       </td>
@@ -718,7 +741,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           maxLength={80}
                           value={row.name}
                           onChange={(ev) => updateDraft(row.operator_id, { name: ev.target.value })}
-                          placeholder="Nombre administrativo"
+                          placeholder={t("operators.table.namePlaceholder")}
                           className={INPUT_CLASS}
                         />
                       </td>
@@ -733,7 +756,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                               pin: ev.target.value.replace(/\D/g, "").slice(0, MAX_SCALE_PIN_LEN),
                             })
                           }
-                          placeholder="Sin PIN"
+                          placeholder={t("operators.table.pinPlaceholder")}
                           className={`${INPUT_CLASS} font-mono tabular-nums`}
                         />
                       </td>
@@ -749,7 +772,11 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                         >
                           {SECURITY_LEVELS.map((lvl) => (
                             <option key={lvl} value={lvl}>
-                              {lvl === 0 ? "0 (Básico)" : lvl === 9 ? "9 (Sup.)" : String(lvl)}
+                              {lvl === 0
+                                ? t("operators.table.secBasic")
+                                : lvl === 9
+                                  ? t("operators.table.secSupervisor")
+                                  : String(lvl)}
                             </option>
                           ))}
                         </select>
@@ -768,8 +795,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                               : ""
                           }`}
                         >
-                          <option value="normal">Venta normal</option>
-                          <option value="training">Aprendizaje</option>
+                          <option value="normal">{t("operators.table.modeNormal")}</option>
+                          <option value="training">{t("operators.table.modeTraining")}</option>
                         </select>
                       </td>
                       <td className="px-2.5 py-1.5">
@@ -786,21 +813,23 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                               : ""
                           }`}
                         >
-                          <option value="on">Entra en sistema</option>
-                          <option value="off">Abandona sistema</option>
+                          <option value="on">{t("operators.table.sessionOn")}</option>
+                          <option value="off">{t("operators.table.sessionOff")}</option>
                         </select>
                       </td>
                       <td className="px-2.5 py-1.5">
                         {dirty ? (
                           <Badge variant="warning" className="text-[11px]">
-                            Sin guardar
+                            {t("operators.table.statusUnsaved")}
                           </Badge>
                         ) : configured ? (
                           <Badge variant="success" className="text-[11px]">
-                            Configurado
+                            {t("operators.table.statusConfigured")}
                           </Badge>
                         ) : (
-                          <span className="text-xs text-muted-foreground">Sin asignar</span>
+                          <span className="text-xs text-muted-foreground">
+                            {t("operators.table.statusUnassigned")}
+                          </span>
                         )}
                       </td>
                       <td className="px-2.5 py-1.5 text-right">
@@ -809,7 +838,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                             <Button
                               size="sm"
                               variant="ghost"
-                              title="Guardar este operador"
+                              title={t("operators.table.saveRowTitle")}
+                              aria-label={t("operators.table.saveRowTitle")}
                               disabled={saveAllMutation.isPending}
                               onClick={() => saveAllMutation.mutate([row])}
                             >
@@ -820,7 +850,8 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                             <Button
                               size="sm"
                               variant="ghost"
-                              title="Restablecer operador a valores por defecto"
+                              title={t("operators.table.resetRowTitle")}
+                              aria-label={t("operators.table.resetRowTitle")}
                               onClick={() =>
                                 updateDraft(row.operator_id, {
                                   payroll_number: "",

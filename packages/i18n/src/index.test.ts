@@ -2,11 +2,24 @@ import { describe, expect, it } from "vitest";
 
 import { SUPPORTED_LANGUAGES, initOpenScaleI18n, resources } from "./index.js";
 
+function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const keys: string[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      keys.push(...collectLeafKeys(v as Record<string, unknown>, path));
+    } else {
+      keys.push(path);
+    }
+  }
+  return keys.sort();
+}
+
 describe("@openscale/i18n", () => {
-  it("exposes English and Spanish dictionaries with matching top-level keys", () => {
+  it("exposes English and Spanish dictionaries with matching keys", () => {
     expect(SUPPORTED_LANGUAGES).toEqual(["en", "es"]);
-    expect(Object.keys(resources.en.translation).sort()).toEqual(
-      Object.keys(resources.es.translation).sort(),
+    expect(collectLeafKeys(resources.en.translation)).toEqual(
+      collectLeafKeys(resources.es.translation),
     );
   });
 

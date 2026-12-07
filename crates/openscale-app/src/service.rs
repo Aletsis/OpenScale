@@ -27,6 +27,9 @@ use crate::health_monitor::{
     start_health_monitor as start_health_monitor_impl,
 };
 use crate::identity::{DiscoveredScaleMatch, classify_discovered_scales};
+use crate::audit_engine::{
+    ScalePluAuditReport, audit_scale_plus as audit_scale_plus_impl,
+};
 use crate::import_engine::{
     ImportSelection, ScaleImportApplyRequest, ScaleImportPreview, ScaleImportResult,
     apply_scale_import as apply_scale_import_impl,
@@ -1198,6 +1201,10 @@ impl OpenScaleApp {
         request: ScaleImportApplyRequest,
     ) -> Result<ScaleImportResult, AppError> {
         apply_scale_import_impl(&self.db, request).await
+    }
+
+    pub async fn audit_scale_plus(&self, scale_id: Uuid) -> Result<ScalePluAuditReport, AppError> {
+        audit_scale_plus_impl(&self.db, &self.scales, &self.sync, self.store_id, scale_id).await
     }
 
     /// Pushes all active local master tables to a target scale.

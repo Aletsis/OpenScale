@@ -734,10 +734,7 @@ mod tests {
             LogChannel::from_target("openscale_storage::pool"),
             LogChannel::Database
         );
-        assert_eq!(
-            LogChannel::from_target("sqlx::query"),
-            LogChannel::Database
-        );
+        assert_eq!(LogChannel::from_target("sqlx::query"), LogChannel::Database);
         assert_eq!(
             LogChannel::from_target("frontend::App.tsx"),
             LogChannel::Frontend
@@ -776,7 +773,10 @@ mod tests {
 
         let info = manager.info().expect("log info");
         assert_eq!(info.files.len(), 4);
-        assert_eq!(info.channels, vec!["backend", "scales", "database", "frontend"]);
+        assert_eq!(
+            info.channels,
+            vec!["backend", "scales", "database", "frontend"]
+        );
         assert!(info.files.iter().all(|f| f.is_current));
 
         let backend_file = manager
@@ -836,8 +836,16 @@ mod tests {
         let dir = temp_log_dir("traversal");
         let manager = LogManager::init(dir.clone()).expect("init log manager");
 
-        assert!(manager.read_entries(Some("../secret.log"), 50, None).is_err());
-        assert!(manager.read_entries(Some("foo\\bar.log"), 50, None).is_err());
+        assert!(
+            manager
+                .read_entries(Some("../secret.log"), 50, None)
+                .is_err()
+        );
+        assert!(
+            manager
+                .read_entries(Some("foo\\bar.log"), 50, None)
+                .is_err()
+        );
         assert!(manager.read_entries(Some("notes.txt"), 50, None).is_err());
 
         let _ = fs::remove_dir_all(&dir);

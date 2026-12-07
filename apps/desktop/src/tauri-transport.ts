@@ -19,6 +19,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScalePluAuditReport,
   ScalePluSyncState,
   SyncJobItemRecord,
   SyncJobRecord,
@@ -155,6 +156,10 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   applyScaleImport(request: ScaleImportApplyRequest): Promise<ScaleImportResult> {
     return invoke<ScaleImportResult>("apply_scale_import", { request });
+  }
+
+  auditScalePlus(scaleId: string): Promise<ScalePluAuditReport> {
+    return invoke<ScalePluAuditReport>("audit_scale_plus", { scaleId });
   }
 
   syncScale(scaleId: string, mode: SyncMode): Promise<SyncReport> {

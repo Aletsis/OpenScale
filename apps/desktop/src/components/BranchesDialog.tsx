@@ -2,6 +2,7 @@ import type { Branch, BranchCatalogMode } from "@openscale/client";
 import { Badge, Button, Dialog } from "@openscale/ui";
 import { Building2, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface BranchesDialogProps {
   open: boolean;
@@ -23,6 +24,7 @@ export function BranchesDialog({
   onSave,
   onDelete,
 }: BranchesDialogProps) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState<Branch | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -95,10 +97,10 @@ export function BranchesDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Sucursales de Básculas"
-      description="Administra las sucursales. Cada sucursal puede manejar un catálogo distinto de PLUs y precios propios opcionales."
+      title={t("scales.branchesDialog.title")}
+      description={t("scales.branchesDialog.description")}
       size="lg"
-      closeLabel="Cerrar"
+      closeLabel={t("common.close")}
     >
       <div className="space-y-4">
         <form
@@ -106,58 +108,66 @@ export function BranchesDialog({
           className="grid grid-cols-1 gap-3 rounded-md border border-border bg-muted/30 p-3 text-sm sm:grid-cols-12"
         >
           <label className="flex flex-col gap-1 sm:col-span-3">
-            <span className="text-xs font-medium text-muted-foreground">Código</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("scales.branchesDialog.code")}
+            </span>
             <input
               type="text"
               required
               maxLength={16}
               value={code}
               onChange={(ev) => setCode(ev.target.value)}
-              placeholder="SUC01"
+              placeholder={t("scales.branchesDialog.codePlaceholder")}
               className={INPUT_CLASS}
             />
           </label>
           <label className="flex flex-col gap-1 sm:col-span-4">
-            <span className="text-xs font-medium text-muted-foreground">Nombre</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("scales.branchesDialog.name")}
+            </span>
             <input
               type="text"
               required
               value={name}
               onChange={(ev) => setName(ev.target.value)}
-              placeholder="Sucursal Centro"
+              placeholder={t("scales.branchesDialog.namePlaceholder")}
               className={INPUT_CLASS}
             />
           </label>
           <label className="flex flex-col gap-1 sm:col-span-5">
-            <span className="text-xs font-medium text-muted-foreground">Catálogo de PLUs</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("scales.branchesDialog.catalogMode")}
+            </span>
             <select
               value={catalogMode}
               onChange={(ev) => setCatalogMode(ev.target.value as BranchCatalogMode)}
               className={INPUT_CLASS}
             >
-              <option value="all">Todos los PLUs del Catálogo Maestro</option>
-              <option value="selected">Catálogo personalizado (seleccionar PLUs)</option>
+              <option value="all">{t("scales.branchesDialog.catalogAll")}</option>
+              <option value="selected">{t("scales.branchesDialog.catalogSelected")}</option>
             </select>
           </label>
           <label className="flex flex-col gap-1 sm:col-span-8">
-            <span className="text-xs font-medium text-muted-foreground">Dirección (opcional)</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("scales.branchesDialog.address")}
+            </span>
             <input
               type="text"
               value={address}
               onChange={(ev) => setAddress(ev.target.value)}
-              placeholder="Calle, colonia o referencia"
+              placeholder={t("scales.branchesDialog.addressPlaceholder")}
               className={INPUT_CLASS}
             />
           </label>
           <div className="flex items-end justify-end gap-2 sm:col-span-4">
             {editing && (
               <Button type="button" size="sm" variant="ghost" onClick={resetForm}>
-                Cancelar
+                {t("common.cancel")}
               </Button>
             )}
             <Button type="submit" size="sm" disabled={isSaving}>
               <Plus className="h-3.5 w-3.5" />
-              {editing ? "Actualizar" : "Agregar"}
+              {editing ? t("scales.branchesDialog.update") : t("scales.branchesDialog.add")}
             </Button>
           </div>
         </form>
@@ -165,7 +175,7 @@ export function BranchesDialog({
         <div className="divide-y divide-border rounded-md border border-border">
           {branches.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">
-              No hay sucursales registradas.
+              {t("scales.branchesDialog.empty")}
             </div>
           ) : (
             branches.map((branch) => (
@@ -181,7 +191,9 @@ export function BranchesDialog({
                     </span>
                     <span className="font-medium">{branch.name}</span>
                     <Badge variant={branch.catalog_mode === "selected" ? "warning" : "default"}>
-                      {branch.catalog_mode === "selected" ? "Catálogo propio" : "Todos los PLUs"}
+                      {branch.catalog_mode === "selected"
+                        ? t("scales.branchesDialog.badgeSelected")
+                        : t("scales.branchesDialog.badgeAll")}
                     </Badge>
                   </div>
                   {branch.address && (
@@ -195,7 +207,8 @@ export function BranchesDialog({
                     size="icon"
                     variant="ghost"
                     onClick={() => startEdit(branch)}
-                    title="Editar sucursal"
+                    title={t("scales.branchesDialog.editBranch")}
+                    aria-label={t("scales.branchesDialog.editBranch")}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
@@ -204,7 +217,8 @@ export function BranchesDialog({
                     variant="ghost"
                     disabled={branches.length <= 1}
                     onClick={() => void onDelete(branch)}
-                    title="Eliminar sucursal"
+                    title={t("scales.branchesDialog.deleteBranch")}
+                    aria-label={t("scales.branchesDialog.deleteBranch")}
                   >
                     <Trash2 className="h-3.5 w-3.5 text-destructive" />
                   </Button>

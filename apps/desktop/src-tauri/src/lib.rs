@@ -11,8 +11,9 @@ use openscale_app::{
     BarcodeDeployReport, DEFAULT_HEALTH_CHECK_INTERVAL, DeltaSyncPreview, DiscoveredScaleMatch,
     ImportSelection, InstallCheckResult, OpenScaleApp, OperatorImportResult, OperatorSyncReport,
     PriceChangeItem, PriceChangeReport, ScaleHealthCheckResult, ScaleImportApplyRequest,
-    ScaleImportPreview, ScaleImportResult, SyncMode, SyncReport, default_system_data_dir,
-    default_user_data_dir, inspect_installation_with_fallback, record_installation_with_fallback,
+    ScaleImportPreview, ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport,
+    default_system_data_dir, default_user_data_dir, inspect_installation_with_fallback,
+    record_installation_with_fallback,
 };
 use openscale_domain::{
     BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, LabelFormat, MoneyCents,
@@ -630,6 +631,18 @@ async fn apply_scale_import(
         .apply_scale_import(request)
         .await
         .map_err(|e| log_cmd_err("apply_scale_import", &ctx, e))
+}
+
+#[tauri::command]
+async fn audit_scale_plus(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<ScalePluAuditReport, String> {
+    state
+        .app
+        .audit_scale_plus(scale_id)
+        .await
+        .map_err(|e| log_cmd_err("audit_scale_plus", &format!("scale_id={scale_id}"), e))
 }
 
 #[tauri::command]
@@ -1666,6 +1679,7 @@ pub fn run() {
             import_from_scale,
             preview_import_from_scale,
             apply_scale_import,
+            audit_scale_plus,
             sync_scale,
             preview_delta_sync,
             sync_scale_with_options,

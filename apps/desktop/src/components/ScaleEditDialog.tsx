@@ -1,6 +1,7 @@
 import type { Branch, Department, Scale } from "@openscale/client";
 import { Button, Dialog } from "@openscale/ui";
 import { type FormEvent, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface ScaleEditDialogProps {
   open: boolean;
@@ -22,6 +23,7 @@ export function ScaleEditDialog({
   onClose,
   onSave,
 }: ScaleEditDialogProps) {
+  const { t } = useTranslation();
   const [name, setName] = useState("");
   const [branchId, setBranchId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
@@ -77,17 +79,21 @@ export function ScaleEditDialog({
     <Dialog
       open={open && scale !== null}
       onClose={onClose}
-      title={scale ? `Editar báscula — ${scale.name}` : "Editar báscula"}
-      description="Actualiza el nombre, sucursal, departamento o parámetros de red de la báscula."
+      title={
+        scale
+          ? t("scales.editDialog.titleWithName", { name: scale.name })
+          : t("scales.editDialog.title")
+      }
+      description={t("scales.editDialog.description")}
       size="md"
-      closeLabel="Cerrar"
+      closeLabel={t("common.close")}
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={onClose} disabled={isSaving}>
-            Cancelar
+            {t("common.cancel")}
           </Button>
           <Button size="sm" type="submit" form="edit-scale-form" disabled={isSaving}>
-            Guardar cambios
+            {t("scales.editDialog.saveChanges")}
           </Button>
         </>
       }
@@ -98,7 +104,9 @@ export function ScaleEditDialog({
         className="grid grid-cols-1 gap-3.5 text-sm sm:grid-cols-2"
       >
         <label className="flex flex-col gap-1 sm:col-span-2">
-          <span className="text-xs font-medium text-muted-foreground">Nombre</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.name")}
+          </span>
           <input
             type="text"
             required
@@ -109,13 +117,15 @@ export function ScaleEditDialog({
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Sucursal</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.branch")}
+          </span>
           <select
             value={branchId}
             onChange={(ev) => setBranchId(ev.target.value)}
             className={INPUT_CLASS}
           >
-            <option value="">Sin sucursal asignada</option>
+            <option value="">{t("scales.editDialog.noBranch")}</option>
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 [{b.code}] {b.name}
@@ -125,13 +135,15 @@ export function ScaleEditDialog({
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Departamento</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.department")}
+          </span>
           <select
             value={departmentId}
             onChange={(ev) => setDepartmentId(ev.target.value)}
             className={INPUT_CLASS}
           >
-            <option value="">Sin departamento asignado</option>
+            <option value="">{t("scales.editDialog.noDepartment")}</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
                 DID {d.did} — {d.name}
@@ -141,7 +153,9 @@ export function ScaleEditDialog({
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Dirección IP</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.ipAddress")}
+          </span>
           <input
             type="text"
             required
@@ -152,7 +166,9 @@ export function ScaleEditDialog({
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Puerto de datos</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.dataPort")}
+          </span>
           <input
             type="number"
             required
@@ -165,7 +181,9 @@ export function ScaleEditDialog({
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Puerto de servicio (XS)</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("scales.editDialog.servicePort")}
+          </span>
           <input
             type="number"
             min={1}
@@ -179,11 +197,12 @@ export function ScaleEditDialog({
 
         <div className="flex flex-col justify-center gap-0.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
           <span className="text-muted-foreground">
-            Serie:{" "}
+            {t("scales.editDialog.serial")}{" "}
             <strong className="font-mono text-foreground">{scale?.serial_number ?? "—"}</strong>
           </span>
           <span className="text-muted-foreground">
-            MAC: <strong className="font-mono text-foreground">{scale?.mac_address ?? "—"}</strong>
+            {t("scales.editDialog.mac")}{" "}
+            <strong className="font-mono text-foreground">{scale?.mac_address ?? "—"}</strong>
           </span>
         </div>
       </form>

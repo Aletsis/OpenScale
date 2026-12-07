@@ -23,6 +23,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface PriceChangeViewProps {
   plus: Plu[];
@@ -57,6 +58,7 @@ export function PriceChangeView({
   onUpdated,
   onError,
 }: PriceChangeViewProps) {
+  const { t } = useTranslation();
   const transport = useOpenScaleTransport();
   const [activeSubTab, setActiveSubTab] = useState<ViewTab>("apply");
   const [search, setSearch] = useState("");
@@ -363,7 +365,13 @@ export function PriceChangeView({
       await transport.deleteBranchPluPrice(branch.id, plu.key);
       await loadBranchMeta();
       onUpdated(
-        `PLU ${plu.key.did}:${plu.key.plu} en [${branch.code}] ${branch.name} volvió a heredar el precio global (${formatCents(plu.price_1)}).`,
+        t("priceChange.messages.revertedOverride", {
+          did: plu.key.did,
+          plu: plu.key.plu,
+          code: branch.code,
+          name: branch.name,
+          price: formatCents(plu.price_1),
+        }),
       );
     } catch (err) {
       onError(String(err));
@@ -398,7 +406,7 @@ export function PriceChangeView({
       const p1 = Number.parseFloat(entry.newPrice1);
       const p2 = Number.parseFloat(entry.newPrice2);
       if (!Number.isFinite(p1) || p1 < 0) {
-        onError(`Precio inválido para PLU ${entry.plu.key.plu}`);
+        onError(t("priceChange.messages.invalidPrice", { plu: entry.plu.key.plu }));
         return;
       }
       items.push({
@@ -412,8 +420,11 @@ export function PriceChangeView({
     const targets = selectedVisibleScales.map((s) => s.id);
     const branchId = scope === "global" ? null : scope;
     const scopeLabel = activeBranch
-      ? `sucursal [${activeBranch.code}] ${activeBranch.name}`
-      : "catálogo global";
+      ? t("priceChange.scope.branchSummaryLabel", {
+          code: activeBranch.code,
+          name: activeBranch.name,
+        })
+      : t("priceChange.scope.globalSummaryLabel");
 
     setIsApplying(true);
     try {
@@ -430,16 +441,37 @@ export function PriceChangeView({
       await loadBranchMeta();
       const failDetails =
         totalFailed > 0
-          ? ` (${totalFailed} fallidos${offlineScales > 0 ? `, ${offlineScales} báscula(s) desconectada(s) en cola de reintento` : ""}${rejectedCount > 0 ? `, ${rejectedCount} rechazado(s) por protocolo` : ""})`
+          ? t("priceChange.messages.failDetails", {
+              failed: totalFailed,
+              offlinePart:
+                offlineScales > 0
+                  ? t("priceChange.messages.offlinePart", { count: offlineScales })
+                  : "",
+              rejectedPart:
+                rejectedCount > 0
+                  ? t("priceChange.messages.rejectedPart", { count: rejectedCount })
+                  : "",
+            })
           : "";
       const partialNote =
         sendImmediately && targets.length < visibleScales.length
-          ? ` Envío parcial: ${visibleScales.length - targets.length} báscula(s) quedaron con su precio anterior.`
+          ? t("priceChange.messages.partialNote", { count: visibleScales.length - targets.length })
           : "";
       onUpdated(
         sendImmediately
-          ? `Cambio de precio aplicado en ${scopeLabel}: ${report.updated_catalog} PLU(s), ${totalSent} envíos rápidos a ${okScales}/${report.scale_results.length} báscula(s)${failDetails}.${partialNote}`
-          : `Cambio de precio guardado en ${scopeLabel} (${report.updated_catalog} PLU(s)).`,
+          ? t("priceChange.messages.appliedAndSent", {
+              scope: scopeLabel,
+              catalog: report.updated_catalog,
+              sent: totalSent,
+              ok: okScales,
+              total: report.scale_results.length,
+              failDetails,
+              partialNote,
+            })
+          : t("priceChange.messages.savedOnly", {
+              scope: scopeLabel,
+              catalog: report.updated_catalog,
+            }),
       );
     } catch (err) {
       onError(String(err));
@@ -461,7 +493,12 @@ export function PriceChangeView({
         const failed = reports.reduce((acc, r) => acc + r.failed_plus, 0);
         await loadBranchMeta();
         onUpdated(
-          `Sincronización de desfasadas completada: ${sent} PLU(s) enviados a ${reports.length} báscula(s)${failed > 0 ? ` (${failed} fallidos)` : ""}.`,
+          t("priceChange.messages.driftedSyncDone", {
+            sent,
+            scales: reports.length,
+            failedPart:
+              failed > 0 ? t("priceChange.messages.driftedSyncFailedPart", { failed }) : "",
+          }),
         );
       } else {
         let sent = 0;
@@ -473,7 +510,12 @@ export function PriceChangeView({
         }
         await loadBranchMeta();
         onUpdated(
-          `Sincronización de desfasadas completada: ${sent} PLU(s) enviados a ${scaleIds.length} báscula(s)${failed > 0 ? ` (${failed} fallidos)` : ""}.`,
+          t("priceChange.messages.driftedSyncDone", {
+            sent,
+            scales: scaleIds.length,
+            failedPart:
+              failed > 0 ? t("priceChange.messages.driftedSyncFailedPart", { failed }) : "",
+          }),
         );
       }
     } catch (err) {
@@ -514,7 +556,7 @@ export function PriceChangeView({
             onClick={() => setActiveSubTab("apply")}
           >
             <DollarSign className="h-3.5 w-3.5" />
-            Aplicar Cambios
+            {t("priceChange.tabs.apply")}
           </Button>
           <Button
             size="sm"
@@ -522,25 +564,28 @@ export function PriceChangeView({
             onClick={() => setActiveSubTab("matrix")}
           >
             <TableProperties className="h-3.5 w-3.5" />
-            Precios por Sucursal y Báscula
+            {t("priceChange.tabs.matrix")}
             {driftSummary.driftedPluIds.size > 0 && (
               <Badge variant="warning" className="ml-1">
-                {driftSummary.driftedPluIds.size} desfasado(s)
+                {t("priceChange.driftedBadge", { count: driftSummary.driftedPluIds.size })}
               </Badge>
             )}
           </Button>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>
-            {branchPrices.length} precio(s) propio(s) · {driftSummary.driftedScaleIds.size}{" "}
-            báscula(s) con desfase
+            {t("priceChange.metaSummary", {
+              overrides: branchPrices.length,
+              driftedScales: driftSummary.driftedScaleIds.size,
+            })}
           </span>
           <Button
             size="sm"
             variant="ghost"
             disabled={isLoadingMeta}
             onClick={() => void loadBranchMeta()}
-            title="Actualizar precios por sucursal y estado de básculas"
+            title={t("priceChange.refreshTitle")}
+            aria-label={t("priceChange.refreshTitle")}
           >
             <RefreshCw className={isLoadingMeta ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
           </Button>
@@ -554,10 +599,15 @@ export function PriceChangeView({
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">
                 {activeBranch
-                  ? `PLUs en [${activeBranch.code}] ${activeBranch.name}`
-                  : "Buscar PLUs (Catálogo Global)"}
+                  ? t("priceChange.picker.branchTitle", {
+                      code: activeBranch.code,
+                      name: activeBranch.name,
+                    })
+                  : t("priceChange.picker.globalTitle")}
               </h3>
-              <Badge variant="default">{plus.length} PLUs</Badge>
+              <Badge variant="default">
+                {t("priceChange.picker.pluCount", { count: plus.length })}
+              </Badge>
             </div>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -565,7 +615,7 @@ export function PriceChangeView({
                 type="search"
                 value={search}
                 onChange={(ev) => setSearch(ev.target.value)}
-                placeholder="Buscar por PLU, descripción o EAN..."
+                placeholder={t("priceChange.picker.searchPlaceholder")}
                 className="w-full rounded-md border border-border bg-background py-1.5 pr-3 pl-8 text-sm"
               />
             </div>
@@ -597,7 +647,7 @@ export function PriceChangeView({
                         <span className="truncate">{plu.description}</span>
                         {hasDrift && (
                           <span
-                            title="Algunas básculas tienen un precio distinto (envío parcial o pendiente)"
+                            title={t("priceChange.picker.driftTooltip")}
                             className="shrink-0 text-amber-600"
                           >
                             <AlertTriangle className="h-3.5 w-3.5" />
@@ -606,7 +656,10 @@ export function PriceChangeView({
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                         <span>
-                          {activeBranch ? "Sucursal" : "Global"}: {formatCents(eff.price1)}
+                          {activeBranch
+                            ? t("priceChange.picker.branchLabel")
+                            : t("priceChange.picker.globalLabel")}
+                          : {formatCents(eff.price1)}
                           {eff.price2 > 0 ? ` · P2: ${formatCents(eff.price2)}` : ""}
                         </span>
                         {activeBranch && (
@@ -614,15 +667,21 @@ export function PriceChangeView({
                             variant={eff.isOverride ? "warning" : "default"}
                             className="text-[10px]"
                           >
-                            {eff.isOverride ? "Propio" : "Global"}
+                            {eff.isOverride
+                              ? t("priceChange.picker.customBadge")
+                              : t("priceChange.picker.globalLabel")}
                           </Badge>
                         )}
                         {activeBranch && eff.isOverride && (
                           <span className="text-[10px] opacity-75">
-                            (Global: {formatCents(plu.price_1)})
+                            {t("priceChange.picker.globalParenthesis", {
+                              price: formatCents(plu.price_1),
+                            })}
                           </span>
                         )}
-                        {!assigned && <Badge variant="default">No asignado</Badge>}
+                        {!assigned && (
+                          <Badge variant="default">{t("priceChange.picker.notAssigned")}</Badge>
+                        )}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -630,7 +689,8 @@ export function PriceChangeView({
                         <Button
                           size="icon"
                           variant="ghost"
-                          title="Quitar precio propio y volver a usar el precio global"
+                          title={t("priceChange.picker.revertTooltip")}
+                          aria-label={t("priceChange.picker.revertTooltip")}
                           onClick={() => void handleRevertBranchOverride(activeBranch, plu)}
                         >
                           <RotateCcw className="h-3.5 w-3.5 text-muted-foreground" />
@@ -642,7 +702,7 @@ export function PriceChangeView({
                         disabled={inQueue || !assigned}
                         onClick={() => addToQueue(plu)}
                       >
-                        {inQueue ? "En cola" : "Agregar"}
+                        {inQueue ? t("priceChange.picker.inQueue") : t("priceChange.picker.add")}
                       </Button>
                     </div>
                   </div>
@@ -658,23 +718,29 @@ export function PriceChangeView({
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-primary" />
                 <div>
-                  <div className="font-semibold text-foreground">Alcance del cambio de precio</div>
+                  <div className="font-semibold text-foreground">
+                    {t("priceChange.scope.title")}
+                  </div>
                   <div className="text-[11px] text-muted-foreground">
                     {activeBranch
-                      ? `Guarda precios propios solo para [${activeBranch.code}] ${activeBranch.name} sin modificar el catálogo global ni otras sucursales.`
-                      : "Actualiza el Catálogo Global (aplica a todas las sucursales que no tengan precio propio)."}
+                      ? t("priceChange.scope.branchHint", {
+                          code: activeBranch.code,
+                          name: activeBranch.name,
+                        })
+                      : t("priceChange.scope.globalHint")}
                   </div>
                 </div>
               </div>
               <select
+                aria-label={t("priceChange.scope.title")}
                 value={scope}
                 onChange={(ev) => handleScopeChange(ev.target.value)}
                 className="rounded border border-border bg-background px-2.5 py-1.5 text-xs font-medium"
               >
-                <option value="global">Catálogo Global (todas las sucursales)</option>
+                <option value="global">{t("priceChange.scope.globalOption")}</option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    Solo sucursal: [{b.code}] {b.name}
+                    {t("priceChange.scope.branchOption", { code: b.code, name: b.name })}
                   </option>
                 ))}
               </select>
@@ -684,7 +750,7 @@ export function PriceChangeView({
               <div className="flex items-center gap-2">
                 <DollarSign className="h-4 w-4 text-primary" />
                 <h3 className="text-sm font-semibold">
-                  Cola de Cambio de Precio ({queueList.length})
+                  {t("priceChange.queue.title", { count: queueList.length })}
                 </h3>
               </div>
               {queueList.length > 0 && (
@@ -697,7 +763,7 @@ export function PriceChangeView({
                     className="w-16 rounded border border-border bg-background px-2 py-1 text-right font-mono"
                   />
                   <Button size="sm" variant="outline" onClick={applyPercentToQueue}>
-                    <Percent className="h-3 w-3" /> Aplicar % a cola
+                    <Percent className="h-3 w-3" /> {t("priceChange.queue.applyPercent")}
                   </Button>
                 </div>
               )}
@@ -705,11 +771,14 @@ export function PriceChangeView({
 
             {queueList.length === 0 ? (
               <div className="rounded-md border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-                Selecciona uno o varios PLUs de la lista izquierda para modificar sus precios en{" "}
+                {t("priceChange.queue.emptyPrefix")}{" "}
                 <strong className="text-foreground">
-                  {activeBranch ? `[${activeBranch.code}] ${activeBranch.name}` : "Catálogo Global"}
+                  {activeBranch
+                    ? `[${activeBranch.code}] ${activeBranch.name}`
+                    : t("priceChange.queue.emptyGlobal")}
                 </strong>{" "}
-                y enviarlos al instante con <code className="font-mono">CHANGE_PRICE (CMD 5)</code>.
+                {t("priceChange.queue.emptySuffix")}{" "}
+                <code className="font-mono">CHANGE_PRICE (CMD 5)</code>.
               </div>
             ) : (
               <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border text-xs">
@@ -725,7 +794,7 @@ export function PriceChangeView({
                           {entry.plu.key.plu} — {entry.plu.description}
                         </div>
                         <div className="font-mono text-[11px] text-muted-foreground">
-                          Anterior: ${oldVal.toFixed(2)}{" "}
+                          {t("priceChange.queue.previous", { price: oldVal.toFixed(2) })}{" "}
                           {diffPct !== 0 && (
                             <span className={diffPct > 0 ? "text-emerald-600" : "text-destructive"}>
                               ({diffPct > 0 ? "+" : ""}
@@ -735,7 +804,9 @@ export function PriceChangeView({
                         </div>
                       </div>
                       <label className="col-span-3 flex flex-col gap-0.5">
-                        <span className="text-[10px] text-muted-foreground">Nuevo P1</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {t("priceChange.queue.newP1")}
+                        </span>
                         <input
                           type="number"
                           step="0.01"
@@ -751,7 +822,9 @@ export function PriceChangeView({
                         />
                       </label>
                       <label className="col-span-3 flex flex-col gap-0.5">
-                        <span className="text-[10px] text-muted-foreground">Nuevo P2</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {t("priceChange.queue.newP2")}
+                        </span>
                         <input
                           type="number"
                           step="0.01"
@@ -771,7 +844,8 @@ export function PriceChangeView({
                           size="icon"
                           variant="ghost"
                           onClick={() => removeFromQueue(id)}
-                          title="Quitar de la cola"
+                          title={t("priceChange.queue.removeTooltip")}
+                          aria-label={t("priceChange.queue.removeTooltip")}
                         >
                           <Trash2 className="h-3.5 w-3.5 text-destructive" />
                         </Button>
@@ -792,7 +866,7 @@ export function PriceChangeView({
                     onChange={(ev) => setSendImmediately(ev.target.checked)}
                     className="h-4 w-4 accent-primary"
                   />
-                  <span>Enviar cambio de precio inmediatamente a las básculas seleccionadas</span>
+                  <span>{t("priceChange.targets.sendImmediately")}</span>
                 </label>
                 {sendImmediately && visibleScales.length > 0 && (
                   <div className="flex items-center gap-1.5">
@@ -801,14 +875,14 @@ export function PriceChangeView({
                       variant="ghost"
                       onClick={() => setSelectedScaleIds(new Set(visibleScales.map((s) => s.id)))}
                     >
-                      Todas ({visibleScales.length})
+                      {t("priceChange.targets.all", { count: visibleScales.length })}
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => setSelectedScaleIds(new Set())}
                     >
-                      Ninguna
+                      {t("priceChange.targets.none")}
                     </Button>
                   </div>
                 )}
@@ -818,8 +892,7 @@ export function PriceChangeView({
                 <>
                   {visibleScales.length === 0 ? (
                     <div className="text-[11px] text-muted-foreground">
-                      No hay básculas asignadas a este alcance. El precio se guardará en la base de
-                      datos.
+                      {t("priceChange.targets.noScales")}
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
@@ -870,11 +943,15 @@ export function PriceChangeView({
                     <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
-                        <strong>Envío parcial:</strong> se enviará solo a{" "}
-                        {selectedVisibleScales.length} de {visibleScales.length} báscula(s). Las
-                        demás conservarán su precio anterior y podrás ver exactamente qué precio
-                        tiene cada una en la pestaña <strong>Precios por Sucursal y Báscula</strong>
-                        .
+                        <strong>{t("priceChange.targets.partialPrefix")}</strong>{" "}
+                        {t("priceChange.targets.partialBody", {
+                          selected: selectedVisibleScales.length,
+                          total: visibleScales.length,
+                        })}{" "}
+                        <strong>{t("priceChange.targets.partialTabName")}</strong>
+                        {t("priceChange.targets.partialSuffix") === "."
+                          ? "."
+                          : ` ${t("priceChange.targets.partialSuffix")}`}
                       </span>
                     </div>
                   )}
@@ -894,11 +971,11 @@ export function PriceChangeView({
                 )}
                 {sendImmediately
                   ? activeBranch
-                    ? `Guardar en [${activeBranch.code}] y Enviar`
-                    : "Guardar Global y Enviar"
+                    ? t("priceChange.submit.saveBranchAndSend", { code: activeBranch.code })
+                    : t("priceChange.submit.saveGlobalAndSend")
                   : activeBranch
-                    ? `Guardar solo en [${activeBranch.code}]`
-                    : "Guardar en Catálogo Global"}
+                    ? t("priceChange.submit.saveBranchOnly", { code: activeBranch.code })
+                    : t("priceChange.submit.saveGlobalOnly")}
               </Button>
             </div>
           </div>
@@ -914,7 +991,7 @@ export function PriceChangeView({
                   type="search"
                   value={matrixSearch}
                   onChange={(ev) => setMatrixSearch(ev.target.value)}
-                  placeholder="Filtrar PLU, descripción o EAN..."
+                  placeholder={t("priceChange.matrix.searchPlaceholder")}
                   className="w-full rounded-md border border-border bg-background py-1.5 pr-3 pl-8 text-xs"
                 />
               </div>
@@ -925,7 +1002,11 @@ export function PriceChangeView({
                   onChange={(ev) => setOnlyDrifted(ev.target.checked)}
                   className="h-3.5 w-3.5 accent-primary"
                 />
-                <span>Solo desfasados / envíos parciales ({driftSummary.driftedPluIds.size})</span>
+                <span>
+                  {t("priceChange.matrix.onlyDrifted", {
+                    count: driftSummary.driftedPluIds.size,
+                  })}
+                </span>
               </label>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs">
                 <input
@@ -934,7 +1015,7 @@ export function PriceChangeView({
                   onChange={(ev) => setOnlyOverrides(ev.target.checked)}
                   className="h-3.5 w-3.5 accent-primary"
                 />
-                <span>Solo con precio propio</span>
+                <span>{t("priceChange.matrix.onlyOverrides")}</span>
               </label>
             </div>
 
@@ -949,7 +1030,9 @@ export function PriceChangeView({
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                Sincronizar {driftSummary.driftedScaleIds.size} báscula(s) desfasada(s)
+                {t("priceChange.matrix.syncDrifted", {
+                  count: driftSummary.driftedScaleIds.size,
+                })}
               </Button>
             )}
           </div>
@@ -958,8 +1041,12 @@ export function PriceChangeView({
             <table className="w-full border-collapse text-left text-xs">
               <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
                 <tr>
-                  <th className="min-w-[200px] px-3 py-2 font-semibold">PLU / Producto</th>
-                  <th className="min-w-[110px] px-3 py-2 font-semibold">Precio Global</th>
+                  <th className="min-w-[200px] px-3 py-2 font-semibold">
+                    {t("priceChange.matrix.colPlu")}
+                  </th>
+                  <th className="min-w-[110px] px-3 py-2 font-semibold">
+                    {t("priceChange.matrix.colGlobalPrice")}
+                  </th>
                   {branches.map((branch) => (
                     <th key={branch.id} className="min-w-[210px] px-3 py-2 font-semibold">
                       <div className="flex items-center gap-1.5">
@@ -967,7 +1054,9 @@ export function PriceChangeView({
                         <span>{branch.name}</span>
                       </div>
                       <div className="text-[10px] font-normal text-muted-foreground">
-                        {(scalesByBranch.get(branch.id) ?? []).length} báscula(s)
+                        {t("priceChange.matrix.scalesCount", {
+                          count: (scalesByBranch.get(branch.id) ?? []).length,
+                        })}
                       </div>
                     </th>
                   ))}
@@ -980,7 +1069,7 @@ export function PriceChangeView({
                       colSpan={2 + branches.length}
                       className="px-4 py-8 text-center text-muted-foreground"
                     >
-                      No hay PLUs que coincidan con los filtros actuales.
+                      {t("priceChange.matrix.empty")}
                     </td>
                   </tr>
                 ) : (
@@ -1014,7 +1103,7 @@ export function PriceChangeView({
                                 key={branch.id}
                                 className="px-3 py-2.5 text-[11px] text-muted-foreground"
                               >
-                                No asignado
+                                {t("priceChange.matrix.notAssigned")}
                               </td>
                             );
                           }
@@ -1029,7 +1118,9 @@ export function PriceChangeView({
                                     variant={eff.isOverride ? "warning" : "default"}
                                     className="text-[10px]"
                                   >
-                                    {eff.isOverride ? "Propio" : "Global"}
+                                    {eff.isOverride
+                                      ? t("priceChange.picker.customBadge")
+                                      : t("priceChange.picker.globalLabel")}
                                   </Badge>
                                 </div>
                                 <div className="flex items-center gap-0.5">
@@ -1037,7 +1128,8 @@ export function PriceChangeView({
                                     <button
                                       type="button"
                                       onClick={() => void handleRevertBranchOverride(branch, plu)}
-                                      title="Volver al precio global"
+                                      title={t("priceChange.matrix.revertTitle")}
+                                      aria-label={t("priceChange.matrix.revertTitle")}
                                       className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                                     >
                                       <RotateCcw className="h-3 w-3" />
@@ -1046,17 +1138,20 @@ export function PriceChangeView({
                                   <button
                                     type="button"
                                     onClick={() => openQuickBranchEdit(branch.id, plu)}
-                                    title={`Cambiar precio en [${branch.code}] ${branch.name}`}
+                                    title={t("priceChange.matrix.editBranchTitle", {
+                                      code: branch.code,
+                                      name: branch.name,
+                                    })}
                                     className="rounded px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
                                   >
-                                    Editar
+                                    {t("priceChange.matrix.edit")}
                                   </button>
                                 </div>
                               </div>
 
                               {bScales.length === 0 ? (
                                 <div className="text-[10px] text-muted-foreground">
-                                  Sin básculas
+                                  {t("priceChange.matrix.noScales")}
                                 </div>
                               ) : (
                                 <div className="space-y-1">
@@ -1075,7 +1170,9 @@ export function PriceChangeView({
                                           className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400"
                                           title={
                                             st.syncedAt
-                                              ? `Sincronizado: ${new Date(st.syncedAt).toLocaleString()}`
+                                              ? t("priceChange.matrix.syncedAt", {
+                                                  date: new Date(st.syncedAt).toLocaleString(),
+                                                })
                                               : undefined
                                           }
                                         >
@@ -1096,7 +1193,9 @@ export function PriceChangeView({
                                           className="flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-amber-300"
                                           title={
                                             st.syncedAt
-                                              ? `Último envío: ${new Date(st.syncedAt).toLocaleString()}`
+                                              ? t("priceChange.matrix.lastSentAt", {
+                                                  date: new Date(st.syncedAt).toLocaleString(),
+                                                })
                                               : undefined
                                           }
                                         >
@@ -1107,7 +1206,7 @@ export function PriceChangeView({
                                           <span className="font-mono">
                                             {st.syncedP1 !== null
                                               ? `${formatCents(st.syncedP1)} ≠ ${formatCents(eff.price1)}`
-                                              : "Desfasada"}
+                                              : t("priceChange.matrix.drifted")}
                                           </span>
                                         </div>
                                       );
@@ -1119,7 +1218,7 @@ export function PriceChangeView({
                                       >
                                         <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
                                         <span className="truncate">{scale.name}:</span>
-                                        <span>sin enviar</span>
+                                        <span>{t("priceChange.matrix.unsent")}</span>
                                       </div>
                                     );
                                   })}

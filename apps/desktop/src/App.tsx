@@ -39,6 +39,7 @@ import {
   Barcode,
   Building2,
   Check,
+  ClipboardCheck,
   Database,
   DollarSign,
   Download,
@@ -82,6 +83,7 @@ import { PluFormDialog } from "./components/PluFormDialog.js";
 import { PriceChangeView } from "./components/PriceChangeView.js";
 import { ReleaseUpdateDialog } from "./components/ReleaseUpdateDialog.js";
 import { SalesReportsView } from "./components/SalesReportsView.js";
+import { ScaleAuditDialog } from "./components/ScaleAuditDialog.js";
 import { ScaleEditDialog } from "./components/ScaleEditDialog.js";
 import { ScaleImportDialog } from "./components/ScaleImportDialog.js";
 import { ScaleIndividualConfigDialog } from "./components/ScaleIndividualConfigDialog.js";
@@ -200,6 +202,8 @@ export function App() {
   const [catalogBranchId, setCatalogBranchId] = useState<string>("all");
   const [showDeltaSyncDialog, setShowDeltaSyncDialog] = useState(false);
   const [deltaSyncInitialScaleId, setDeltaSyncInitialScaleId] = useState<string | null>(null);
+  const [showAuditDialog, setShowAuditDialog] = useState(false);
+  const [auditInitialScaleId, setAuditInitialScaleId] = useState<string | null>(null);
   const [showReleaseDialog, setShowReleaseDialog] = useState(false);
   const [dismissedReleaseVersion, setDismissedReleaseVersion] = useState<string | null>(() => {
     try {
@@ -512,7 +516,11 @@ export function App() {
   useEffect(() => {
     return transport.subscribe((event) => {
       if (event.type === "identity_conflict") {
-        const msg = `Conflicto de identidad en ${event.ip_address}: se esperaba S/N ${event.expected_serial} pero respondió S/N ${event.actual_serial}`;
+        const msg = t("notifications.identityConflict", {
+          ip: event.ip_address,
+          expected: event.expected_serial,
+          actual: event.actual_serial,
+        });
         setLiveIdentityConflicts((prev) => ({ ...prev, [event.scale_id]: msg }));
         toast({ variant: "error", message: msg });
         appendHistory({
@@ -530,7 +538,14 @@ export function App() {
         const label = targetScale
           ? `${targetScale.name} (${targetScale.ip_address})`
           : event.scale_id;
-        const msg = `Reenvío automático al reconectar (${label}): ${event.sent} enviado(s)${event.failed > 0 ? `, ${event.failed} fallido(s)` : ""}.`;
+        const msg =
+          event.failed > 0
+            ? t("notifications.syncRetriedWithFailed", {
+                label,
+                sent: event.sent,
+                failed: event.failed,
+              })
+            : t("notifications.syncRetried", { label, sent: event.sent });
         toast({ variant: event.failed > 0 ? "warning" : "success", message: msg });
         appendHistory({
           operation: "delta",
@@ -657,7 +672,10 @@ export function App() {
       let variant: "success" | "info" | "warning" = "info";
       if (alerts.length > 0) {
         variant = "warning";
-        message = `Descubrimiento LAN: ${alerts.length} alerta(s) de cambio/conflicto de IP y ${newItems.length} báscula(s) nueva(s).`;
+        message = t("notifications.lanAlerts", {
+          alerts: alerts.length,
+          newCount: newItems.length,
+        });
       } else if (matches.length === 0) {
         message = t("notifications.lanNone");
       } else if (newItems.length === 0) {
@@ -728,7 +746,7 @@ export function App() {
     onSuccess: (report, variables) => {
       const firstFailure = report.failures?.[0];
       const failureHint = firstFailure
-        ? ` · ${firstFailure.entity_key}: ${firstFailure.error}${report.aborted_offline ? " (báscula desconectada, se reintentará al reconectar)" : ""}`
+        ? ` · ${firstFailure.entity_key}: ${firstFailure.error}${report.aborted_offline ? t("notifications.syncOfflineHint") : ""}`
         : "";
       const message = `${t("notifications.syncComplete", {
         mode: report.mode,
@@ -876,7 +894,7 @@ export function App() {
       await queryClient.invalidateQueries({ queryKey: ["scales"] });
       toast({
         variant: "success",
-        message: `IP de "${scaleName}" actualizada a ${newIp}.`,
+        message: t("notifications.scaleIpUpdated", { name: scaleName, ip: newIp }),
       });
     } catch (err) {
       toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
@@ -902,7 +920,7 @@ export function App() {
       await queryClient.invalidateQueries({ queryKey: ["scales"] });
       toast({
         variant: "success",
-        message: "IPs intercambiadas correctamente entre ambas básculas.",
+        message: t("notifications.scaleIpsSwapped"),
       });
     } catch (err) {
       toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
@@ -916,7 +934,7 @@ export function App() {
     try {
       await transport.upsertBranch(branch);
       await queryClient.invalidateQueries({ queryKey: ["branches"] });
-      toast({ variant: "success", message: `Sucursal "${branch.name}" guardada.` });
+      toast({ variant: "success", message: t("notifications.branchSaved", { name: branch.name }) });
     } catch (err) {
       toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
     }
@@ -938,7 +956,10 @@ export function App() {
       if (catalogBranchId === branch.id) {
         setCatalogBranchId("all");
       }
-      toast({ variant: "success", message: `Sucursal "${branch.name}" eliminada.` });
+      toast({
+        variant: "success",
+        message: t("notifications.branchDeleted", { name: branch.name }),
+      });
     } catch (err) {
       toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
     }
@@ -1004,8 +1025,14 @@ export function App() {
       toast({
         variant: "success",
         message: assign
-          ? `Se asignaron ${visibleMap.size} PLU(s) a ${selectedCatalogBranch.name}.`
-          : `Se quitaron ${visibleMap.size} PLU(s) de ${selectedCatalogBranch.name}.`,
+          ? t("notifications.branchPlusAssigned", {
+              count: visibleMap.size,
+              branch: selectedCatalogBranch.name,
+            })
+          : t("notifications.branchPlusRemoved", {
+              count: visibleMap.size,
+              branch: selectedCatalogBranch.name,
+            }),
       });
     } catch (err) {
       toast({ variant: "error", message: t("notifications.error", { message: String(err) }) });
@@ -1287,7 +1314,7 @@ export function App() {
     },
     {
       id: "branch",
-      header: "Sucursal",
+      header: t("scales.columns.branch"),
       accessorFn: (row) => (row.branch_id ? (branchById.get(row.branch_id)?.name ?? "—") : "—"),
       cell: ({ row }) => {
         const branch = row.original.branch_id ? branchById.get(row.original.branch_id) : null;
@@ -1297,13 +1324,13 @@ export function App() {
             {branch.name}
           </Badge>
         ) : (
-          <span className="text-xs text-muted-foreground">Sin asignar</span>
+          <span className="text-xs text-muted-foreground">{t("scales.unassigned")}</span>
         );
       },
     },
     {
       id: "department",
-      header: "Departamento",
+      header: t("scales.columns.department"),
       accessorFn: (row) =>
         row.department_id ? (departmentById.get(row.department_id)?.name ?? "—") : "—",
       cell: ({ row }) => {
@@ -1316,13 +1343,13 @@ export function App() {
             {dept.name}
           </Badge>
         ) : (
-          <span className="text-xs text-muted-foreground">Sin depto.</span>
+          <span className="text-xs text-muted-foreground">{t("scales.noDepartment")}</span>
         );
       },
     },
     {
       id: "configTemplates",
-      header: "Plantillas (24 · 86 · #748)",
+      header: t("scales.columns.templates"),
       enableSorting: false,
       cell: ({ row }) => {
         if (row.original.family !== "avery_berkel_xs") {
@@ -1330,6 +1357,47 @@ export function App() {
         }
         const resolved = resolvedConfigByScaleId.get(row.original.id);
         if (!resolved) return null;
+        const scale = row.original;
+        const branch = scale.branch_id ? branchById.get(scale.branch_id) : null;
+        const dept = scale.department_id ? departmentById.get(scale.department_id) : null;
+        const formatBlockDetail = (
+          source: typeof resolved.blocks.machine.effectiveSource,
+          overrideCount: number,
+        ) => {
+          if (source === "default") {
+            return t("scales.configSource.factoryDefaults");
+          }
+          let baseLabel: string;
+          switch (source) {
+            case "global":
+              baseLabel = t("scales.configSource.global");
+              break;
+            case "branch":
+              baseLabel = branch
+                ? t("scales.configSource.branchLabel", { name: branch.name })
+                : t("scales.configSource.branch");
+              break;
+            case "department":
+              baseLabel = dept
+                ? t("scales.configSource.departmentLabel", { name: dept.name })
+                : t("scales.configSource.department");
+              break;
+            case "branch_department":
+              baseLabel =
+                branch && dept
+                  ? `${branch.code} · ${dept.name}`
+                  : dept
+                    ? t("scales.configSource.departmentLabel", { name: dept.name })
+                    : t("scales.configSource.branch_department");
+              break;
+            case "scale":
+              baseLabel = t("scales.configSource.scaleLabel", { name: scale.name });
+              break;
+          }
+          return overrideCount > 0 && source !== "global"
+            ? t("scales.configSource.overrideCount", { label: baseLabel, count: overrideCount })
+            : baseLabel;
+        };
         const blocks = [
           { tag: "24", info: resolved.blocks.machine },
           { tag: "86", info: resolved.blocks.network },
@@ -1342,9 +1410,9 @@ export function App() {
                 key={tag}
                 variant={configSourceBadgeVariant(info.effectiveSource)}
                 className="px-1.5 py-0 text-[10px] font-normal"
-                title={`${tag}: ${info.sourceDetail}`}
+                title={`${tag}: ${formatBlockDetail(info.effectiveSource, info.overrideCount)}`}
               >
-                {tag}: {info.sourceLabel}
+                {tag}: {t(`scales.configSource.${info.effectiveSource}`)}
               </Badge>
             ))}
           </div>
@@ -1360,7 +1428,7 @@ export function App() {
     },
     {
       accessorKey: "serial_number",
-      header: "Serie",
+      header: t("scales.columns.serial"),
       cell: ({ getValue }) => (
         <span className="font-mono text-xs text-muted-foreground tabular-nums">
           {getValue<string | null>() ?? "—"}
@@ -1470,9 +1538,22 @@ export function App() {
               size="icon"
               variant="ghost"
               disabled={syncScaleMutation.isPending}
+              onClick={() => {
+                setAuditInitialScaleId(row.original.id);
+                setShowAuditDialog(true);
+              }}
+              aria-label={t("scales.actions.auditScale")}
+              title={t("scales.actions.auditScaleTitle")}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              disabled={syncScaleMutation.isPending}
               onClick={() => setConfiguringScale(row.original)}
-              aria-label="Configuración individual"
-              title="Configuración individual (Parámetros y Bancos #748)"
+              aria-label={t("scales.actions.individualConfig")}
+              title={t("scales.actions.individualConfigTitle")}
             >
               <Settings className="h-3.5 w-3.5" />
             </Button>
@@ -1482,7 +1563,7 @@ export function App() {
               disabled={syncScaleMutation.isPending}
               onClick={() => setEditingScale(row.original)}
               aria-label={t("common.edit")}
-              title="Editar báscula / sucursal"
+              title={t("scales.actions.editScaleTitle")}
             >
               <Pencil className="h-3.5 w-3.5" />
             </Button>
@@ -1517,7 +1598,10 @@ export function App() {
                   type="checkbox"
                   checked={checked}
                   onChange={() => void handleToggleBranchPlu(plu)}
-                  aria-label={`Asignar PLU ${plu.key.plu} a ${selectedCatalogBranch.name}`}
+                  aria-label={t("catalog.branchFilter.assignPluAria", {
+                    plu: plu.key.plu,
+                    branch: selectedCatalogBranch.name,
+                  })}
                   className="h-4 w-4 cursor-pointer accent-primary"
                 />
               );
@@ -1763,7 +1847,7 @@ export function App() {
             onClick={() => setActiveTab("priceChange")}
           >
             <DollarSign className="h-4 w-4" />
-            Cambio de Precio
+            {t("nav.priceChange")}
           </Button>
           <Button
             variant={activeTab === "sync" ? "default" : "ghost"}
@@ -1946,7 +2030,7 @@ export function App() {
           )}
           {activeTab === "priceChange" && (
             <>
-              <h2 className="text-xl font-semibold tracking-tight">Cambio de Precio</h2>
+              <h2 className="text-xl font-semibold tracking-tight">{t("nav.priceChange")}</h2>
               <PriceChangeView
                 plus={allPlus}
                 scales={scales}
@@ -1957,7 +2041,7 @@ export function App() {
                   toast({ variant: "success", message: summary });
                   appendHistory({
                     operation: "delta",
-                    target: "Cambio de precio",
+                    target: t("nav.priceChange"),
                     status: "success",
                     details: summary,
                   });
@@ -2091,6 +2175,17 @@ export function App() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
+                    variant="outline"
+                    disabled={scales.length === 0}
+                    onClick={() => {
+                      setAuditInitialScaleId(null);
+                      setShowAuditDialog(true);
+                    }}
+                  >
+                    <ClipboardCheck className="h-4 w-4" />
+                    {t("scales.auditScales")}
+                  </Button>
+                  <Button
                     variant="secondary"
                     disabled={scales.length === 0}
                     onClick={() => {
@@ -2099,11 +2194,11 @@ export function App() {
                     }}
                   >
                     <Send className="h-4 w-4" />
-                    Enviar solo cambios
+                    {t("scales.sendChangesOnly")}
                   </Button>
                   <Button variant="outline" onClick={() => setShowBranchesDialog(true)}>
                     <Building2 className="h-4 w-4" />
-                    Sucursales ({branches.length})
+                    {t("scales.branchesCount", { count: branches.length })}
                   </Button>
                   <Button
                     variant="outline"
@@ -2175,7 +2270,7 @@ export function App() {
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
                       <AlertTriangle className="h-4 w-4" />
-                      Alertas de Identidad (Número de Serie / IP)
+                      {t("scales.identityAlerts.title")}
                     </h3>
                     <Button
                       size="sm"
@@ -2185,7 +2280,7 @@ export function App() {
                         setLiveIdentityConflicts({});
                       }}
                     >
-                      Descartar
+                      {t("scales.identityAlerts.dismiss")}
                     </Button>
                   </div>
                   <div className="space-y-2 text-xs">
@@ -2200,8 +2295,9 @@ export function App() {
                             <div>
                               <span className="font-semibold text-foreground">{id.scale_name}</span>{" "}
                               <span className="text-muted-foreground">
-                                (S/N <code className="font-mono">{id.serial_number ?? "—"}</code>)
-                                cambió de IP: <code className="font-mono">{id.previous_ip}</code> →{" "}
+                                (S/N <code className="font-mono">{id.serial_number ?? "—"}</code>){" "}
+                                {t("scales.identityAlerts.ipChangedText")}{" "}
+                                <code className="font-mono">{id.previous_ip}</code> →{" "}
                                 <code className="font-mono font-semibold text-primary">
                                   {id.new_ip}
                                 </code>
@@ -2213,7 +2309,7 @@ export function App() {
                                 void handleReassignScaleIp(id.scale_id, id.new_ip, id.scale_name)
                               }
                             >
-                              Actualizar IP
+                              {t("scales.identityAlerts.updateIp")}
                             </Button>
                           </div>
                         );
@@ -2226,17 +2322,18 @@ export function App() {
                           >
                             <div>
                               <span className="font-semibold text-destructive">
-                                Conflicto en IP {id.ip_address}:
+                                {t("scales.identityAlerts.ipConflictTitle", { ip: id.ip_address })}
                               </span>{" "}
-                              registrada para <strong>{id.existing_scale_name}</strong> (S/N{" "}
-                              <code className="font-mono">{id.expected_serial ?? "—"}</code>), pero
-                              respondió S/N{" "}
+                              {t("scales.identityAlerts.registeredFor")}{" "}
+                              <strong>{id.existing_scale_name}</strong> (S/N{" "}
+                              <code className="font-mono">{id.expected_serial ?? "—"}</code>)
+                              {t("scales.identityAlerts.respondedWithSerial")}{" "}
                               <code className="font-mono font-semibold">
-                                {id.actual_serial ?? "desconocido"}
+                                {id.actual_serial ?? t("scales.identityAlerts.unknownSerial")}
                               </code>
                               {id.other_registered_scale_name
                                 ? ` (${id.other_registered_scale_name})`
-                                : " (báscula no registrada)"}
+                                : ` ${t("scales.identityAlerts.unregisteredScale")}`}
                               .
                             </div>
                             <div className="flex items-center gap-1.5">
@@ -2252,7 +2349,7 @@ export function App() {
                                   }
                                 >
                                   <ArrowLeftRight className="h-3.5 w-3.5" />
-                                  Intercambiar IPs
+                                  {t("scales.identityAlerts.swapIps")}
                                 </Button>
                               )}
                             </div>
@@ -2299,12 +2396,14 @@ export function App() {
                     <div className="flex items-center gap-1.5">
                       <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
                       <select
-                        aria-label="Filtrar por sucursal"
+                        aria-label={t("scales.filters.branchAria")}
                         value={selectedBranchFilter}
                         onChange={(ev) => setSelectedBranchFilter(ev.target.value)}
                         className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
                       >
-                        <option value="all">Todas las sucursales ({scales.length})</option>
+                        <option value="all">
+                          {t("scales.filters.allBranches", { count: scales.length })}
+                        </option>
                         {branches.map((branch) => {
                           const count = scales.filter((s) => s.branch_id === branch.id).length;
                           return (
@@ -2314,19 +2413,23 @@ export function App() {
                           );
                         })}
                         <option value="unassigned">
-                          Sin asignar ({scales.filter((s) => !s.branch_id).length})
+                          {t("scales.filters.unassignedBranch", {
+                            count: scales.filter((s) => !s.branch_id).length,
+                          })}
                         </option>
                       </select>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Layers className="h-3.5 w-3.5 text-muted-foreground" />
                       <select
-                        aria-label="Filtrar por departamento"
+                        aria-label={t("scales.filters.departmentAria")}
                         value={selectedDepartmentFilter}
                         onChange={(ev) => setSelectedDepartmentFilter(ev.target.value)}
                         className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
                       >
-                        <option value="all">Todos los deptos. ({scales.length})</option>
+                        <option value="all">
+                          {t("scales.filters.allDepartments", { count: scales.length })}
+                        </option>
                         {departments.map((dept) => {
                           const count = scales.filter((s) => s.department_id === dept.id).length;
                           return (
@@ -2336,12 +2439,14 @@ export function App() {
                           );
                         })}
                         <option value="unassigned">
-                          Sin departamento ({scales.filter((s) => !s.department_id).length})
+                          {t("scales.filters.unassignedDepartment", {
+                            count: scales.filter((s) => !s.department_id).length,
+                          })}
                         </option>
                       </select>
                     </div>
                     <select
-                      aria-label="Filtrar por origen de plantilla"
+                      aria-label={t("scales.filters.templateAria")}
                       value={selectedConfigSourceFilter}
                       onChange={(ev) =>
                         setSelectedConfigSourceFilter(
@@ -2350,11 +2455,11 @@ export function App() {
                       }
                       className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
                     >
-                      <option value="all">Cualquier plantilla</option>
-                      <option value="global">Solo Global</option>
-                      <option value="branch">Usa plantilla de Sucursal</option>
-                      <option value="department">Usa plantilla de Departamento</option>
-                      <option value="scale">Usa configuración Individual</option>
+                      <option value="all">{t("scales.filters.anyTemplate")}</option>
+                      <option value="global">{t("scales.filters.globalOnly")}</option>
+                      <option value="branch">{t("scales.filters.branchTemplate")}</option>
+                      <option value="department">{t("scales.filters.departmentTemplate")}</option>
+                      <option value="scale">{t("scales.filters.scaleTemplate")}</option>
                     </select>
                   </div>
                 </div>
@@ -2457,16 +2562,18 @@ export function App() {
                     <div className="flex items-center gap-1.5">
                       <Building2 className="h-4 w-4 text-muted-foreground" />
                       <select
-                        aria-label="Catálogo por sucursal"
+                        aria-label={t("catalog.branchFilter.aria")}
                         value={catalogBranchId}
                         onChange={(ev) => setCatalogBranchId(ev.target.value)}
                         className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground"
                       >
-                        <option value="all">Catálogo Maestro (Precios Globales)</option>
+                        <option value="all">{t("catalog.branchFilter.master")}</option>
                         {branches.map((branch) => (
                           <option key={branch.id} value={branch.id}>
                             [{branch.code}] {branch.name} —{" "}
-                            {branch.catalog_mode === "selected" ? "Catálogo propio" : "Todos"}
+                            {branch.catalog_mode === "selected"
+                              ? t("catalog.branchFilter.customCatalog")
+                              : t("catalog.branchFilter.allPlus")}
                           </option>
                         ))}
                       </select>
@@ -2478,21 +2585,24 @@ export function App() {
                   {selectedCatalogBranch?.catalog_mode === "selected" && (
                     <>
                       <Badge variant="warning" className="tabular-nums">
-                        {branchPluKeySet.size} asignados a {selectedCatalogBranch.code}
+                        {t("catalog.branchFilter.assignedCount", {
+                          count: branchPluKeySet.size,
+                          code: selectedCatalogBranch.code,
+                        })}
                       </Badge>
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => void handleAssignVisibleToBranch(true)}
                       >
-                        Asignar visibles
+                        {t("catalog.branchFilter.assignVisible")}
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => void handleAssignVisibleToBranch(false)}
                       >
-                        Quitar visibles
+                        {t("catalog.branchFilter.unassignVisible")}
                       </Button>
                     </>
                   )}
@@ -2651,6 +2761,25 @@ export function App() {
         </div>
       </main>
 
+      <ScaleAuditDialog
+        open={showAuditDialog}
+        scales={scales}
+        branches={branches}
+        departments={departments}
+        scaleConfigProfiles={scaleConfigProfiles}
+        departmentTemplateScope={departmentTemplateScope}
+        initialScaleId={auditInitialScaleId}
+        onClose={() => setShowAuditDialog(false)}
+        onFullSyncScale={(scaleId) => {
+          setShowAuditDialog(false);
+          syncScaleMutation.mutate({ scaleId, mode: "full" });
+        }}
+        onOpenIndividualConfig={(scale) => {
+          setShowAuditDialog(false);
+          setConfiguringScale(scale);
+        }}
+      />
+
       <DeltaSyncDialog
         open={showDeltaSyncDialog}
         scales={scales}
@@ -2662,18 +2791,35 @@ export function App() {
           const totalDel = reports.reduce((acc, r) => acc + (r.report.deleted_plus ?? 0), 0);
           const totalFail = reports.reduce((acc, r) => acc + r.report.failed_plus, 0);
           const offlineCount = reports.filter((r) => r.report.aborted_offline).length;
-          const msg = `Envío de cambios completado en ${reports.length} báscula(s): ${totalSent} enviados${totalDel > 0 ? `, ${totalDel} eliminados` : ""}${totalFail > 0 ? `, ${totalFail} fallidos` : ""}${offlineCount > 0 ? ` (${offlineCount} desconectada(s), en cola de reintento)` : ""}.`;
+          const msg = t("notifications.deltaBatchSummary", {
+            scales: reports.length,
+            sent: totalSent,
+            deletedPart:
+              totalDel > 0 ? t("notifications.deltaBatchDeletedPart", { count: totalDel }) : "",
+            failedPart:
+              totalFail > 0 ? t("notifications.deltaBatchFailedPart", { count: totalFail }) : "",
+            offlinePart:
+              offlineCount > 0
+                ? t("notifications.deltaBatchOfflinePart", { count: offlineCount })
+                : "",
+          });
           toast({ variant: totalFail > 0 ? "warning" : "success", message: msg });
           for (const { scale, report } of reports) {
             const firstErr = report.failures?.[0];
             const errSummary = firstErr
-              ? ` · ${firstErr.entity_key}: ${firstErr.error}${report.aborted_offline ? " [offline -> cola]" : ""}`
+              ? ` · ${firstErr.entity_key}: ${firstErr.error}${report.aborted_offline ? t("notifications.offlineQueuedTag") : ""}`
               : "";
             appendHistory({
               operation: "delta",
               target: `${scale.name} (${scale.ip_address})`,
               status: report.failed_plus > 0 ? "warning" : "success",
-              details: `${report.sent_plus} enviados, ${report.skipped_unchanged} sin cambios, ${report.deleted_plus ?? 0} bajas, ${report.failed_plus} fallidos${errSummary}`,
+              details: t("notifications.deltaScaleHistoryDetails", {
+                sent: report.sent_plus,
+                skipped: report.skipped_unchanged,
+                deleted: report.deleted_plus ?? 0,
+                failed: report.failed_plus,
+                errSummary,
+              }),
             });
           }
           void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });

@@ -18,6 +18,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScalePluAuditReport,
   ScalePluSyncState,
   SyncJobItemRecord,
   SyncJobRecord,
@@ -74,6 +75,7 @@ export interface OpenScaleTransport {
   importFromScale(scaleId: string): Promise<number>;
   previewImportFromScale(scaleId: string, selection: ImportSelection): Promise<ScaleImportPreview>;
   applyScaleImport(request: ScaleImportApplyRequest): Promise<ScaleImportResult>;
+  auditScalePlus?(scaleId: string): Promise<ScalePluAuditReport>;
   syncScale(scaleId: string, mode: SyncMode): Promise<SyncReport>;
   previewDeltaSync?(scaleId: string): Promise<DeltaSyncPreview>;
   syncScaleWithOptions?(
