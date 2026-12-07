@@ -190,6 +190,16 @@ impl OpenScaleApp {
             .await?)
     }
 
+    pub async fn list_scale_config_profiles(
+        &self,
+        family: Option<&str>,
+    ) -> Result<Vec<ScaleConfigProfile>, AppError> {
+        Ok(self
+            .settings_repo()
+            .list_profiles(self.store_id, family)
+            .await?)
+    }
+
     pub async fn save_scale_config_profile(
         &self,
         mut profile: ScaleConfigProfile,
@@ -197,6 +207,18 @@ impl OpenScaleApp {
         profile.store_id = self.store_id;
         self.settings_repo().upsert_profile(&profile).await?;
         Ok(profile)
+    }
+
+    pub async fn delete_scale_config_profile(
+        &self,
+        scope: &str,
+        target_id: &str,
+        family: &str,
+    ) -> Result<bool, AppError> {
+        Ok(self
+            .settings_repo()
+            .delete_profile(self.store_id, scope, target_id, family)
+            .await?)
     }
 
     pub async fn discover_scales(

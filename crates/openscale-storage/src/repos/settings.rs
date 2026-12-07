@@ -9,9 +9,9 @@ use crate::error::StorageError;
 pub struct ScaleConfigProfile {
     pub id: Uuid,
     pub store_id: Uuid,
-    /// `"global"` | `"branch"` | `"scale"`
+    /// `"global"` | `"branch"` | `"department"` | `"branch_department"` | `"scale"`
     pub scope: String,
-    /// `"global"` for global profile, or UUID string for branch/scale
+    /// `"global"` for global profile, UUID string for branch/department/scale, or `"{branch_id}:{department_id}"`
     pub target_id: String,
     /// `"avery_berkel_xs"` | `"avery_berkel_xti"`
     pub family: String,
@@ -85,6 +85,68 @@ impl SettingsRepository {
         .await?;
 
         row.map(row_to_profile).transpose()
+    }
+
+    pub async fn list_profiles(
+        &self,
+        store_id: Uuid,
+        family: Option<&str>,
+    ) -> Result<Vec<ScaleConfigProfile>, StorageError> {
+        let rows = if let Some(fam) = family {
+            sqlx::query(
+                r#"
+                SELECT
+                    id, store_id, scope, target_id, family,
+                    machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
+                FROM scale_config_profiles
+                WHERE store_id = ? AND family = ?
+                ORDER BY scope ASC, target_id ASC
+                "#,
+            )
+            .bind(store_id.to_string())
+            .bind(fam)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT
+                    id, store_id, scope, target_id, family,
+                    machine_params_json, network_params_json, banks_748_json, overrides_json, updated_at
+                FROM scale_config_profiles
+                WHERE store_id = ?
+                ORDER BY scope ASC, target_id ASC
+                "#,
+            )
+            .bind(store_id.to_string())
+            .fetch_all(&self.pool)
+            .await?
+        };
+
+        rows.into_iter().map(row_to_profile).collect()
+    }
+
+    pub async fn delete_profile(
+        &self,
+        store_id: Uuid,
+        scope: &str,
+        target_id: &str,
+        family: &str,
+    ) -> Result<bool, StorageError> {
+        let res = sqlx::query(
+            r#"
+            DELETE FROM scale_config_profiles
+            WHERE store_id = ? AND scope = ? AND target_id = ? AND family = ?
+            "#,
+        )
+        .bind(store_id.to_string())
+        .bind(scope)
+        .bind(target_id)
+        .bind(family)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn upsert_profile(&self, profile: &ScaleConfigProfile) -> Result<(), StorageError> {
@@ -186,6 +248,28 @@ mod tests {
         assert_eq!(
             loaded.network_params_json.as_deref(),
             Some(r#"{"operator_role_id":5}"#)
+        );
+
+        let all = repo
+            .list_profiles(DEFAULT_LOCAL_STORE_ID, Some("avery_berkel_xs"))
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(
+            repo.delete_profile(
+                DEFAULT_LOCAL_STORE_ID,
+                "global",
+                "global",
+                "avery_berkel_xs"
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            repo.list_profiles(DEFAULT_LOCAL_STORE_ID, Some("avery_berkel_xs"))
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 }

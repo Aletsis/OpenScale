@@ -345,6 +345,19 @@ async fn get_scale_config_profile(
 }
 
 #[tauri::command]
+async fn list_scale_config_profiles(
+    state: State<'_, DesktopState>,
+    family: Option<String>,
+) -> Result<Vec<ScaleConfigProfile>, String> {
+    let ctx = format!("family={family:?}");
+    state
+        .app
+        .list_scale_config_profiles(family.as_deref())
+        .await
+        .map_err(|e| log_cmd_err("list_scale_config_profiles", &ctx, e))
+}
+
+#[tauri::command]
 async fn save_scale_config_profile(
     state: State<'_, DesktopState>,
     profile: ScaleConfigProfile,
@@ -358,6 +371,21 @@ async fn save_scale_config_profile(
         .save_scale_config_profile(profile)
         .await
         .map_err(|e| log_cmd_err("save_scale_config_profile", &ctx, e))
+}
+
+#[tauri::command]
+async fn delete_scale_config_profile(
+    state: State<'_, DesktopState>,
+    scope: String,
+    target_id: String,
+    family: String,
+) -> Result<bool, String> {
+    let ctx = format!("scope={scope} target_id={target_id} family={family}");
+    state
+        .app
+        .delete_scale_config_profile(&scope, &target_id, &family)
+        .await
+        .map_err(|e| log_cmd_err("delete_scale_config_profile", &ctx, e))
 }
 
 #[tauri::command]
@@ -1607,7 +1635,9 @@ pub fn run() {
             get_app_setting,
             set_app_setting,
             get_scale_config_profile,
+            list_scale_config_profiles,
             save_scale_config_profile,
+            delete_scale_config_profile,
             list_branches,
             upsert_branch,
             delete_branch,

@@ -2,6 +2,7 @@ import type {
   Branch,
   BranchPluPrice,
   DeltaSyncPreview,
+  Department,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ImportSelection,
@@ -12,6 +13,7 @@ import type {
   PriceChangeItem,
   PriceChangeReport,
   Scale,
+  ScaleConfigProfile,
   ScaleEvent,
   ScaleHealthCheckResult,
   ScaleImportApplyRequest,
@@ -33,6 +35,18 @@ import { listen } from "@tauri-apps/api/event";
 export class TauriIpcTransport implements OpenScaleTransport {
   listBranches(): Promise<Branch[]> {
     return invoke<Branch[]>("list_branches");
+  }
+
+  listDepartments(): Promise<Department[]> {
+    return invoke<Department[]>("list_departments");
+  }
+
+  listScaleConfigProfiles(family?: string | null): Promise<ScaleConfigProfile[]> {
+    return invoke<ScaleConfigProfile[]>("list_scale_config_profiles", { family: family ?? null });
+  }
+
+  getAppSetting(key: string): Promise<string | null> {
+    return invoke<string | null>("get_app_setting", { key });
   }
 
   upsertBranch(branch: Branch): Promise<Branch> {

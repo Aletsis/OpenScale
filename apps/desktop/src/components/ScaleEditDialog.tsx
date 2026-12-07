@@ -1,4 +1,4 @@
-import type { Branch, Scale } from "@openscale/client";
+import type { Branch, Department, Scale } from "@openscale/client";
 import { Button, Dialog } from "@openscale/ui";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -6,6 +6,7 @@ interface ScaleEditDialogProps {
   open: boolean;
   scale: Scale | null;
   branches: Branch[];
+  departments: Department[];
   onClose: () => void;
   onSave: (updated: Scale) => Promise<void>;
 }
@@ -13,9 +14,17 @@ interface ScaleEditDialogProps {
 const INPUT_CLASS =
   "w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
 
-export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: ScaleEditDialogProps) {
+export function ScaleEditDialog({
+  open,
+  scale,
+  branches,
+  departments,
+  onClose,
+  onSave,
+}: ScaleEditDialogProps) {
   const [name, setName] = useState("");
   const [branchId, setBranchId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
   const [ipAddress, setIpAddress] = useState("");
   const [dataPort, setDataPort] = useState("3001");
   const [servicePort, setServicePort] = useState("");
@@ -27,6 +36,7 @@ export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: Scal
     }
     setName(scale.name);
     setBranchId(scale.branch_id ?? branches[0]?.id ?? "");
+    setDepartmentId(scale.department_id ?? "");
     setIpAddress(scale.ip_address);
     setDataPort(String(scale.data_port));
     setServicePort(scale.service_port ? String(scale.service_port) : "");
@@ -47,6 +57,7 @@ export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: Scal
         ...scale,
         name: name.trim(),
         branch_id: branchId || null,
+        department_id: departmentId || null,
         ip_address: ipAddress.trim(),
         data_port: parsedDataPort,
         service_port: parsedServicePort,
@@ -67,7 +78,7 @@ export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: Scal
       open={open && scale !== null}
       onClose={onClose}
       title={scale ? `Editar báscula — ${scale.name}` : "Editar báscula"}
-      description="Actualiza el nombre, la sucursal asignada o los parámetros de red de la báscula."
+      description="Actualiza el nombre, sucursal, departamento o parámetros de red de la báscula."
       size="md"
       closeLabel="Cerrar"
       footer={
@@ -97,7 +108,7 @@ export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: Scal
           />
         </label>
 
-        <label className="flex flex-col gap-1 sm:col-span-2">
+        <label className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">Sucursal</span>
           <select
             value={branchId}
@@ -108,6 +119,22 @@ export function ScaleEditDialog({ open, scale, branches, onClose, onSave }: Scal
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 [{b.code}] {b.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">Departamento</span>
+          <select
+            value={departmentId}
+            onChange={(ev) => setDepartmentId(ev.target.value)}
+            className={INPUT_CLASS}
+          >
+            <option value="">Sin departamento asignado</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                DID {d.did} — {d.name}
               </option>
             ))}
           </select>

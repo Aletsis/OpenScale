@@ -1,5 +1,6 @@
 import {
   type Branch,
+  type DepartmentTemplateScope,
   type DiscoveredScale,
   type DiscoveredScaleMatch,
   type Plu,
@@ -10,9 +11,12 @@ import {
   type SyncMode,
   applyBulkPriceAdjustment,
   checkLatestGitHubRelease,
+  configSourceBadgeVariant,
   exportPlusToXlsxBuffer,
+  matchesConfigSourceFilter,
   parsePlusFromCsv,
   parsePlusFromXlsxBuffer,
+  resolveScaleConfig,
   serializePlusToCsv,
 } from "@openscale/client";
 import {
@@ -186,6 +190,10 @@ export function App() {
   const [editingScale, setEditingScale] = useState<Scale | null>(null);
   const [configuringScale, setConfiguringScale] = useState<Scale | null>(null);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>("all");
+  const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string>("all");
+  const [selectedConfigSourceFilter, setSelectedConfigSourceFilter] = useState<
+    "all" | "global" | "branch" | "department" | "scale"
+  >("all");
   const [catalogBranchId, setCatalogBranchId] = useState<string>("all");
   const [showDeltaSyncDialog, setShowDeltaSyncDialog] = useState(false);
   const [deltaSyncInitialScaleId, setDeltaSyncInitialScaleId] = useState<string | null>(null);
@@ -218,6 +226,25 @@ export function App() {
   const branchesQuery = useQuery({
     queryKey: ["branches"],
     queryFn: () => (transport.listBranches ? transport.listBranches() : Promise.resolve([])),
+  });
+
+  const departmentsQuery = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => (transport.listDepartments ? transport.listDepartments() : Promise.resolve([])),
+  });
+
+  const scaleProfilesQuery = useQuery({
+    queryKey: ["scale_config_profiles"],
+    queryFn: () =>
+      transport.listScaleConfigProfiles
+        ? transport.listScaleConfigProfiles(null)
+        : Promise.resolve([]),
+  });
+
+  const generalSettingsQuery = useQuery({
+    queryKey: ["app_settings_general"],
+    queryFn: () =>
+      transport.getAppSetting ? transport.getAppSetting("general") : Promise.resolve(null),
   });
 
   const scalesQuery = useQuery({
@@ -330,6 +357,18 @@ export function App() {
   }, [latestReleaseQuery, t, toast]);
 
   const branches = branchesQuery.data ?? [];
+  const departments = departmentsQuery.data ?? [];
+  const scaleConfigProfiles = scaleProfilesQuery.data ?? [];
+  const departmentTemplateScope = useMemo<DepartmentTemplateScope>(() => {
+    const raw = generalSettingsQuery.data;
+    if (!raw) return "global";
+    try {
+      const parsed = JSON.parse(raw) as { department_template_scope?: string };
+      return parsed.department_template_scope === "branch" ? "branch" : "global";
+    } catch {
+      return "global";
+    }
+  }, [generalSettingsQuery.data]);
   const scales = scalesQuery.data ?? [];
   const allPlus = plusQuery.data ?? [];
   const pendingSyncItems = pendingSyncQuery.data ?? [];
@@ -338,6 +377,26 @@ export function App() {
     () => new Map(branches.map((branch) => [branch.id, branch])),
     [branches],
   );
+
+  const departmentById = useMemo(
+    () => new Map(departments.map((dept) => [dept.id, dept])),
+    [departments],
+  );
+
+  const resolvedConfigByScaleId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolveScaleConfig>>();
+    for (const scale of scales) {
+      map.set(
+        scale.id,
+        resolveScaleConfig(scale, scaleConfigProfiles, {
+          departmentTemplateScope,
+          branches,
+          departments,
+        }),
+      );
+    }
+    return map;
+  }, [scales, scaleConfigProfiles, departmentTemplateScope, branches, departments]);
 
   const selectedCatalogBranch = useMemo(
     () => (catalogBranchId === "all" ? null : (branchById.get(catalogBranchId) ?? null)),
@@ -363,14 +422,38 @@ export function App() {
   }, [branchPluKeysQuery.data]);
 
   const filteredScales = useMemo(() => {
-    if (selectedBranchFilter === "all") {
-      return scales;
-    }
-    if (selectedBranchFilter === "unassigned") {
-      return scales.filter((s) => !s.branch_id);
-    }
-    return scales.filter((s) => s.branch_id === selectedBranchFilter);
-  }, [scales, selectedBranchFilter]);
+    return scales.filter((s) => {
+      if (selectedBranchFilter === "unassigned" && s.branch_id) return false;
+      if (
+        selectedBranchFilter !== "all" &&
+        selectedBranchFilter !== "unassigned" &&
+        s.branch_id !== selectedBranchFilter
+      ) {
+        return false;
+      }
+      if (selectedDepartmentFilter === "unassigned" && s.department_id) return false;
+      if (
+        selectedDepartmentFilter !== "all" &&
+        selectedDepartmentFilter !== "unassigned" &&
+        s.department_id !== selectedDepartmentFilter
+      ) {
+        return false;
+      }
+      if (selectedConfigSourceFilter !== "all") {
+        const resolved = resolvedConfigByScaleId.get(s.id);
+        if (!resolved || !matchesConfigSourceFilter(resolved, selectedConfigSourceFilter)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    scales,
+    selectedBranchFilter,
+    selectedDepartmentFilter,
+    selectedConfigSourceFilter,
+    resolvedConfigByScaleId,
+  ]);
 
   const unregisteredDiscovered = useMemo(
     () => discovered.filter((item) => !isScaleRegistered(item, scales)),
@@ -1216,6 +1299,56 @@ export function App() {
       },
     },
     {
+      id: "department",
+      header: "Departamento",
+      accessorFn: (row) =>
+        row.department_id ? (departmentById.get(row.department_id)?.name ?? "—") : "—",
+      cell: ({ row }) => {
+        const dept = row.original.department_id
+          ? departmentById.get(row.original.department_id)
+          : null;
+        return dept ? (
+          <Badge variant="default" className="gap-1">
+            <Layers className="h-3 w-3" />
+            {dept.name}
+          </Badge>
+        ) : (
+          <span className="text-xs text-muted-foreground">Sin depto.</span>
+        );
+      },
+    },
+    {
+      id: "configTemplates",
+      header: "Plantillas (24 · 86 · #748)",
+      enableSorting: false,
+      cell: ({ row }) => {
+        if (row.original.family !== "avery_berkel_xs") {
+          return <span className="text-xs text-muted-foreground">—</span>;
+        }
+        const resolved = resolvedConfigByScaleId.get(row.original.id);
+        if (!resolved) return null;
+        const blocks = [
+          { tag: "24", info: resolved.blocks.machine },
+          { tag: "86", info: resolved.blocks.network },
+          { tag: "#748", info: resolved.blocks.banks },
+        ];
+        return (
+          <div className="flex flex-wrap gap-1">
+            {blocks.map(({ tag, info }) => (
+              <Badge
+                key={tag}
+                variant={configSourceBadgeVariant(info.effectiveSource)}
+                className="px-1.5 py-0 text-[10px] font-normal"
+                title={`${tag}: ${info.sourceDetail}`}
+              >
+                {tag}: {info.sourceLabel}
+              </Badge>
+            ))}
+          </div>
+        );
+      },
+    },
+    {
       accessorKey: "ip_address",
       header: t("scales.columns.ip"),
       cell: ({ getValue }) => (
@@ -1911,8 +2044,14 @@ export function App() {
               <ScaleSettingsView
                 scales={scales}
                 branches={branches}
+                departments={departments}
                 storeId={DEFAULT_STORE_ID}
                 onStatus={(message) => toast({ variant: "info", message })}
+                onOpenScaleConfig={(scale) => setConfiguringScale(scale)}
+                onProfilesChanged={() => {
+                  void queryClient.invalidateQueries({ queryKey: ["scale_config_profiles"] });
+                  void queryClient.invalidateQueries({ queryKey: ["app_settings_general"] });
+                }}
               />
             </>
           )}
@@ -2135,26 +2274,66 @@ export function App() {
                   <h3 className="text-sm font-semibold text-muted-foreground">
                     {t("scales.registered")}
                   </h3>
-                  <div className="flex items-center gap-2">
-                    <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                      <select
+                        aria-label="Filtrar por sucursal"
+                        value={selectedBranchFilter}
+                        onChange={(ev) => setSelectedBranchFilter(ev.target.value)}
+                        className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
+                      >
+                        <option value="all">Todas las sucursales ({scales.length})</option>
+                        {branches.map((branch) => {
+                          const count = scales.filter((s) => s.branch_id === branch.id).length;
+                          return (
+                            <option key={branch.id} value={branch.id}>
+                              [{branch.code}] {branch.name} ({count})
+                            </option>
+                          );
+                        })}
+                        <option value="unassigned">
+                          Sin asignar ({scales.filter((s) => !s.branch_id).length})
+                        </option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="h-3.5 w-3.5 text-muted-foreground" />
+                      <select
+                        aria-label="Filtrar por departamento"
+                        value={selectedDepartmentFilter}
+                        onChange={(ev) => setSelectedDepartmentFilter(ev.target.value)}
+                        className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
+                      >
+                        <option value="all">Todos los deptos. ({scales.length})</option>
+                        {departments.map((dept) => {
+                          const count = scales.filter((s) => s.department_id === dept.id).length;
+                          return (
+                            <option key={dept.id} value={dept.id}>
+                              DID {dept.did} — {dept.name} ({count})
+                            </option>
+                          );
+                        })}
+                        <option value="unassigned">
+                          Sin departamento ({scales.filter((s) => !s.department_id).length})
+                        </option>
+                      </select>
+                    </div>
                     <select
-                      aria-label="Filtrar por sucursal"
-                      value={selectedBranchFilter}
-                      onChange={(ev) => setSelectedBranchFilter(ev.target.value)}
+                      aria-label="Filtrar por origen de plantilla"
+                      value={selectedConfigSourceFilter}
+                      onChange={(ev) =>
+                        setSelectedConfigSourceFilter(
+                          ev.target.value as "all" | "global" | "branch" | "department" | "scale",
+                        )
+                      }
                       className="rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground"
                     >
-                      <option value="all">Todas las sucursales ({scales.length})</option>
-                      {branches.map((branch) => {
-                        const count = scales.filter((s) => s.branch_id === branch.id).length;
-                        return (
-                          <option key={branch.id} value={branch.id}>
-                            [{branch.code}] {branch.name} ({count})
-                          </option>
-                        );
-                      })}
-                      <option value="unassigned">
-                        Sin asignar ({scales.filter((s) => !s.branch_id).length})
-                      </option>
+                      <option value="all">Cualquier plantilla</option>
+                      <option value="global">Solo Global</option>
+                      <option value="branch">Usa plantilla de Sucursal</option>
+                      <option value="department">Usa plantilla de Departamento</option>
+                      <option value="scale">Usa configuración Individual</option>
                     </select>
                   </div>
                 </div>
@@ -2493,6 +2672,7 @@ export function App() {
         open={editingScale !== null}
         scale={editingScale}
         branches={branches}
+        departments={departments}
         onClose={() => setEditingScale(null)}
         onSave={handleUpdateScale}
       />
@@ -2500,9 +2680,14 @@ export function App() {
       <ScaleIndividualConfigDialog
         open={configuringScale !== null}
         scale={configuringScale}
+        branches={branches}
+        departments={departments}
         storeId={DEFAULT_STORE_ID}
         onClose={() => setConfiguringScale(null)}
         onStatus={(message) => toast({ variant: "info", message })}
+        onSaved={() => {
+          void queryClient.invalidateQueries({ queryKey: ["scale_config_profiles"] });
+        }}
       />
 
       <PluFormDialog

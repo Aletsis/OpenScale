@@ -73,6 +73,8 @@ pub struct Scale {
     pub id: Uuid,
     #[serde(default)]
     pub branch_id: Option<Uuid>,
+    #[serde(default)]
+    pub department_id: Option<Uuid>,
     pub group_id: Option<Uuid>,
     pub name: String,
     pub family: ScaleFamily,

@@ -287,6 +287,7 @@ fn make_scale(name: &str, ip: &str, family: ScaleFamily, branch_id: Option<uuid:
     Scale {
         id: new_id(),
         branch_id,
+        department_id: None,
         group_id: None,
         name: name.to_string(),
         family,

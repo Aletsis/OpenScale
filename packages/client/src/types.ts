@@ -96,6 +96,7 @@ export interface OperatorSyncReport {
 export interface Scale {
   id: string;
   branch_id?: string | null;
+  department_id?: string | null;
   group_id: string | null;
   name: string;
   family: ScaleFamily;

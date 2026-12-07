@@ -1,7 +1,9 @@
+import type { ScaleConfigProfile } from "./scale-config-hierarchy.js";
 import type {
   Branch,
   BranchPluPrice,
   DeltaSyncPreview,
+  Department,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ImportSelection,
@@ -31,8 +33,11 @@ export type Unsubscribe = () => void;
  * - Phase 2+ Desktop Remote & Phase 4 Web App (`HttpWsTransport`)
  */
 export interface OpenScaleTransport {
-  // Branches
+  // Branches & Departments & Config Profiles
   listBranches?(): Promise<Branch[]>;
+  listDepartments?(): Promise<Department[]>;
+  listScaleConfigProfiles?(family?: string | null): Promise<ScaleConfigProfile[]>;
+  getAppSetting?(key: string): Promise<string | null>;
   upsertBranch?(branch: Branch): Promise<Branch>;
   deleteBranch?(branchId: string): Promise<boolean>;
   listBranchPluKeys?(branchId: string): Promise<PluKey[]>;

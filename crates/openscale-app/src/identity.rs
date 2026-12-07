@@ -167,6 +167,7 @@ mod tests {
         Scale {
             id: new_id(),
             branch_id: None,
+            department_id: None,
             group_id: None,
             name: name.to_string(),
             family: ScaleFamily::AveryBerkelXs,
