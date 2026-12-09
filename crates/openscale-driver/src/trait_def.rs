@@ -37,6 +37,8 @@ pub trait ScaleDriver: Send + Sync {
     async fn read_plu(&mut self, key: PluKey) -> Result<Option<Plu>, DriverError>;
 
     /// Lists PLUs in an optional inclusive department/PLU range.
+    ///
+    /// Omit either bound to leave that side of the listing unrestricted.
     async fn list_plus(
         &mut self,
         from: Option<PluKey>,
@@ -63,30 +65,51 @@ pub trait ScaleDriver: Send + Sync {
 
     // --- Master Tables (v0.2) ---
 
+    /// Reads a department by its department identifier (`DID`).
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_department(&mut self, _did: u32) -> Result<Option<Department>, DriverError> {
         Err(DriverError::Unsupported("read_department"))
     }
 
+    /// Creates or updates a department on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_department(&mut self, _dept: &Department) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("upsert_department"))
     }
 
+    /// Reads a tare record by its tare identifier (`CID`).
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_tare(&mut self, _cid: u16) -> Result<Option<Tare>, DriverError> {
         Err(DriverError::Unsupported("read_tare"))
     }
 
+    /// Creates or updates a tare record on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_tare(&mut self, _tare: &Tare) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("upsert_tare"))
     }
 
+    /// Reads a tax rate by its scale-specific tax identifier.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_tax_rate(&mut self, _tax_id: u8) -> Result<Option<TaxRate>, DriverError> {
         Err(DriverError::Unsupported("read_tax_rate"))
     }
 
+    /// Creates or updates a tax rate on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_tax_rate(&mut self, _tax: &TaxRate) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("upsert_tax_rate"))
     }
 
+    /// Reads stored text by its identifier and table.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_stored_text(
         &mut self,
         _text_id: u32,
@@ -95,6 +118,9 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_stored_text"))
     }
 
+    /// Creates or updates stored text in the specified table.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_stored_text(
         &mut self,
         _text: &StoredText,
@@ -103,6 +129,9 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("upsert_stored_text"))
     }
 
+    /// Reads a barcode format by its barcode identifier (`BID`).
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_barcode_format(
         &mut self,
         _bid: u16,
@@ -110,14 +139,23 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_barcode_format"))
     }
 
+    /// Creates or updates a barcode format on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_barcode_format(&mut self, _fmt: &BarcodeFormat) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("upsert_barcode_format"))
     }
 
+    /// Selects the barcode format the scale should use by default.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn set_default_barcode_format(&mut self, _bid: u16) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("set_default_barcode_format"))
     }
 
+    /// Reads a media asset by its scale-specific identifier.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_media_asset(
         &mut self,
         _media_id: u32,
@@ -125,34 +163,58 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_media_asset"))
     }
 
+    /// Reads a label format by its format identifier (`PFID`).
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_label_format(&mut self, _pfid: u16) -> Result<Option<LabelFormat>, DriverError> {
         Err(DriverError::Unsupported("read_label_format"))
     }
 
+    /// Creates or updates a label format on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_label_format(&mut self, _fmt: &LabelFormat) -> Result<(), DriverError> {
         Err(DriverError::Unsupported("upsert_label_format"))
     }
 
+    /// Lists all departments known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_departments(&mut self) -> Result<Vec<Department>, DriverError> {
         Err(DriverError::Unsupported("list_departments"))
     }
 
+    /// Lists all tare records known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_tares(&mut self) -> Result<Vec<Tare>, DriverError> {
         Err(DriverError::Unsupported("list_tares"))
     }
 
+    /// Lists all tax rates known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_tax_rates(&mut self) -> Result<Vec<TaxRate>, DriverError> {
         Err(DriverError::Unsupported("list_tax_rates"))
     }
 
+    /// Lists all stored text records known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_stored_texts(&mut self) -> Result<Vec<StoredText>, DriverError> {
         Err(DriverError::Unsupported("list_stored_texts"))
     }
 
+    /// Lists all barcode formats known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_barcode_formats(&mut self) -> Result<Vec<BarcodeFormat>, DriverError> {
         Err(DriverError::Unsupported("list_barcode_formats"))
     }
 
+    /// Lists all label formats known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_label_formats(&mut self) -> Result<Vec<LabelFormat>, DriverError> {
         Err(DriverError::Unsupported("list_label_formats"))
     }
@@ -160,6 +222,8 @@ pub trait ScaleDriver: Send + Sync {
     // --- Keyboard Layouts ---
 
     /// Uploads a keyboard design to the scale and returns the number of keys/pages written.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upload_keyboard_design(
         &mut self,
         _payload: &KeyboardDeployPayload,
@@ -169,6 +233,9 @@ pub trait ScaleDriver: Send + Sync {
 
     // --- Operators (1..=99) ---
 
+    /// Reads an operator record by its scale operator identifier.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_operator(
         &mut self,
         _operator_id: u8,
@@ -176,6 +243,9 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_operator"))
     }
 
+    /// Creates or updates an operator record on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn upsert_operator(
         &mut self,
         _operator: &ScaleOperatorRecord,
@@ -183,20 +253,32 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("upsert_operator"))
     }
 
+    /// Lists all operator records known to the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_operators(&mut self) -> Result<Vec<ScaleOperatorRecord>, DriverError> {
         Err(DriverError::Unsupported("list_operators"))
     }
 
     // --- Sales & Totals (v0.2) ---
 
+    /// Reads the scale's grand totals for the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_grand_totals(&mut self, _period: u8) -> Result<Option<GrandTotals>, DriverError> {
         Err(DriverError::Unsupported("read_grand_totals"))
     }
 
+    /// Lists department totals for the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_dept_totals(&mut self, _period: u8) -> Result<Vec<DeptTotals>, DriverError> {
         Err(DriverError::Unsupported("list_dept_totals"))
     }
 
+    /// Reads totals for a group in the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_group_totals(
         &mut self,
         _period: u8,
@@ -205,6 +287,9 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_group_totals"))
     }
 
+    /// Reads totals for an operator in the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_operator_totals(
         &mut self,
         _period: u8,
@@ -213,10 +298,16 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_operator_totals"))
     }
 
+    /// Reads machine-wide totals for the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn read_mach_totals(&mut self, _period: u8) -> Result<Option<MachTotals>, DriverError> {
         Err(DriverError::Unsupported("read_mach_totals"))
     }
 
+    /// Lists PLU totals for the requested period.
+    ///
+    /// The default implementation reports `Unsupported`.
     async fn list_plu_totals(&mut self, _period: u8) -> Result<Vec<PluTotals>, DriverError> {
         Err(DriverError::Unsupported("list_plu_totals"))
     }
@@ -235,6 +326,7 @@ mod tests {
 
     use super::*;
 
+    // Polls a lightweight test future once; these trait defaults must not await I/O.
     fn block_on<F: Future>(fut: F) -> F::Output {
         let mut fut = pin!(fut);
         let waker = Waker::noop();
@@ -245,6 +337,7 @@ mod tests {
         }
     }
 
+    // Implements only required operations so the default methods can be tested.
     struct MinimalDriver;
 
     #[async_trait]
@@ -328,6 +421,7 @@ mod tests {
     }
 
     #[test]
+    // Ensures every optional operation fails explicitly when not implemented.
     fn default_trait_methods_return_unsupported() {
         let mut drv = MinimalDriver;
         let store_id = new_id();

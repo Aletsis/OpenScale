@@ -13,9 +13,15 @@ use crate::trait_def::ScaleDriver;
 #[async_trait]
 pub trait ScaleDriverFactory: Send + Sync {
     /// Instantiates an unbound driver configured for the given registered scale.
+    ///
+    /// `io_timeout` is the maximum duration allowed for individual I/O
+    /// operations performed by the returned driver.
     fn create_driver(&self, scale: &Scale, io_timeout: Duration) -> Box<dyn ScaleDriver>;
 
     /// Discovers scales reachable on the LAN across all supported protocol families.
+    ///
+    /// The extra target lists let callers include known endpoints in addition
+    /// to each protocol's normal discovery mechanism.
     async fn discover_scales(
         &self,
         timeout: Duration,

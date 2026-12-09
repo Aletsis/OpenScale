@@ -1,7 +1,17 @@
+//! Shared interfaces and data types for communicating with weighing scales.
+//!
+//! Protocol-specific crates implement [`ScaleDriver`] and use these common
+//! capabilities, events, and errors to integrate with the application.
+
+/// Describes the protocol features and data limits supported by a driver.
 pub mod capabilities;
+/// Defines errors that can occur while communicating with a scale.
 pub mod error;
+/// Defines scale discovery results, state, metadata, measurements, and events.
 pub mod events;
+/// Defines the factory abstraction for creating drivers and discovering scales.
 pub mod factory;
+/// Defines the common asynchronous operations implemented by scale drivers.
 pub mod trait_def;
 
 pub use capabilities::{DidRange, DriverCapabilities};
