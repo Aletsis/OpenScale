@@ -1,3 +1,9 @@
+//! Modelos de dominio puros, objetos de valor y reglas compartidas de OpenScale.
+//!
+//! Este crate no depende de una interfaz gráfica ni de una implementación concreta
+//! de almacenamiento. Agrupa autenticación, catálogos, ventas, sincronización y
+//! errores que pueden reutilizar las capas de aplicación, controladores y persistencia.
+
 pub mod auth;
 pub mod error;
 pub mod models;
