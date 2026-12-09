@@ -1,3 +1,5 @@
+//! Persistencia de operadores locales y sus asignaciones a sucursales.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::types::new_id;
 use openscale_domain::{BranchOperator, SyncMetadata};
@@ -7,15 +9,18 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio de operadores asignados a sucursales.
 pub struct OperatorRepository {
     pool: SqlitePool,
 }
 
 impl OperatorRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Lista los operadores activos asignados a una sucursal.
     pub async fn list_by_branch(
         &self,
         store_id: Uuid,
@@ -41,6 +46,7 @@ impl OperatorRepository {
         rows.into_iter().map(row_to_operator).collect()
     }
 
+    /// Inserta o actualiza un operador dentro de una sucursal.
     pub async fn upsert(&self, op: &BranchOperator) -> Result<(), StorageError> {
         let updated_at = op.meta.updated_at.to_rfc3339();
         let deleted_at = op.meta.deleted_at.map(|dt| dt.to_rfc3339());
@@ -90,6 +96,7 @@ impl OperatorRepository {
         Ok(())
     }
 
+    /// Inserta o actualiza varios operadores como una sola transacción.
     pub async fn upsert_batch(&self, operators: &[BranchOperator]) -> Result<usize, StorageError> {
         let mut tx = self.pool.begin().await?;
         for op in operators {
@@ -142,6 +149,7 @@ impl OperatorRepository {
         Ok(operators.len())
     }
 
+    /// Elimina físicamente un operador identificado por tienda y sucursal.
     pub async fn delete(
         &self,
         store_id: Uuid,
@@ -163,6 +171,7 @@ impl OperatorRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Copia los operadores de una sucursal a otra con nuevos identificadores internos.
     pub async fn copy_between_branches(
         &self,
         store_id: Uuid,
@@ -198,6 +207,7 @@ impl OperatorRepository {
     }
 }
 
+/// Reconstruye un operador de sucursal a partir de una fila SQLite.
 fn row_to_operator(row: sqlx::sqlite::SqliteRow) -> Result<BranchOperator, StorageError> {
     let id_str: String = row.try_get("id")?;
     let store_id_str: String = row.try_get("store_id")?;
@@ -275,6 +285,7 @@ mod tests {
     use openscale_domain::{Branch, BranchCatalogMode};
 
     #[tokio::test]
+    /// Comprueba CRUD por lotes y copia de operadores entre sucursales.
     async fn operator_crud_batch_and_copy_between_branches() {
         let db = Database::connect_in_memory().await.unwrap();
         let op_repo = OperatorRepository::new(db.pool().clone());

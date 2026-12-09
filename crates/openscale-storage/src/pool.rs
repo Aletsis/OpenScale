@@ -16,13 +16,18 @@ pub const DEFAULT_LOCAL_BRANCH_ID: Uuid =
     Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0010);
 
 #[derive(Debug, Clone)]
+/// Configuración usada al abrir una base de datos SQLite.
 pub struct StorageConfig {
+    /// Ruta del archivo SQLite persistente.
     pub path: PathBuf,
+    /// Número máximo de conexiones simultáneas del pool.
     pub max_connections: u32,
+    /// Tiempo máximo que una operación esperará por un bloqueo de SQLite.
     pub busy_timeout: Duration,
 }
 
 impl StorageConfig {
+    /// Crea una configuración con ocho conexiones y cinco segundos de espera.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -33,6 +38,7 @@ impl StorageConfig {
 }
 
 #[derive(Debug, Clone)]
+/// Recurso de acceso a la base de datos y su pool de conexiones.
 pub struct Database {
     pool: SqlitePool,
 }
@@ -91,6 +97,7 @@ impl Database {
         Ok(db)
     }
 
+    /// Ejecuta todas las migraciones SQL incorporadas en la biblioteca.
     pub async fn run_migrations(&self) -> Result<(), StorageError> {
         tracing::debug!("Running SQLite database migrations");
         sqlx::migrate!("./migrations")
@@ -102,6 +109,7 @@ impl Database {
         Ok(())
     }
 
+    /// Devuelve el pool SQLite compartido por los repositorios.
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -112,6 +120,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    /// Comprueba que la migración inicial crea la tienda local predeterminada.
     async fn migrations_create_default_local_store() {
         let db = Database::connect_in_memory().await.unwrap();
         let row: (String, String) = sqlx::query_as("SELECT id, code FROM stores WHERE id = ?")

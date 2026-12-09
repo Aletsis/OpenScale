@@ -3,6 +3,7 @@
 
 PRAGMA foreign_keys = ON;
 
+-- Tiendas: raíz de aislamiento multiempresa y destino de las claves foráneas.
 CREATE TABLE IF NOT EXISTS stores (
     id          TEXT PRIMARY KEY NOT NULL,
     code        TEXT NOT NULL UNIQUE,

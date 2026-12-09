@@ -1,3 +1,5 @@
+//! Persistencia de sucursales, asignaciones PLU y precios específicos.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::{
     Branch, BranchCatalogMode, BranchPluPrice, MoneyCents, PluKey, SyncMetadata,
@@ -8,15 +10,18 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio de sucursales y asignaciones locales de PLUs y precios.
 pub struct BranchRepository {
     pool: SqlitePool,
 }
 
 impl BranchRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta o actualiza una sucursal y conserva su versión de sincronización.
     pub async fn upsert(&self, branch: &Branch) -> Result<(), StorageError> {
         let mode = catalog_mode_to_str(branch.catalog_mode);
         let updated_at = branch.meta.updated_at.to_rfc3339();
@@ -55,6 +60,7 @@ impl BranchRepository {
         Ok(())
     }
 
+    /// Lista las sucursales activas de una tienda.
     pub async fn list_active(&self, store_id: Uuid) -> Result<Vec<Branch>, StorageError> {
         let rows = sqlx::query(
             r#"
@@ -73,6 +79,7 @@ impl BranchRepository {
         rows.into_iter().map(row_to_branch).collect()
     }
 
+    /// Busca una sucursal activa por identificador dentro de una tienda.
     pub async fn get_by_id(
         &self,
         store_id: Uuid,
@@ -95,6 +102,7 @@ impl BranchRepository {
         row.map(row_to_branch).transpose()
     }
 
+    /// Marca una sucursal como eliminada sin borrar físicamente su fila.
     pub async fn soft_delete(&self, store_id: Uuid, branch_id: Uuid) -> Result<bool, StorageError> {
         let now = Utc::now().to_rfc3339();
         let res = sqlx::query(
@@ -114,6 +122,7 @@ impl BranchRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Lista las claves PLU asignadas a una sucursal.
     pub async fn list_plu_keys(&self, branch_id: Uuid) -> Result<Vec<PluKey>, StorageError> {
         let rows = sqlx::query(
             r#"
@@ -173,6 +182,7 @@ impl BranchRepository {
     }
 
     /// Lists per-branch PLU price overrides for a specific branch.
+    /// Lista los precios específicos de una sucursal.
     pub async fn list_plu_prices(
         &self,
         branch_id: Uuid,
@@ -193,6 +203,7 @@ impl BranchRepository {
     }
 
     /// Lists all per-branch PLU price overrides across all active branches of a store.
+    /// Lista todos los precios específicos de sucursales para una tienda.
     pub async fn list_all_plu_prices(
         &self,
         store_id: Uuid,
@@ -214,6 +225,7 @@ impl BranchRepository {
     }
 
     /// Inserts or updates a per-branch PLU price override.
+    /// Inserta o actualiza el precio de un PLU dentro de una sucursal.
     pub async fn upsert_plu_price(&self, price: &BranchPluPrice) -> Result<(), StorageError> {
         let updated_at = price.updated_at.to_rfc3339();
         sqlx::query(
@@ -242,6 +254,7 @@ impl BranchRepository {
     }
 
     /// Removes a per-branch PLU price override so the branch inherits the Master Catalog price.
+    /// Elimina un precio específico y devuelve si existía.
     pub async fn delete_plu_price(
         &self,
         branch_id: Uuid,
@@ -260,6 +273,7 @@ impl BranchRepository {
     }
 }
 
+/// Convierte una fila SQLite en un precio específico de sucursal.
 fn row_to_branch_plu_price(row: sqlx::sqlite::SqliteRow) -> Result<BranchPluPrice, StorageError> {
     let branch_id_str: String = row.try_get("branch_id")?;
     let did: i64 = row.try_get("did")?;
@@ -285,6 +299,7 @@ fn row_to_branch_plu_price(row: sqlx::sqlite::SqliteRow) -> Result<BranchPluPric
     })
 }
 
+/// Convierte el modo de catálogo de dominio a su representación persistida.
 fn catalog_mode_to_str(mode: BranchCatalogMode) -> &'static str {
     match mode {
         BranchCatalogMode::All => "all",
@@ -292,6 +307,7 @@ fn catalog_mode_to_str(mode: BranchCatalogMode) -> &'static str {
     }
 }
 
+/// Convierte el modo persistido al valor de dominio, validando su contenido.
 fn str_to_catalog_mode(value: &str) -> Result<BranchCatalogMode, StorageError> {
     match value {
         "all" => Ok(BranchCatalogMode::All),
@@ -303,6 +319,7 @@ fn str_to_catalog_mode(value: &str) -> Result<BranchCatalogMode, StorageError> {
     }
 }
 
+/// Convierte una fila SQLite en una entidad de sucursal.
 fn row_to_branch(row: sqlx::sqlite::SqliteRow) -> Result<Branch, StorageError> {
     let id_str: String = row.try_get("id")?;
     let store_id_str: String = row.try_get("store_id")?;
@@ -336,6 +353,7 @@ mod tests {
     use openscale_domain::types::new_id;
 
     #[tokio::test]
+    /// Comprueba CRUD de sucursales y asignación reversible de claves PLU.
     async fn branch_crud_and_plu_assignment_roundtrip() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = BranchRepository::new(db.pool().clone());

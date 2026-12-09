@@ -1,3 +1,5 @@
+//! Persistencia de básculas, ubicación, estado y metadatos de red.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::{Scale, ScaleFamily, ScaleStatus, SyncMetadata};
 use sqlx::{Row, SqlitePool};
@@ -6,15 +8,18 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio de básculas registradas en cada tienda.
 pub struct ScaleRepository {
     pool: SqlitePool,
 }
 
 impl ScaleRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta o actualiza una báscula y sus parámetros de ubicación y red.
     pub async fn upsert(&self, scale: &Scale) -> Result<(), StorageError> {
         let family = family_to_str(scale.family);
         let status = status_to_str(scale.status);
@@ -76,6 +81,7 @@ impl ScaleRepository {
         Ok(())
     }
 
+    /// Lista las básculas activas de una tienda.
     pub async fn list_active(&self, store_id: Uuid) -> Result<Vec<Scale>, StorageError> {
         let rows = sqlx::query(
             r#"
@@ -95,6 +101,7 @@ impl ScaleRepository {
         rows.into_iter().map(row_to_scale).collect()
     }
 
+    /// Busca una báscula activa por identificador dentro de una tienda.
     pub async fn get_by_id(
         &self,
         store_id: Uuid,
@@ -118,6 +125,7 @@ impl ScaleRepository {
         row.map(row_to_scale).transpose()
     }
 
+    /// Actualiza el estado operativo y la última actividad registrada de una báscula.
     pub async fn update_status(
         &self,
         store_id: Uuid,
@@ -148,6 +156,7 @@ impl ScaleRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Marca una báscula como eliminada sin borrar físicamente su fila.
     pub async fn soft_delete(&self, store_id: Uuid, scale_id: Uuid) -> Result<bool, StorageError> {
         let now = Utc::now().to_rfc3339();
         let res = sqlx::query(
@@ -168,6 +177,7 @@ impl ScaleRepository {
     }
 }
 
+/// Convierte la familia de báscula de dominio a su clave persistida.
 fn family_to_str(family: ScaleFamily) -> &'static str {
     match family {
         ScaleFamily::AveryBerkelXs => "avery_berkel_xs",
@@ -175,6 +185,7 @@ fn family_to_str(family: ScaleFamily) -> &'static str {
     }
 }
 
+/// Convierte una familia persistida al valor de dominio y valida entradas desconocidas.
 fn str_to_family(value: &str) -> Result<ScaleFamily, StorageError> {
     match value {
         "avery_berkel_xs" => Ok(ScaleFamily::AveryBerkelXs),
@@ -186,6 +197,7 @@ fn str_to_family(value: &str) -> Result<ScaleFamily, StorageError> {
     }
 }
 
+/// Convierte el estado operativo de dominio a su representación SQLite.
 fn status_to_str(status: ScaleStatus) -> &'static str {
     match status {
         ScaleStatus::Unknown => "unknown",
@@ -196,6 +208,7 @@ fn status_to_str(status: ScaleStatus) -> &'static str {
     }
 }
 
+/// Convierte un estado SQLite al estado de dominio correspondiente.
 fn str_to_status(value: &str) -> Result<ScaleStatus, StorageError> {
     match value {
         "unknown" => Ok(ScaleStatus::Unknown),
@@ -210,6 +223,7 @@ fn str_to_status(value: &str) -> Result<ScaleStatus, StorageError> {
     }
 }
 
+/// Reconstruye una báscula completa a partir de una fila SQLite.
 fn row_to_scale(row: sqlx::sqlite::SqliteRow) -> Result<Scale, StorageError> {
     let id_str: String = row.try_get("id")?;
     let store_id_str: String = row.try_get("store_id")?;
@@ -266,6 +280,7 @@ mod tests {
     use openscale_domain::types::new_id;
 
     #[tokio::test]
+    /// Comprueba inserción y lectura de una báscula.
     async fn scale_upsert_and_list_roundtrip() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = ScaleRepository::new(db.pool().clone());
@@ -316,6 +331,7 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Comprueba que una actualización sin hora conserva la última hora registrada.
     async fn scale_update_status_preserves_last_seen_when_offline() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = ScaleRepository::new(db.pool().clone());

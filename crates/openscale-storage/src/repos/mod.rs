@@ -1,3 +1,5 @@
+//! Repositorios de persistencia organizados por entidad de dominio.
+
 pub mod audit;
 pub mod branches;
 pub mod master_tables;

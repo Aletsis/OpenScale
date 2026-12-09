@@ -7,6 +7,7 @@ use openscale_storage::repos::{AuditRepository, PluRepository, ScaleRepository};
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
 
 #[tokio::test]
+/// Verifica persistencia en disco, modo WAL y el ciclo completo de una báscula y un PLU.
 async fn sqlite_wal_persistence_lifecycle_e2e() {
     let db_path = std::env::temp_dir().join(format!("openscale-e2e-{}.db", new_id()));
     let config = StorageConfig::new(&db_path);

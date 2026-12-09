@@ -1,3 +1,5 @@
+//! Persistencia de capturas periódicas de ventas.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::{SalesSnapshot, SyncMetadata};
 use sqlx::{Row, SqlitePool};
@@ -6,15 +8,18 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio de instantáneas de ventas capturadas por báscula.
 pub struct SalesSnapshotRepository {
     pool: SqlitePool,
 }
 
 impl SalesSnapshotRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta una captura de ventas, incluyendo su metadato de sincronización.
     pub async fn insert(&self, snapshot: &SalesSnapshot) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -37,6 +42,7 @@ impl SalesSnapshotRepository {
         Ok(())
     }
 
+    /// Lista las capturas recientes de una tienda y, opcionalmente, de una báscula.
     pub async fn list_recent(
         &self,
         store_id: Uuid,

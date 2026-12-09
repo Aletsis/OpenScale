@@ -1,3 +1,5 @@
+//! Persistencia de ajustes globales y perfiles de configuración de básculas.
+
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -6,8 +8,11 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Perfil de parámetros de configuración aplicable a una parte de la jerarquía.
 pub struct ScaleConfigProfile {
+    /// Identificador único del perfil.
     pub id: Uuid,
+    /// Tienda propietaria del perfil.
     pub store_id: Uuid,
     /// `"global"` | `"branch"` | `"department"` | `"branch_department"` | `"scale"`
     pub scope: String,
@@ -27,15 +32,18 @@ pub struct ScaleConfigProfile {
 }
 
 #[derive(Debug, Clone)]
+/// Repositorio de ajustes de aplicación y perfiles de configuración de básculas.
 pub struct SettingsRepository {
     pool: SqlitePool,
 }
 
 impl SettingsRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Obtiene el valor JSON asociado a una clave global de aplicación.
     pub async fn get_app_setting(&self, key: &str) -> Result<Option<String>, StorageError> {
         let row = sqlx::query("SELECT value_json FROM app_settings WHERE key = ?")
             .bind(key)
@@ -44,6 +52,7 @@ impl SettingsRepository {
         Ok(row.map(|r| r.get::<String, _>("value_json")))
     }
 
+    /// Inserta o actualiza una clave global con su valor JSON.
     pub async fn set_app_setting(&self, key: &str, value_json: &str) -> Result<(), StorageError> {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
@@ -63,6 +72,7 @@ impl SettingsRepository {
         Ok(())
     }
 
+    /// Busca el perfil que coincide con tienda, alcance, objetivo y familia.
     pub async fn get_profile(
         &self,
         store_id: Uuid,
@@ -89,6 +99,7 @@ impl SettingsRepository {
         row.map(row_to_profile).transpose()
     }
 
+    /// Lista los perfiles de una tienda, opcionalmente filtrados por familia.
     pub async fn list_profiles(
         &self,
         store_id: Uuid,
@@ -128,6 +139,7 @@ impl SettingsRepository {
         rows.into_iter().map(row_to_profile).collect()
     }
 
+    /// Elimina el perfil identificado por su tienda, alcance, objetivo y familia.
     pub async fn delete_profile(
         &self,
         store_id: Uuid,
@@ -151,6 +163,7 @@ impl SettingsRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Inserta o actualiza un perfil de configuración y sus campos anulados.
     pub async fn upsert_profile(&self, profile: &ScaleConfigProfile) -> Result<(), StorageError> {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
@@ -185,6 +198,7 @@ impl SettingsRepository {
     }
 }
 
+/// Reconstruye un perfil de configuración a partir de una fila SQLite.
 fn row_to_profile(row: sqlx::sqlite::SqliteRow) -> Result<ScaleConfigProfile, StorageError> {
     let id_str: String = row.try_get("id")?;
     let store_id_str: String = row.try_get("store_id")?;
@@ -210,6 +224,7 @@ mod tests {
     use openscale_domain::types::new_id;
 
     #[tokio::test]
+    /// Comprueba ajustes globales y perfiles de configuración en una ida y vuelta completa.
     async fn settings_and_scale_profiles_roundtrip() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = SettingsRepository::new(db.pool().clone());

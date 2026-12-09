@@ -1,3 +1,5 @@
+//! Persistencia del estado incremental de sincronización por báscula.
+
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
@@ -8,11 +10,13 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio del estado incremental de sincronización por báscula.
 pub struct ScaleSyncStateRepository {
     pool: SqlitePool,
 }
 
 impl ScaleSyncStateRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
@@ -77,6 +81,7 @@ impl ScaleSyncStateRepository {
         Ok(states)
     }
 
+    /// Carga los hash de sincronización PLU conocidos para una báscula.
     pub async fn load_plu_checksums(
         &self,
         scale_id: Uuid,
@@ -100,6 +105,7 @@ impl ScaleSyncStateRepository {
         Ok(map)
     }
 
+    /// Inserta o actualiza el estado de sincronización de un PLU en una báscula.
     pub async fn upsert_plu_checksum(
         &self,
         scale_id: Uuid,
@@ -141,6 +147,7 @@ impl ScaleSyncStateRepository {
         Ok(())
     }
 
+    /// Elimina el estado de sincronización de un PLU específico.
     pub async fn delete_plu_checksum(
         &self,
         scale_id: Uuid,
@@ -168,6 +175,7 @@ mod tests {
     use crate::repos::ScaleRepository;
 
     #[tokio::test]
+    /// Comprueba creación, actualización y eliminación de checksum con coalescencia de precios.
     async fn plu_checksum_lifecycle_and_price_coalesce() {
         let db = Database::connect_in_memory().await.unwrap();
         let scale_repo = ScaleRepository::new(db.pool().clone());

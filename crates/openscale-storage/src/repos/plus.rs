@@ -1,3 +1,5 @@
+//! Persistencia de artículos PLU y sus campos extendidos.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::{MoneyCents, Plu, PluExtended, PluKey, ProductType, SyncMetadata};
 use sqlx::{Row, SqlitePool};
@@ -6,15 +8,18 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio de artículos PLU por tienda.
 pub struct PluRepository {
     pool: SqlitePool,
 }
 
 impl PluRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta o actualiza un PLU y sus datos extendidos serializados.
     pub async fn upsert(&self, plu: &Plu) -> Result<(), StorageError> {
         let delta_hash = if plu.delta_hash.is_empty() {
             plu.compute_delta_hash()
@@ -106,6 +111,7 @@ impl PluRepository {
         Ok(())
     }
 
+    /// Busca un PLU activo mediante DID, número y tienda.
     pub async fn get_by_key(
         &self,
         store_id: Uuid,
@@ -133,6 +139,7 @@ impl PluRepository {
         row.map(row_to_plu).transpose()
     }
 
+    /// Lista los PLUs activos de una tienda ordenados por clave.
     pub async fn list_active(&self, store_id: Uuid) -> Result<Vec<Plu>, StorageError> {
         let rows = sqlx::query(
             r#"
@@ -155,6 +162,7 @@ impl PluRepository {
         rows.into_iter().map(row_to_plu).collect()
     }
 
+    /// Marca un PLU como eliminado y aumenta su estado de sincronización.
     pub async fn soft_delete(&self, store_id: Uuid, key: PluKey) -> Result<bool, StorageError> {
         let now = Utc::now().to_rfc3339();
         let res = sqlx::query(
@@ -176,6 +184,7 @@ impl PluRepository {
     }
 }
 
+/// Convierte el tipo de producto de dominio a su clave persistida.
 fn product_type_to_str(pt: ProductType) -> &'static str {
     match pt {
         ProductType::ByWeight => "by_weight",
@@ -188,6 +197,7 @@ fn product_type_to_str(pt: ProductType) -> &'static str {
     }
 }
 
+/// Convierte una clave persistida al tipo de producto de dominio.
 fn str_to_product_type(value: &str) -> Result<ProductType, StorageError> {
     match value {
         "by_weight" => Ok(ProductType::ByWeight),
@@ -204,6 +214,7 @@ fn str_to_product_type(value: &str) -> Result<ProductType, StorageError> {
     }
 }
 
+/// Reconstruye un PLU completo a partir de una fila SQLite.
 fn row_to_plu(row: sqlx::sqlite::SqliteRow) -> Result<Plu, StorageError> {
     let id_str: String = row.try_get("id")?;
     let store_id_str: String = row.try_get("store_id")?;
@@ -266,6 +277,7 @@ mod tests {
     use openscale_domain::types::new_id;
 
     #[tokio::test]
+    /// Comprueba el CRUD de PLUs y su eliminación lógica.
     async fn plu_crud_and_soft_delete() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = PluRepository::new(db.pool().clone());

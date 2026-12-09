@@ -1,18 +1,23 @@
+//! Persistencia de la bitácora de auditoría.
+
 use openscale_domain::AuditLog;
 use sqlx::SqlitePool;
 
 use crate::error::StorageError;
 
 #[derive(Debug, Clone)]
+/// Repositorio encargado de registrar eventos de auditoría.
 pub struct AuditRepository {
     pool: SqlitePool,
 }
 
 impl AuditRepository {
+    /// Construye el repositorio con el pool de conexiones compartido.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta un evento de auditoría sin modificar registros anteriores.
     pub async fn record(&self, entry: &AuditLog) -> Result<(), StorageError> {
         sqlx::query(
             r#"

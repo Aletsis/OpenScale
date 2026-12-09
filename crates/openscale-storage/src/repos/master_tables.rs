@@ -1,3 +1,5 @@
+//! Persistencia de departamentos y demás tablas maestras configurables.
+
 use chrono::{DateTime, Utc};
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, ScaleFamily, StoredText, SyncMetadata, Tare, TaxRate,
@@ -7,6 +9,7 @@ use uuid::Uuid;
 
 use crate::error::StorageError;
 
+/// Convierte una familia de báscula al identificador persistido.
 fn family_to_str(f: ScaleFamily) -> &'static str {
     match f {
         ScaleFamily::AveryBerkelXs => "avery_berkel_xs",
@@ -14,6 +17,7 @@ fn family_to_str(f: ScaleFamily) -> &'static str {
     }
 }
 
+/// Convierte un identificador persistido a una familia de báscula.
 fn str_to_family(s: &str) -> Result<ScaleFamily, StorageError> {
     match s {
         "avery_berkel_xs" => Ok(ScaleFamily::AveryBerkelXs),
@@ -26,15 +30,18 @@ fn str_to_family(s: &str) -> Result<ScaleFamily, StorageError> {
 }
 
 #[derive(Debug, Clone)]
+/// Repositorio de tablas maestras compartidas por las tiendas.
 pub struct MasterTablesRepository {
     pool: SqlitePool,
 }
 
 impl MasterTablesRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Inserta o actualiza un departamento maestro.
     pub async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -59,6 +66,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista los departamentos activos de una tienda.
     pub async fn list_departments(&self, store_id: Uuid) -> Result<Vec<Department>, StorageError> {
         let rows = sqlx::query(
             "SELECT id, store_id, did, name, sync_version, updated_at, deleted_at FROM departments WHERE store_id = ? AND deleted_at IS NULL ORDER BY did ASC",
@@ -79,6 +87,7 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    /// Inserta o actualiza una tara maestra.
     pub async fn upsert_tare(&self, tare: &Tare) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -105,6 +114,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista las taras activas de una tienda.
     pub async fn list_tares(&self, store_id: Uuid) -> Result<Vec<Tare>, StorageError> {
         let rows = sqlx::query(
             "SELECT id, store_id, cid, name, weight_grams, sync_version, updated_at, deleted_at FROM tares WHERE store_id = ? AND deleted_at IS NULL ORDER BY cid ASC",
@@ -126,6 +136,7 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    /// Inserta o actualiza una tasa impositiva maestra.
     pub async fn upsert_tax_rate(&self, tax: &TaxRate) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -152,6 +163,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista las tasas impositivas activas de una tienda.
     pub async fn list_tax_rates(&self, store_id: Uuid) -> Result<Vec<TaxRate>, StorageError> {
         let rows = sqlx::query(
             "SELECT id, store_id, tax_id, name, rate_basis_points, sync_version, updated_at, deleted_at FROM tax_rates WHERE store_id = ? AND deleted_at IS NULL ORDER BY tax_id ASC",
@@ -173,6 +185,7 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    /// Inserta o actualiza un texto almacenado por categoría e identificador.
     pub async fn upsert_stored_text(&self, text: &StoredText) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -201,6 +214,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista los textos almacenados activos de una tienda.
     pub async fn list_stored_texts(&self, store_id: Uuid) -> Result<Vec<StoredText>, StorageError> {
         let rows = sqlx::query(
             "SELECT id, store_id, category_id, text_id, title, content, sync_version, updated_at, deleted_at FROM stored_texts WHERE store_id = ? AND deleted_at IS NULL ORDER BY category_id ASC, text_id ASC",
@@ -223,6 +237,7 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    /// Inserta o actualiza un formato de código de barras.
     pub async fn upsert_barcode_format(&self, fmt: &BarcodeFormat) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -250,6 +265,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista los formatos de código de barras activos de una tienda.
     pub async fn list_barcode_formats(
         &self,
         store_id: Uuid,
@@ -257,6 +273,7 @@ impl MasterTablesRepository {
         self.list_barcode_formats_by_family(store_id, None).await
     }
 
+    /// Lista formatos de código de barras compatibles con una familia de báscula.
     pub async fn list_barcode_formats_by_family(
         &self,
         store_id: Uuid,
@@ -294,6 +311,7 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    /// Inserta o actualiza un formato de etiqueta.
     pub async fn upsert_label_format(&self, fmt: &LabelFormat) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -329,6 +347,7 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Lista los formatos de etiqueta activos de una tienda.
     pub async fn list_label_formats(
         &self,
         store_id: Uuid,
@@ -336,6 +355,7 @@ impl MasterTablesRepository {
         self.list_label_formats_by_family(store_id, None).await
     }
 
+    /// Lista formatos de etiqueta compatibles con una familia de báscula.
     pub async fn list_label_formats_by_family(
         &self,
         store_id: Uuid,
@@ -378,6 +398,7 @@ impl MasterTablesRepository {
     }
 }
 
+/// Extrae y valida los metadatos de sincronización compartidos por las tablas maestras.
 fn parse_meta(row: &sqlx::sqlite::SqliteRow) -> Result<SyncMetadata, StorageError> {
     let store_id: String = row.try_get("store_id")?;
     let updated_at: String = row.try_get("updated_at")?;
@@ -400,6 +421,7 @@ mod tests {
     use openscale_domain::types::new_id;
 
     #[tokio::test]
+    /// Comprueba persistencia y lectura de las tablas maestras de una tienda.
     async fn master_tables_crud_roundtrip() {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = MasterTablesRepository::new(db.pool().clone());

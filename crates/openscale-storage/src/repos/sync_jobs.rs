@@ -1,3 +1,5 @@
+//! Persistencia de trabajos de sincronización y su cola de resultados.
+
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -6,8 +8,11 @@ use uuid::Uuid;
 use crate::error::StorageError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Registro persistente del progreso general de un trabajo de sincronización.
 pub struct SyncJobRecord {
+    /// Identificador único del trabajo.
     pub id: Uuid,
+    /// Tienda para la que se ejecuta el trabajo.
     pub store_id: Uuid,
     pub mode: String,
     pub status: String,
@@ -20,7 +25,9 @@ pub struct SyncJobRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Resultado persistido de un elemento individual dentro de un trabajo de sincronización.
 pub struct SyncJobItemRecord {
+    /// Identificador único del resultado.
     pub id: Uuid,
     pub job_id: Uuid,
     pub scale_id: Uuid,
@@ -36,15 +43,18 @@ pub struct SyncJobItemRecord {
 }
 
 #[derive(Debug, Clone)]
+/// Repositorio de trabajos y elementos pendientes de sincronización.
 pub struct SyncJobRepository {
     pool: SqlitePool,
 }
 
 impl SyncJobRepository {
+    /// Construye el repositorio con el pool SQLite proporcionado.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
+    /// Registra la creación inicial de un trabajo de sincronización.
     pub async fn create_job(&self, job: &SyncJobRecord) -> Result<(), StorageError> {
         sqlx::query(
             r#"
@@ -69,6 +79,7 @@ impl SyncJobRepository {
         Ok(())
     }
 
+    /// Actualiza el estado final y los contadores de un trabajo.
     pub async fn finish_job(
         &self,
         job_id: Uuid,
@@ -182,6 +193,7 @@ impl SyncJobRepository {
         Ok(res.rows_affected())
     }
 
+    /// Actualiza el resultado de un reintento y conserva la trazabilidad del error.
     pub async fn update_item_retry_result(
         &self,
         item_id: Uuid,
@@ -214,6 +226,7 @@ impl SyncJobRepository {
         Ok(())
     }
 
+    /// Descarta un elemento y devuelve si existía una fila pendiente.
     pub async fn dismiss_item(&self, item_id: Uuid) -> Result<bool, StorageError> {
         let now = Utc::now().to_rfc3339();
         let res = sqlx::query(
@@ -233,6 +246,7 @@ impl SyncJobRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Lista los trabajos recientes de una tienda.
     pub async fn list_recent_jobs(
         &self,
         store_id: Uuid,
@@ -271,6 +285,7 @@ impl SyncJobRepository {
         Ok(out)
     }
 
+    /// Lista elementos pendientes o fallidos con reintento.
     pub async fn list_pending_items(
         &self,
         store_id: Uuid,
@@ -317,6 +332,7 @@ impl SyncJobRepository {
         rows.into_iter().map(row_to_item).collect()
     }
 
+    /// Lista los elementos reintentables asociados a una báscula.
     pub async fn list_retryable_items_for_scale(
         &self,
         scale_id: Uuid,
@@ -357,6 +373,7 @@ impl SyncJobRepository {
     }
 }
 
+/// Reconstruye un elemento de trabajo de sincronización desde SQLite.
 fn row_to_item(row: sqlx::sqlite::SqliteRow) -> Result<SyncJobItemRecord, StorageError> {
     let retryable_int: i64 = row.try_get("retryable")?;
     Ok(SyncJobItemRecord {
@@ -375,6 +392,7 @@ fn row_to_item(row: sqlx::sqlite::SqliteRow) -> Result<SyncJobItemRecord, Storag
     })
 }
 
+/// Valida y convierte una cadena UUID almacenada en la base de datos.
 fn parse_uuid(s: &str) -> Result<Uuid, StorageError> {
     Ok(Uuid::parse_str(s)?)
 }
