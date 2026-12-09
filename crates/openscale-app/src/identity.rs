@@ -1,8 +1,11 @@
+//! Matching discovered scales to registered inventory by network address and physical identity.
+
 use openscale_domain::Scale;
 use openscale_driver::DiscoveredScale;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Classification of a discovered scale relative to the registered inventory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScaleIdentityStatus {
@@ -32,6 +35,7 @@ pub enum ScaleIdentityStatus {
     },
 }
 
+/// Discovered device together with its inventory identity classification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveredScaleMatch {
     pub discovered: DiscoveredScale,
@@ -39,6 +43,7 @@ pub struct DiscoveredScaleMatch {
 }
 
 fn norm_opt(val: Option<&str>) -> Option<String> {
+    // Serial numbers and MAC addresses are case-insensitive; empty values are not identities.
     val.map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
 }

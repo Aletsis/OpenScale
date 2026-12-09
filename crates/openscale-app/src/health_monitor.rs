@@ -1,3 +1,5 @@
+//! Periodic reachability checks, identity verification, and reconnect-triggered sync retries.
+
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -21,7 +23,7 @@ fn in_flight_retries() -> &'static Mutex<HashSet<Uuid>> {
 /// Default periodic interval between background scale connectivity checks.
 pub const DEFAULT_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(15);
 
-/// Result of a single scale network connectivity health check.
+/// Outcome and observed identity information from one scale health check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleHealthCheckResult {
     pub scale_id: Uuid,
@@ -38,6 +40,7 @@ pub struct ScaleHealthCheckResult {
 
 /// Checks a single scale's live network reachability, persists its status in SQLite,
 /// and emits a `ScaleEvent::ConnectionChanged` event when its status transitions.
+/// A reachable device with a conflicting serial number is marked as an identity error.
 pub async fn check_scale_health(
     app: &OpenScaleApp,
     scale_id: Uuid,

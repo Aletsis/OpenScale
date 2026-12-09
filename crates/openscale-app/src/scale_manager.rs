@@ -1,3 +1,5 @@
+//! Per-scale Tokio actors that serialize access to drivers and broadcast connection events.
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -71,7 +73,9 @@ enum ScaleCommand {
     CaptureSalesReport(u8, oneshot::Sender<Result<ScaleSalesReport, DriverError>>),
 }
 
-/// Handle for sending serialized commands to a single scale's dedicated Tokio Actor.
+/// Handle for sending serialized commands to a single scale's dedicated Tokio actor.
+///
+/// Each method sends a command to the actor and waits for its corresponding driver result.
 #[derive(Clone)]
 pub struct ScaleHandle {
     scale_id: Uuid,
@@ -486,7 +490,10 @@ impl ScaleDriverFactory for UnconfiguredDriverFactory {
     }
 }
 
-/// Manages a pool of persistent TCP Scale Actors (1 Tokio task per scale).
+/// Manages a pool of persistent scale actors (one Tokio task per registered scale).
+///
+/// The actor owns its driver, ensuring that concurrent callers cannot issue overlapping
+/// operations against a driver that is not designed for concurrent access.
 #[derive(Clone)]
 pub struct ScaleManager {
     actors: Arc<RwLock<HashMap<Uuid, ScaleHandle>>>,
@@ -572,8 +579,8 @@ impl ScaleManager {
         scale_id: Uuid,
         driver: Box<dyn ScaleDriver>,
     ) -> ScaleHandle {
-        // Cleanly close any existing actor for this scale before spawning a new one,
-        // freeing the single TCP slot on XS scales before the new actor connects.
+        // Release the prior connection before replacing the actor; some XS devices allow
+        // only one TCP client at a time.
         if let Some(previous) = self.actors.write().await.remove(&scale_id) {
             let _ = previous.disconnect().await;
         }
@@ -615,6 +622,7 @@ async fn run_scale_actor(
     mut rx: mpsc::Receiver<ScaleCommand>,
     events: broadcast::Sender<ScaleEvent>,
 ) {
+    // Keep driver calls sequential while allowing multiple application tasks to enqueue work.
     let emit = |state: ConnectionState, message: Option<String>| {
         let _ = events.send(ScaleEvent::ConnectionChanged {
             scale_id,

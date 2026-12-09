@@ -1,3 +1,8 @@
+//! Public application facade for catalog, branch, scale, and synchronization workflows.
+//!
+//! Methods in [`OpenScaleApp`] combine repository operations with scale-driver calls so UI and
+//! API layers can use the same application behavior.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,6 +45,7 @@ use crate::sync_engine::{
     ZeroDeptPolicy, classify_sync_error, is_transient_network_error,
 };
 
+/// A PLU's new prices; omitted secondary prices remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeItem {
     pub key: PluKey,
@@ -50,6 +56,7 @@ pub struct PriceChangeItem {
     pub price_3: Option<MoneyCents>,
 }
 
+/// Result of applying a price update to one scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeScaleResult {
     pub scale_id: Uuid,
@@ -62,12 +69,14 @@ pub struct PriceChangeScaleResult {
     pub failures: Vec<SyncItemFailure>,
 }
 
+/// Catalog update summary and optional per-scale fast price writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeReport {
     pub updated_catalog: usize,
     pub scale_results: Vec<PriceChangeScaleResult>,
 }
 
+/// Summary of operators read from and imported from a scale into a branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatorImportResult {
     pub scale_id: Uuid,
@@ -77,6 +86,7 @@ pub struct OperatorImportResult {
     pub skipped_default: usize,
 }
 
+/// Per-scale result when synchronizing branch operators.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatorScaleSyncResult {
     pub scale_id: Uuid,
@@ -92,12 +102,14 @@ pub struct OperatorScaleSyncResult {
     pub aborted_offline: bool,
 }
 
+/// Summary of a branch-operator synchronization across the selected scales.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatorSyncReport {
     pub branch_id: Uuid,
     pub scale_results: Vec<OperatorScaleSyncResult>,
 }
 
+/// Result of writing a barcode format and optionally selecting it as a scale default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BarcodeScaleDeployResult {
     pub scale_id: Uuid,
@@ -107,6 +119,7 @@ pub struct BarcodeScaleDeployResult {
     pub error: Option<String>,
 }
 
+/// Aggregate results from deploying a barcode format to multiple scales.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BarcodeDeployReport {
     pub bid: u16,
@@ -126,6 +139,9 @@ pub struct OpenScaleApp {
 }
 
 impl OpenScaleApp {
+    /// Builds the app facade with the default, unconfigured driver factory.
+    ///
+    /// Use [`Self::with_driver_factory`] when the application must communicate with devices.
     pub fn new(db: Database) -> Self {
         let scales = ScaleManager::new();
         let sync = SyncEngine::new(db.clone(), scales.clone());
@@ -137,6 +153,7 @@ impl OpenScaleApp {
         }
     }
 
+    /// Builds the app facade with the provided scale-driver factory.
     pub fn with_driver_factory(db: Database, driver_factory: Arc<dyn ScaleDriverFactory>) -> Self {
         let scales = ScaleManager::with_driver_factory(driver_factory);
         let sync = SyncEngine::new(db.clone(), scales.clone());
@@ -184,10 +201,12 @@ impl OpenScaleApp {
         SyncJobRepository::new(self.db.pool().clone())
     }
 
+    /// Reads an application setting by key.
     pub async fn get_app_setting(&self, key: &str) -> Result<Option<String>, AppError> {
         Ok(self.settings_repo().get_app_setting(key).await?)
     }
 
+    /// Saves the JSON-encoded value for an application setting.
     pub async fn set_app_setting(&self, key: &str, value_json: &str) -> Result<(), AppError> {
         Ok(self
             .settings_repo()
@@ -195,6 +214,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Retrieves a scale configuration profile by its scope, target, and family.
     pub async fn get_scale_config_profile(
         &self,
         scope: &str,
@@ -207,6 +227,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Lists saved profiles, optionally restricted to one scale family.
     pub async fn list_scale_config_profiles(
         &self,
         family: Option<&str>,
@@ -217,6 +238,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Saves a profile under this app's store ID, overriding any store ID on the input.
     pub async fn save_scale_config_profile(
         &self,
         mut profile: ScaleConfigProfile,
@@ -226,6 +248,7 @@ impl OpenScaleApp {
         Ok(profile)
     }
 
+    /// Deletes the profile identified by its scope, target, and family.
     pub async fn delete_scale_config_profile(
         &self,
         scope: &str,
@@ -238,6 +261,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Discovers network-visible scales without comparing them to the registered inventory.
     pub async fn discover_scales(
         &self,
         timeout: Duration,
@@ -249,6 +273,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Discovers network-visible scales and classifies each against the registered inventory.
     pub async fn discover_scales_with_identity(
         &self,
         timeout: Duration,
@@ -281,7 +306,7 @@ impl OpenScaleApp {
         Ok(scale)
     }
 
-    /// Swaps IP addresses between two registered scales and restarts both TCP actors.
+    /// Swaps two registered scales' IP addresses and restarts both scale actors.
     pub async fn swap_scale_ips(
         &self,
         scale_a_id: Uuid,
@@ -310,15 +335,18 @@ impl OpenScaleApp {
         Ok((a, b))
     }
 
+    /// Lists active branches belonging to this app's store.
     pub async fn list_branches(&self) -> Result<Vec<Branch>, AppError> {
         Ok(self.branch_repo().list_active(self.store_id).await?)
     }
 
+    /// Creates or updates a branch in the local catalog.
     pub async fn upsert_branch(&self, branch: Branch) -> Result<Branch, AppError> {
         self.branch_repo().upsert(&branch).await?;
         Ok(branch)
     }
 
+    /// Soft-deletes a branch from the local catalog.
     pub async fn delete_branch(&self, branch_id: Uuid) -> Result<bool, AppError> {
         Ok(self
             .branch_repo()
@@ -326,10 +354,12 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Lists the PLU keys selected for a branch-specific catalog.
     pub async fn list_branch_plu_keys(&self, branch_id: Uuid) -> Result<Vec<PluKey>, AppError> {
         Ok(self.branch_repo().list_plu_keys(branch_id).await?)
     }
 
+    /// Associates the provided PLU keys with a branch, replacing its current key selection.
     pub async fn set_branch_plu_keys(
         &self,
         branch_id: Uuid,
@@ -338,6 +368,7 @@ impl OpenScaleApp {
         Ok(self.branch_repo().set_plu_keys(branch_id, &keys).await?)
     }
 
+    /// Lists branch-specific price overrides, or all overrides when no branch is specified.
     pub async fn list_branch_plu_prices(
         &self,
         branch_id: Option<Uuid>,
@@ -349,6 +380,7 @@ impl OpenScaleApp {
         }
     }
 
+    /// Adds or updates the branch-specific prices used when building that branch's scale catalog.
     pub async fn set_branch_plu_price(
         &self,
         branch_id: Uuid,
@@ -369,6 +401,7 @@ impl OpenScaleApp {
         Ok(record)
     }
 
+    /// Removes an override so the branch uses the PLU's global catalog prices again.
     pub async fn delete_branch_plu_price(
         &self,
         branch_id: Uuid,
@@ -377,20 +410,24 @@ impl OpenScaleApp {
         Ok(self.branch_repo().delete_plu_price(branch_id, key).await?)
     }
 
+    /// Lists the persisted sync hashes and last-synced prices for active scales.
     pub async fn list_scale_plu_sync_states(&self) -> Result<Vec<ScalePluSyncState>, AppError> {
         self.sync.list_scale_plu_sync_states(self.store_id).await
     }
 
+    /// Lists active scales for this app's store.
     pub async fn list_scales(&self) -> Result<Vec<Scale>, AppError> {
         Ok(self.scale_repo().list_active(self.store_id).await?)
     }
 
+    /// Persists a scale and registers or refreshes its serialized driver actor.
     pub async fn upsert_scale(&self, scale: Scale) -> Result<Scale, AppError> {
         self.scale_repo().upsert(&scale).await?;
         self.scales.register_scale(&scale).await;
         Ok(scale)
     }
 
+    /// Soft-deletes a scale and unregisters its actor when deletion succeeds.
     pub async fn delete_scale(&self, scale_id: Uuid) -> Result<bool, AppError> {
         let deleted = self
             .scale_repo()
@@ -402,6 +439,7 @@ impl OpenScaleApp {
         Ok(deleted)
     }
 
+    /// Checks and persists connectivity and physical identity for one scale.
     pub async fn check_scale_health(
         &self,
         scale_id: Uuid,
@@ -409,40 +447,49 @@ impl OpenScaleApp {
         check_scale_health_impl(self, scale_id).await
     }
 
+    /// Checks the health of every active registered scale concurrently.
     pub async fn check_all_scales_health(&self) -> Result<Vec<ScaleHealthCheckResult>, AppError> {
         check_all_scales_health_impl(self).await
     }
 
+    /// Starts a periodic background task that checks connectivity for every registered scale.
     pub fn start_health_monitor(&self, interval: Duration) -> tokio::task::JoinHandle<()> {
         start_health_monitor_impl(self.clone(), interval)
     }
 
+    /// Lists active PLUs in the local master catalog.
     pub async fn list_plus(&self) -> Result<Vec<Plu>, AppError> {
         Ok(self.plu_repo().list_active(self.store_id).await?)
     }
 
+    /// Fetches a PLU by its department and PLU number.
     pub async fn get_plu(&self, key: PluKey) -> Result<Option<Plu>, AppError> {
         Ok(self.plu_repo().get_by_key(self.store_id, key).await?)
     }
 
+    /// Stores the PLU and recalculates its hash used by delta synchronization.
     pub async fn upsert_plu(&self, mut plu: Plu) -> Result<Plu, AppError> {
         plu.delta_hash = plu.compute_delta_hash();
         self.plu_repo().upsert(&plu).await?;
         Ok(plu)
     }
 
+    /// Soft-deletes a PLU from the local master catalog.
     pub async fn delete_plu(&self, key: PluKey) -> Result<bool, AppError> {
         Ok(self.plu_repo().soft_delete(self.store_id, key).await?)
     }
 
+    /// Synchronizes one scale using the selected delta or full mode.
     pub async fn sync_scale(&self, scale_id: Uuid, mode: SyncMode) -> Result<SyncReport, AppError> {
         self.sync.sync_to_scale(self.store_id, scale_id, mode).await
     }
 
+    /// Returns the pending PLU changes without writing to the target scale.
     pub async fn preview_delta_sync(&self, scale_id: Uuid) -> Result<DeltaSyncPreview, AppError> {
         self.sync.preview_delta_sync(self.store_id, scale_id).await
     }
 
+    /// Synchronizes one scale with the default safe policy for zero-department PLUs.
     pub async fn sync_scale_with_options(
         &self,
         scale_id: Uuid,
@@ -453,6 +500,7 @@ impl OpenScaleApp {
             .await
     }
 
+    /// Synchronizes one scale with an explicit policy for XTi PLUs whose department ID is zero.
     pub async fn sync_scale_with_policy(
         &self,
         scale_id: Uuid,
@@ -473,6 +521,7 @@ impl OpenScaleApp {
 
     /// Synchronizes multiple scales concurrently, isolating failures per scale so an offline or
     /// misconfigured scale never blocks or aborts the remaining scales.
+    /// Uses the default safe policy for zero-department PLUs and preserves the input order.
     pub async fn sync_scales_batch(
         &self,
         scale_ids: Vec<Uuid>,
@@ -483,6 +532,10 @@ impl OpenScaleApp {
             .await
     }
 
+    /// Synchronizes multiple scales concurrently while preserving the input order in the result.
+    ///
+    /// A scale-level error is returned as a failure in that scale's report; it does not cancel
+    /// synchronization for other targets.
     pub async fn sync_scales_batch_with_policy(
         &self,
         scale_ids: Vec<Uuid>,
@@ -546,6 +599,7 @@ impl OpenScaleApp {
         Ok(indexed.into_iter().map(|(_, r)| r).collect())
     }
 
+    /// Lists recent synchronization jobs for this store.
     pub async fn list_sync_jobs(&self, limit: i64) -> Result<Vec<SyncJobRecord>, AppError> {
         Ok(self
             .sync_job_repo()
@@ -553,6 +607,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Lists pending outbox items, optionally limited to a specific scale.
     pub async fn list_pending_sync_items(
         &self,
         scale_id: Option<Uuid>,
@@ -563,6 +618,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Retries eligible outbox items; rejected protocol operations are included only when requested.
     pub async fn retry_scale_pending_sync(
         &self,
         scale_id: Uuid,
@@ -573,6 +629,7 @@ impl OpenScaleApp {
             .await
     }
 
+    /// Marks an unresolved sync item as dismissed so it is no longer pending.
     pub async fn dismiss_sync_item(&self, item_id: Uuid) -> Result<bool, AppError> {
         Ok(self.sync_job_repo().dismiss_item(item_id).await?)
     }
@@ -581,6 +638,9 @@ impl OpenScaleApp {
     /// overrides (when `branch_id` is `Some`), records an audit entry, and optionally pushes fast
     /// `CHANGE_PRICE` (`CMD 5` on XS / `READONE+WRITE` on XTi) directly to each selected scale
     /// whose branch includes that PLU.
+    ///
+    /// When immediate writes are enabled, targets are processed concurrently and individual
+    /// driver failures are retained in the returned report.
     pub async fn apply_price_changes(
         &self,
         items: Vec<PriceChangeItem>,
@@ -1029,6 +1089,7 @@ impl OpenScaleApp {
         self.list_barcode_formats_by_family(None).await
     }
 
+    /// Lists local barcode formats, optionally filtered by compatible scale family.
     pub async fn list_barcode_formats_by_family(
         &self,
         family: Option<ScaleFamily>,
@@ -1039,6 +1100,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Saves a barcode format in the local catalog.
     pub async fn upsert_barcode_format(
         &self,
         fmt: BarcodeFormat,
@@ -1049,6 +1111,7 @@ impl OpenScaleApp {
         Ok(fmt)
     }
 
+    /// Reads barcode formats from a registered scale, connecting when necessary.
     pub async fn list_scale_barcode_formats(
         &self,
         scale_id: Uuid,
@@ -1060,6 +1123,7 @@ impl OpenScaleApp {
         handle.list_barcode_formats().await
     }
 
+    /// Writes a barcode format to the device and updates the local catalog.
     pub async fn write_scale_barcode_format(
         &self,
         scale_id: Uuid,
@@ -1078,6 +1142,7 @@ impl OpenScaleApp {
 
     /// Saves a barcode format locally and deploys it to one or more XS scales,
     /// optionally updating `BIDLD` (default label barcode format in `MACHINE_PARAMETERS`).
+    /// Device writes run concurrently and each target reports its own failure.
     pub async fn deploy_barcode_format(
         &self,
         fmt: BarcodeFormat,
@@ -1218,6 +1283,7 @@ impl OpenScaleApp {
         self.list_label_formats_by_family(None).await
     }
 
+    /// Lists local label formats, optionally filtered by compatible scale family.
     pub async fn list_label_formats_by_family(
         &self,
         family: Option<ScaleFamily>,
@@ -1228,6 +1294,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Saves a label format in the local catalog.
     pub async fn upsert_label_format(&self, fmt: LabelFormat) -> Result<LabelFormat, AppError> {
         self.master_tables_repo().upsert_label_format(&fmt).await?;
         Ok(fmt)
@@ -1304,6 +1371,7 @@ impl OpenScaleApp {
 
     /// Sends a keyboard design to all scales matching `target` (Branch, Department,
     /// Branch + Department, or Individual), running concurrently and isolating failures per scale.
+    /// Results are returned in the same order as the resolved target list.
     pub async fn deploy_keyboard_design(
         &self,
         target: KeyboardDeployTarget,
@@ -1405,6 +1473,7 @@ impl OpenScaleApp {
         })
     }
 
+    /// Compares the selected categories on a scale with the local catalog without importing them.
     pub async fn preview_import_from_scale(
         &self,
         scale_id: Uuid,
@@ -1414,6 +1483,7 @@ impl OpenScaleApp {
             .await
     }
 
+    /// Applies a previously reviewed import selection to the local catalog.
     pub async fn apply_scale_import(
         &self,
         request: ScaleImportApplyRequest,
@@ -1421,11 +1491,14 @@ impl OpenScaleApp {
         apply_scale_import_impl(&self.db, request).await
     }
 
+    /// Compares the local effective PLU catalog with the live contents of a scale.
     pub async fn audit_scale_plus(&self, scale_id: Uuid) -> Result<ScalePluAuditReport, AppError> {
         audit_scale_plus_impl(&self.db, &self.scales, &self.sync, self.store_id, scale_id).await
     }
 
     /// Pushes all active local master tables to a target scale.
+    ///
+    /// The returned count includes successful writes only.
     pub async fn sync_master_tables(&self, scale_id: Uuid) -> Result<usize, AppError> {
         let handle = self.scales.get(scale_id).await?;
         let _ = handle.connect().await;
@@ -1462,6 +1535,7 @@ impl OpenScaleApp {
 
     // --- Sales & Snapshots (v0.2) ---
 
+    /// Captures a sales report from a scale and persists the report as a local snapshot.
     pub async fn capture_sales_snapshot(
         &self,
         scale_id: Uuid,
@@ -1484,6 +1558,7 @@ impl OpenScaleApp {
         Ok(report)
     }
 
+    /// Lists recent stored sales snapshots, optionally filtered to one scale.
     pub async fn list_sales_snapshots(
         &self,
         scale_id: Option<Uuid>,
@@ -1497,6 +1572,7 @@ impl OpenScaleApp {
 
     // --- Branch Operators (1..=99, XS) ---
 
+    /// Lists operator records configured for a branch.
     pub async fn list_branch_operators(
         &self,
         branch_id: Uuid,
@@ -1557,6 +1633,7 @@ impl OpenScaleApp {
         Ok(())
     }
 
+    /// Validates and saves one branch operator record.
     pub async fn upsert_branch_operator(
         &self,
         mut operator: BranchOperator,
@@ -1568,6 +1645,7 @@ impl OpenScaleApp {
         Ok(operator)
     }
 
+    /// Validates and saves a set of branch operators in one repository operation.
     pub async fn upsert_branch_operators_batch(
         &self,
         branch_id: Uuid,
@@ -1583,6 +1661,7 @@ impl OpenScaleApp {
         Ok(self.operator_repo().upsert_batch(&operators).await?)
     }
 
+    /// Deletes an operator record from a branch.
     pub async fn delete_branch_operator(
         &self,
         branch_id: Uuid,
@@ -1594,6 +1673,7 @@ impl OpenScaleApp {
             .await?)
     }
 
+    /// Copies operator records from one branch to another.
     pub async fn copy_branch_operators(
         &self,
         from_branch_id: Uuid,

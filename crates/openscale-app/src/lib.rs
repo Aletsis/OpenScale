@@ -1,3 +1,8 @@
+//! Application-layer orchestration for OpenScale.
+//!
+//! This crate coordinates domain models, storage repositories, and scale drivers without
+//! depending on a particular user interface or HTTP framework.
+
 pub mod audit_engine;
 pub mod error;
 pub mod health_monitor;

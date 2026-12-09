@@ -1,3 +1,5 @@
+//! Cross-platform installation metadata, SemVer comparison, and transition history.
+
 use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ pub const APP_IDENTIFIER: &str = "org.openscale.desktop";
 pub const MAX_INSTALL_HISTORY: usize = 50;
 
 #[derive(Debug, Error)]
+/// Failures while parsing versions or reading/writing installation metadata.
 pub enum InstallError {
     #[error("invalid semantic version '{0}'")]
     InvalidVersion(String),
@@ -41,6 +44,7 @@ pub struct AppVersion {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// A numeric or alphanumeric identifier in a semantic-version prerelease.
 pub enum PrereleaseId {
     Numeric(u64),
     AlphaNumeric(String),
@@ -209,6 +213,7 @@ pub enum InstallKind {
 }
 
 impl InstallKind {
+    /// Returns the stable snake-case value used by installers and telemetry.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::FreshInstall => "fresh_install",

@@ -1,3 +1,5 @@
+//! Builds scale-specific catalogs, calculates deltas, and coordinates durable synchronization.
+
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
@@ -16,6 +18,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::scale_manager::ScaleManager;
 
+/// Selects whether synchronization sends only changed PLUs or the entire effective catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncMode {
@@ -35,6 +38,7 @@ pub enum ZeroDeptPolicy {
     Remap { target_did: u32 },
 }
 
+/// Classification used to decide whether a failed sync item can be retried automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncErrorKind {
@@ -44,6 +48,7 @@ pub enum SyncErrorKind {
 }
 
 impl SyncErrorKind {
+    /// Returns the stable lowercase value persisted in sync-job records.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Network => "network",
@@ -53,6 +58,7 @@ impl SyncErrorKind {
     }
 }
 
+/// Details of one failed or rejected entity operation in a sync job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncItemFailure {
     pub entity_type: String,
@@ -63,6 +69,7 @@ pub struct SyncItemFailure {
     pub retryable: bool,
 }
 
+/// Counts, warnings, and item-level failures from synchronizing one scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub scale_id: Uuid,
@@ -87,6 +94,7 @@ pub struct SyncReport {
     pub warnings: Vec<String>,
 }
 
+/// Planned PLU changes for a delta sync, without sending any writes to the scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeltaSyncPreview {
     pub scale_id: Uuid,
@@ -135,6 +143,7 @@ pub struct SyncEngine {
 }
 
 impl SyncEngine {
+    /// Creates a sync coordinator using the shared database and scale actor manager.
     pub fn new(db: Database, scales: ScaleManager) -> Self {
         Self { db, scales }
     }
@@ -443,6 +452,8 @@ impl SyncEngine {
                     ZeroDeptPolicy::Remap { target_did } => {
                         let safe_did = target_did.max(1);
                         let remapped_key = PluKey::new(safe_did, outgoing.key.plu)?;
+                        // Warn about collisions but preserve the explicitly requested remap;
+                        // operators can inspect the resulting warning in the sync report.
                         if active_keys.contains(&remapped_key) {
                             warnings.push(format!(
                                 "Colisión al remapear PLU 0:{} -> {}:{} en XTi: ya existe un PLU con esa llave en el catálogo",

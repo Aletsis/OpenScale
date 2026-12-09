@@ -1,3 +1,5 @@
+//! Compares the local effective PLU catalog with the records currently stored on a scale.
+
 use std::collections::HashMap;
 
 use openscale_domain::{MoneyCents, Plu, PluKey, ScaleFamily};
@@ -19,7 +21,7 @@ pub struct PluAuditSummary {
     pub price_1: MoneyCents,
 }
 
-/// Field-level difference for a PLU present in both the expected DB catalog and the physical scale.
+/// Field-level differences for a PLU present in both the catalog and the scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluAuditDiff {
     pub key: PluKey,
@@ -29,7 +31,7 @@ pub struct PluAuditDiff {
     pub diffs: Vec<FieldDiff>,
 }
 
-/// Result of auditing a single scale's live PLUs against its effective DB catalog.
+/// Comparison totals and categorized differences for one scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScalePluAuditReport {
     pub scale_id: Uuid,
@@ -86,6 +88,8 @@ pub async fn audit_scale_plus(
 }
 
 /// Pure comparison helper between the expected DB catalog and the actual PLUs read from a scale.
+///
+/// Differences are sorted by department and PLU key so reports are stable across runs.
 pub fn compare_plu_catalogs(
     scale_id: Uuid,
     family: ScaleFamily,

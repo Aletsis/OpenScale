@@ -1,3 +1,5 @@
+//! Previews data imported from scales and applies the user's selected conflict decisions.
+
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -13,6 +15,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::scale_manager::{ScaleHandle, ScaleManager};
 
+/// A category of records that can be imported from a scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportCategory {
@@ -25,6 +28,7 @@ pub enum ImportCategory {
     LabelFormat,
 }
 
+/// Selects which supported record categories are included in an import preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportSelection {
     pub plus: bool,
@@ -50,6 +54,7 @@ impl Default for ImportSelection {
     }
 }
 
+/// Number of unchanged records found in each category during preview.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportCategoryCounts {
     pub plus: usize,
@@ -62,6 +67,7 @@ pub struct ImportCategoryCounts {
 }
 
 impl ImportCategoryCounts {
+    /// Returns the sum of all category counts.
     pub fn total(&self) -> usize {
         self.plus
             + self.departments
@@ -73,6 +79,7 @@ impl ImportCategoryCounts {
     }
 }
 
+/// A field-level difference between a local record and its scale counterpart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldDiff {
     pub field: String,
@@ -80,6 +87,7 @@ pub struct FieldDiff {
     pub remote_value: String,
 }
 
+/// A conflicting record and the fields that differ.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportConflict {
     pub category: ImportCategory,
@@ -88,6 +96,7 @@ pub struct ImportConflict {
     pub diffs: Vec<FieldDiff>,
 }
 
+/// Records grouped by import outcome, plus unsupported categories and conflict details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleImportPreview {
     pub scale_id: Uuid,
@@ -110,6 +119,7 @@ pub struct ScaleImportPreview {
     pub unsupported_categories: Vec<ImportCategory>,
 }
 
+/// The records and conflict counts the user chose to apply after reviewing a preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleImportApplyRequest {
     pub scale_id: Uuid,
@@ -124,6 +134,7 @@ pub struct ScaleImportApplyRequest {
     pub skipped_unchanged: usize,
 }
 
+/// Counts of records written to local storage by an import operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleImportResult {
     pub scale_id: Uuid,
