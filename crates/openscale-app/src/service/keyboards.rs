@@ -1,9 +1,8 @@
-use chrono::Utc;
-use openscale_domain::types::new_id;
 use openscale_domain::{
-    AuditLog, KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget,
-    KeyboardScaleDeployResult, Scale,
+    KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget, KeyboardScaleDeployResult,
+    Permission, Scale,
 };
+use serde_json::json;
 use tokio::task::JoinSet;
 
 use super::OpenScaleApp;
@@ -61,6 +60,7 @@ impl OpenScaleApp {
         target: KeyboardDeployTarget,
         payload: KeyboardDeployPayload,
     ) -> Result<KeyboardDeployReport, AppError> {
+        self.authorize(Permission::RunSync)?;
         let all_scales = self.list_scales().await?;
         let target_scales = Self::resolve_keyboard_target_scales(&all_scales, &target);
 
@@ -121,30 +121,20 @@ impl OpenScaleApp {
         let succeeded_scales = results.iter().filter(|r| r.success).count();
         let failed_scales = total_scales.saturating_sub(succeeded_scales);
 
-        let _ = self
-            .audit_repo()
-            .record(&AuditLog {
-                id: new_id(),
-                store_id: self.store_id,
-                actor_id: None,
-                actor_name: "local".to_string(),
-                action: "keyboard_deploy".to_string(),
-                target_type: "keyboard_design".to_string(),
-                target_id: Some(payload.design_id.clone()),
-                details_json: Some(
-                    serde_json::json!({
-                        "design_name": payload.design_name,
-                        "menu_id": payload.menu_id,
-                        "target": target,
-                        "total_scales": total_scales,
-                        "succeeded_scales": succeeded_scales,
-                        "failed_scales": failed_scales,
-                    })
-                    .to_string(),
-                ),
-                created_at: Utc::now(),
-            })
-            .await;
+        self.record_audit(
+            "keyboard_deploy",
+            "keyboard_design",
+            Some(payload.design_id.clone()),
+            Some(json!({
+                "design_name": payload.design_name,
+                "menu_id": payload.menu_id,
+                "target": target,
+                "total_scales": total_scales,
+                "succeeded_scales": succeeded_scales,
+                "failed_scales": failed_scales,
+            })),
+        )
+        .await;
 
         Ok(KeyboardDeployReport {
             design_id: payload.design_id,
@@ -162,6 +152,7 @@ impl OpenScaleApp {
 mod keyboard_target_tests {
     use super::*;
     use openscale_domain::ScaleStatus;
+    use openscale_domain::types::new_id;
     use openscale_domain::{ScaleFamily, SyncMetadata};
     use uuid::Uuid;
 

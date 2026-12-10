@@ -4,6 +4,7 @@
 //! depending on a particular user interface or HTTP framework.
 
 pub mod audit_engine;
+pub mod context;
 pub mod error;
 pub mod hardware;
 pub mod health_monitor;
@@ -18,6 +19,7 @@ pub mod sync_engine;
 pub use audit_engine::{
     PluAuditDiff, PluAuditSummary, ScalePluAuditReport, compare_plu_catalogs, diff_plu_for_audit,
 };
+pub use context::ExecutionContext;
 pub use error::AppError;
 pub use health_monitor::{DEFAULT_HEALTH_CHECK_INTERVAL, ScaleHealthCheckResult};
 pub use identity::{DiscoveredScaleMatch, ScaleIdentityStatus, classify_discovered_scales};

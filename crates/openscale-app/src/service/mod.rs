@@ -9,7 +9,9 @@ mod sync;
 
 use std::sync::Arc;
 
-use openscale_domain::{MoneyCents, PluKey};
+use chrono::Utc;
+use openscale_domain::types::new_id;
+use openscale_domain::{AuditLog, MoneyCents, Permission, PluKey};
 use openscale_driver::ScaleDriverFactory;
 use openscale_storage::repos::{
     AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
@@ -19,6 +21,8 @@ use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::context::ExecutionContext;
+use crate::error::AppError;
 use crate::scale_manager::ScaleManager;
 use crate::service_port::ServicePortPool;
 use crate::sync_engine::{SyncEngine, SyncItemFailure};
@@ -114,6 +118,7 @@ pub struct OpenScaleApp {
     pub db: Database,
     pub scales: ScaleManager,
     pub sync: SyncEngine,
+    pub context: ExecutionContext,
     pub(crate) service_port: ServicePortPool,
 }
 
@@ -130,6 +135,7 @@ impl OpenScaleApp {
             db,
             scales,
             sync,
+            context: ExecutionContext::local_desktop(),
             service_port,
         }
     }
@@ -144,8 +150,60 @@ impl OpenScaleApp {
             db,
             scales,
             sync,
+            context: ExecutionContext::local_desktop(),
             service_port,
         }
+    }
+
+    /// Returns a lightweight clone of this facade bound to a specific caller [`ExecutionContext`].
+    ///
+    /// Useful for per-request authentication/RBAC in HTTP/WS handlers or scoped multi-user actions.
+    pub fn with_context(&self, context: ExecutionContext) -> Self {
+        let mut cloned = self.clone();
+        cloned.context = context;
+        cloned
+    }
+
+    /// Enforces [`Permission`] against the current [`ExecutionContext`].
+    pub(crate) fn authorize(&self, permission: Permission) -> Result<(), AppError> {
+        self.context.authorize(permission)
+    }
+
+    /// Persists an audit trail entry attributed to the current [`ExecutionContext`].
+    ///
+    /// Failures are logged as warnings so a completed domain/hardware action is not masked.
+    pub(crate) async fn record_audit(
+        &self,
+        action: &str,
+        target_type: &str,
+        target_id: Option<String>,
+        details: Option<serde_json::Value>,
+    ) {
+        let entry = AuditLog {
+            id: new_id(),
+            store_id: self.store_id,
+            actor_id: self.context.actor_id,
+            actor_name: self.context.actor_name.clone(),
+            action: action.to_string(),
+            target_type: target_type.to_string(),
+            target_id,
+            details_json: details.map(|v| v.to_string()),
+            created_at: Utc::now(),
+        };
+        if let Err(err) = self.audit_repo().record(&entry).await {
+            tracing::warn!(
+                action,
+                target_type,
+                error = %err,
+                "failed to persist audit log entry"
+            );
+        }
+    }
+
+    /// Lists recent audit log entries for the active store.
+    pub async fn list_audit_logs(&self, limit: i64) -> Result<Vec<AuditLog>, AppError> {
+        self.authorize(Permission::ViewReports)?;
+        Ok(self.audit_repo().list_recent(self.store_id, limit).await?)
     }
 
     pub fn scale_repo(&self) -> ScaleRepository {

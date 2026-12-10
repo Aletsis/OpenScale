@@ -1,4 +1,6 @@
+use openscale_domain::Permission;
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
+use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -17,11 +19,28 @@ use crate::sync_engine::{
 impl OpenScaleApp {
     /// Synchronizes one scale using the selected delta or full mode.
     pub async fn sync_scale(&self, scale_id: Uuid, mode: SyncMode) -> Result<SyncReport, AppError> {
-        self.sync.sync_to_scale(self.store_id, scale_id, mode).await
+        self.authorize(Permission::RunSync)?;
+        let report = self
+            .sync
+            .sync_to_scale(self.store_id, scale_id, mode)
+            .await?;
+        self.record_audit(
+            "sync_scale",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "mode": format!("{mode:?}"),
+                "sent_plus": report.sent_plus,
+                "failed_plus": report.failed_plus,
+            })),
+        )
+        .await;
+        Ok(report)
     }
 
     /// Returns the pending PLU changes without writing to the target scale.
     pub async fn preview_delta_sync(&self, scale_id: Uuid) -> Result<DeltaSyncPreview, AppError> {
+        self.authorize(Permission::ViewScales)?;
         self.sync.preview_delta_sync(self.store_id, scale_id).await
     }
 
@@ -44,7 +63,9 @@ impl OpenScaleApp {
         include_deletes: bool,
         zero_dept_policy: ZeroDeptPolicy,
     ) -> Result<SyncReport, AppError> {
-        self.sync
+        self.authorize(Permission::RunSync)?;
+        let report = self
+            .sync
             .sync_to_scale_with_policy(
                 self.store_id,
                 scale_id,
@@ -52,7 +73,20 @@ impl OpenScaleApp {
                 include_deletes,
                 zero_dept_policy,
             )
-            .await
+            .await?;
+        self.record_audit(
+            "sync_scale",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "mode": format!("{mode:?}"),
+                "include_deletes": include_deletes,
+                "sent_plus": report.sent_plus,
+                "failed_plus": report.failed_plus,
+            })),
+        )
+        .await;
+        Ok(report)
     }
 
     /// Synchronizes multiple scales concurrently, isolating failures per scale so an offline or
@@ -79,6 +113,8 @@ impl OpenScaleApp {
         include_deletes: bool,
         zero_dept_policy: ZeroDeptPolicy,
     ) -> Result<Vec<SyncReport>, AppError> {
+        self.authorize(Permission::RunSync)?;
+        let requested_count = scale_ids.len();
         let mut join_set = JoinSet::new();
         for (idx, scale_id) in scale_ids.into_iter().enumerate() {
             let sync = self.sync.clone();
@@ -132,11 +168,24 @@ impl OpenScaleApp {
             }
         }
         indexed.sort_by_key(|(idx, _)| *idx);
-        Ok(indexed.into_iter().map(|(_, r)| r).collect())
+        let reports: Vec<SyncReport> = indexed.into_iter().map(|(_, r)| r).collect();
+        self.record_audit(
+            "sync_scales_batch",
+            "scale_batch",
+            None,
+            Some(json!({
+                "mode": format!("{mode:?}"),
+                "requested_scales": requested_count,
+                "include_deletes": include_deletes,
+            })),
+        )
+        .await;
+        Ok(reports)
     }
 
     /// Lists recent synchronization jobs for this store.
     pub async fn list_sync_jobs(&self, limit: i64) -> Result<Vec<SyncJobRecord>, AppError> {
+        self.authorize(Permission::ViewScales)?;
         Ok(self
             .sync_job_repo()
             .list_recent_jobs(self.store_id, limit)
@@ -148,6 +197,7 @@ impl OpenScaleApp {
         &self,
         scale_id: Option<Uuid>,
     ) -> Result<Vec<SyncJobItemRecord>, AppError> {
+        self.authorize(Permission::ViewScales)?;
         Ok(self
             .sync_job_repo()
             .list_pending_items(self.store_id, scale_id)
@@ -160,14 +210,39 @@ impl OpenScaleApp {
         scale_id: Uuid,
         include_rejected: bool,
     ) -> Result<SyncReport, AppError> {
-        self.sync
+        self.authorize(Permission::RunSync)?;
+        let report = self
+            .sync
             .retry_pending_for_scale(self.store_id, scale_id, include_rejected)
-            .await
+            .await?;
+        self.record_audit(
+            "retry_scale_pending_sync",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "include_rejected": include_rejected,
+                "sent_plus": report.sent_plus,
+                "failed_plus": report.failed_plus,
+            })),
+        )
+        .await;
+        Ok(report)
     }
 
     /// Marks an unresolved sync item as dismissed so it is no longer pending.
     pub async fn dismiss_sync_item(&self, item_id: Uuid) -> Result<bool, AppError> {
-        Ok(self.sync_job_repo().dismiss_item(item_id).await?)
+        self.authorize(Permission::RunSync)?;
+        let dismissed = self.sync_job_repo().dismiss_item(item_id).await?;
+        if dismissed {
+            self.record_audit(
+                "dismiss_sync_item",
+                "sync_job_item",
+                Some(item_id.to_string()),
+                None,
+            )
+            .await;
+        }
+        Ok(dismissed)
     }
 
     /// Compares the selected categories on a scale with the local catalog without importing them.
@@ -176,6 +251,7 @@ impl OpenScaleApp {
         scale_id: Uuid,
         selection: ImportSelection,
     ) -> Result<ScaleImportPreview, AppError> {
+        self.authorize(Permission::ImportExportCatalog)?;
         preview_import_from_scale_impl(&self.db, &self.scales, self.store_id, scale_id, &selection)
             .await
     }
@@ -185,11 +261,25 @@ impl OpenScaleApp {
         &self,
         request: ScaleImportApplyRequest,
     ) -> Result<ScaleImportResult, AppError> {
-        apply_scale_import_impl(&self.db, request).await
+        self.authorize(Permission::ImportExportCatalog)?;
+        let scale_id = request.scale_id;
+        let result = apply_scale_import_impl(&self.db, request).await?;
+        self.record_audit(
+            "apply_scale_import",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "imported_plus": result.imported_plus,
+                "imported_departments": result.imported_departments,
+            })),
+        )
+        .await;
+        Ok(result)
     }
 
     /// Compares the local effective PLU catalog with the live contents of a scale.
     pub async fn audit_scale_plus(&self, scale_id: Uuid) -> Result<ScalePluAuditReport, AppError> {
+        self.authorize(Permission::ViewScales)?;
         audit_scale_plus_impl(&self.db, &self.scales, &self.sync, self.store_id, scale_id).await
     }
 }

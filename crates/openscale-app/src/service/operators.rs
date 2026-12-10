@@ -3,8 +3,10 @@ use std::collections::HashMap;
 use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BranchOperator, KeyboardDeployPayload, Scale, ScaleFamily, ScaleOperatorRecord, SyncMetadata,
+    BranchOperator, KeyboardDeployPayload, Permission, Scale, ScaleFamily, ScaleOperatorRecord,
+    SyncMetadata,
 };
+use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -18,6 +20,7 @@ impl OpenScaleApp {
         &self,
         branch_id: Uuid,
     ) -> Result<Vec<BranchOperator>, AppError> {
+        self.authorize(Permission::ViewScales)?;
         Ok(self
             .operator_repo()
             .list_by_branch(self.store_id, branch_id)
@@ -79,10 +82,18 @@ impl OpenScaleApp {
         &self,
         mut operator: BranchOperator,
     ) -> Result<BranchOperator, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         Self::validate_and_normalize_operator(&mut operator)?;
         operator.meta.store_id = self.store_id;
         operator.meta.updated_at = Utc::now();
         self.operator_repo().upsert(&operator).await?;
+        self.record_audit(
+            "upsert_branch_operator",
+            "branch_operator",
+            Some(format!("{}:{}", operator.branch_id, operator.operator_id)),
+            Some(json!({ "name": operator.name, "payroll_number": operator.payroll_number })),
+        )
+        .await;
         Ok(operator)
     }
 
@@ -92,6 +103,7 @@ impl OpenScaleApp {
         branch_id: Uuid,
         mut operators: Vec<BranchOperator>,
     ) -> Result<usize, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         let now = Utc::now();
         for op in &mut operators {
             Self::validate_and_normalize_operator(op)?;
@@ -99,7 +111,15 @@ impl OpenScaleApp {
             op.meta.store_id = self.store_id;
             op.meta.updated_at = now;
         }
-        Ok(self.operator_repo().upsert_batch(&operators).await?)
+        let saved = self.operator_repo().upsert_batch(&operators).await?;
+        self.record_audit(
+            "upsert_branch_operators_batch",
+            "branch_operator",
+            Some(branch_id.to_string()),
+            Some(json!({ "count": saved })),
+        )
+        .await;
+        Ok(saved)
     }
 
     /// Deletes an operator record from a branch.
@@ -108,10 +128,21 @@ impl OpenScaleApp {
         branch_id: Uuid,
         operator_id: u8,
     ) -> Result<bool, AppError> {
-        Ok(self
+        self.authorize(Permission::ManageMasterTables)?;
+        let deleted = self
             .operator_repo()
             .delete(self.store_id, branch_id, operator_id)
-            .await?)
+            .await?;
+        if deleted {
+            self.record_audit(
+                "delete_branch_operator",
+                "branch_operator",
+                Some(format!("{branch_id}:{operator_id}")),
+                None,
+            )
+            .await;
+        }
+        Ok(deleted)
     }
 
     /// Copies operator records from one branch to another.
@@ -120,10 +151,19 @@ impl OpenScaleApp {
         from_branch_id: Uuid,
         to_branch_id: Uuid,
     ) -> Result<usize, AppError> {
-        Ok(self
+        self.authorize(Permission::ManageMasterTables)?;
+        let copied = self
             .operator_repo()
             .copy_between_branches(self.store_id, from_branch_id, to_branch_id)
-            .await?)
+            .await?;
+        self.record_audit(
+            "copy_branch_operators",
+            "branch_operator",
+            Some(format!("{from_branch_id}->{to_branch_id}")),
+            Some(json!({ "copied": copied })),
+        )
+        .await;
+        Ok(copied)
     }
 
     /// Reads operators (1..=99) from an XS scale and imports their scale names as
@@ -133,6 +173,7 @@ impl OpenScaleApp {
         scale_id: Uuid,
         branch_id: Uuid,
     ) -> Result<OperatorImportResult, AppError> {
+        self.authorize(Permission::ImportExportCatalog)?;
         let handle = self.scales.get(scale_id).await?;
         if handle.ping().await.is_err() {
             handle.connect().await?;
@@ -223,6 +264,17 @@ impl OpenScaleApp {
         }
 
         let imported = self.operator_repo().upsert_batch(&to_upsert).await?;
+        self.record_audit(
+            "import_operators_from_scale",
+            "branch_operator",
+            Some(format!("{scale_id}->{branch_id}")),
+            Some(json!({
+                "total_read": total_read,
+                "imported": imported,
+                "skipped_default": skipped_default,
+            })),
+        )
+        .await;
         Ok(OperatorImportResult {
             scale_id,
             branch_id,
@@ -244,6 +296,7 @@ impl OpenScaleApp {
         only_configured: bool,
         sync_keys: bool,
     ) -> Result<OperatorSyncReport, AppError> {
+        self.authorize(Permission::RunSync)?;
         let all_scales = self.list_scales().await?;
         let target_scales: Vec<Scale> = match scale_ids {
             Some(ids) => all_scales
@@ -504,7 +557,18 @@ impl OpenScaleApp {
             }
         }
         indexed.sort_by_key(|(idx, _)| *idx);
-        let scale_results = indexed.into_iter().map(|(_, r)| r).collect();
+        let scale_results: Vec<OperatorScaleSyncResult> =
+            indexed.into_iter().map(|(_, r)| r).collect();
+        self.record_audit(
+            "sync_branch_operators",
+            "branch_operator",
+            Some(branch_id.to_string()),
+            Some(json!({
+                "scales": scale_results.len(),
+                "sync_keys": sync_keys,
+            })),
+        )
+        .await;
 
         Ok(OperatorSyncReport {
             branch_id,

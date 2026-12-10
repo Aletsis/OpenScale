@@ -1,9 +1,10 @@
 use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, SalesSnapshot, Scale, ScaleFamily, ScaleSalesReport,
-    StoredText, SyncMetadata, Tare, TaxRate,
+    BarcodeFormat, Department, LabelFormat, Permission, SalesSnapshot, Scale, ScaleFamily,
+    ScaleSalesReport, StoredText, SyncMetadata, Tare, TaxRate,
 };
+use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -12,6 +13,7 @@ use crate::error::AppError;
 
 impl OpenScaleApp {
     pub async fn list_departments(&self) -> Result<Vec<Department>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self
             .master_tables_repo()
             .list_departments(self.store_id)
@@ -19,20 +21,38 @@ impl OpenScaleApp {
     }
 
     pub async fn upsert_department(&self, dept: Department) -> Result<Department, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_department(&dept).await?;
+        self.record_audit(
+            "upsert_department",
+            "department",
+            Some(dept.did.to_string()),
+            Some(json!({ "name": dept.name })),
+        )
+        .await;
         Ok(dept)
     }
 
     pub async fn list_tares(&self) -> Result<Vec<Tare>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self.master_tables_repo().list_tares(self.store_id).await?)
     }
 
     pub async fn upsert_tare(&self, tare: Tare) -> Result<Tare, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_tare(&tare).await?;
+        self.record_audit(
+            "upsert_tare",
+            "tare",
+            Some(tare.cid.to_string()),
+            Some(json!({ "grams": tare.weight_grams })),
+        )
+        .await;
         Ok(tare)
     }
 
     pub async fn list_tax_rates(&self) -> Result<Vec<TaxRate>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self
             .master_tables_repo()
             .list_tax_rates(self.store_id)
@@ -40,11 +60,20 @@ impl OpenScaleApp {
     }
 
     pub async fn upsert_tax_rate(&self, tax: TaxRate) -> Result<TaxRate, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_tax_rate(&tax).await?;
+        self.record_audit(
+            "upsert_tax_rate",
+            "tax_rate",
+            Some(tax.tax_id.to_string()),
+            Some(json!({ "rate_basis_points": tax.rate_basis_points })),
+        )
+        .await;
         Ok(tax)
     }
 
     pub async fn list_stored_texts(&self) -> Result<Vec<StoredText>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self
             .master_tables_repo()
             .list_stored_texts(self.store_id)
@@ -52,7 +81,15 @@ impl OpenScaleApp {
     }
 
     pub async fn upsert_stored_text(&self, text: StoredText) -> Result<StoredText, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_stored_text(&text).await?;
+        self.record_audit(
+            "upsert_stored_text",
+            "stored_text",
+            Some(text.text_id.to_string()),
+            None,
+        )
+        .await;
         Ok(text)
     }
 
@@ -65,6 +102,7 @@ impl OpenScaleApp {
         &self,
         family: Option<ScaleFamily>,
     ) -> Result<Vec<BarcodeFormat>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self
             .master_tables_repo()
             .list_barcode_formats_by_family(self.store_id, family)
@@ -76,9 +114,17 @@ impl OpenScaleApp {
         &self,
         fmt: BarcodeFormat,
     ) -> Result<BarcodeFormat, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo()
             .upsert_barcode_format(&fmt)
             .await?;
+        self.record_audit(
+            "upsert_barcode_format",
+            "barcode_format",
+            Some(fmt.bid.to_string()),
+            Some(json!({ "name": fmt.name })),
+        )
+        .await;
         Ok(fmt)
     }
 
@@ -87,6 +133,7 @@ impl OpenScaleApp {
         &self,
         scale_id: Uuid,
     ) -> Result<Vec<BarcodeFormat>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         let handle = self.scales.get(scale_id).await?;
         if handle.ping().await.is_err() {
             handle.connect().await?;
@@ -100,6 +147,7 @@ impl OpenScaleApp {
         scale_id: Uuid,
         fmt: BarcodeFormat,
     ) -> Result<BarcodeFormat, AppError> {
+        self.authorize(Permission::RunSync)?;
         let handle = self.scales.get(scale_id).await?;
         if handle.ping().await.is_err() {
             handle.connect().await?;
@@ -108,6 +156,13 @@ impl OpenScaleApp {
         self.master_tables_repo()
             .upsert_barcode_format(&fmt)
             .await?;
+        self.record_audit(
+            "write_scale_barcode_format",
+            "barcode_format",
+            Some(format!("{scale_id}:{}", fmt.bid)),
+            None,
+        )
+        .await;
         Ok(fmt)
     }
 
@@ -120,6 +175,7 @@ impl OpenScaleApp {
         scale_ids: Vec<Uuid>,
         set_as_default: bool,
     ) -> Result<BarcodeDeployReport, AppError> {
+        self.authorize(Permission::RunSync)?;
         self.master_tables_repo()
             .upsert_barcode_format(&fmt)
             .await?;
@@ -241,6 +297,19 @@ impl OpenScaleApp {
         let succeeded = results.iter().filter(|r| r.error.is_none()).count();
         let failed = results.len() - succeeded;
 
+        self.record_audit(
+            "deploy_barcode_format",
+            "barcode_format",
+            Some(fmt.bid.to_string()),
+            Some(json!({
+                "total_scales": results.len(),
+                "succeeded": succeeded,
+                "failed": failed,
+                "set_as_default": set_as_default,
+            })),
+        )
+        .await;
+
         Ok(BarcodeDeployReport {
             bid: fmt.bid,
             total_scales: results.len(),
@@ -259,6 +328,7 @@ impl OpenScaleApp {
         &self,
         family: Option<ScaleFamily>,
     ) -> Result<Vec<LabelFormat>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self
             .master_tables_repo()
             .list_label_formats_by_family(self.store_id, family)
@@ -267,7 +337,15 @@ impl OpenScaleApp {
 
     /// Saves a label format in the local catalog.
     pub async fn upsert_label_format(&self, fmt: LabelFormat) -> Result<LabelFormat, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_label_format(&fmt).await?;
+        self.record_audit(
+            "upsert_label_format",
+            "label_format",
+            Some(fmt.id.to_string()),
+            Some(json!({ "name": fmt.name })),
+        )
+        .await;
         Ok(fmt)
     }
 
@@ -276,6 +354,7 @@ impl OpenScaleApp {
         &self,
         scale_id: Uuid,
     ) -> Result<Vec<LabelFormat>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         let handle = self.scales.get(scale_id).await?;
         if handle.ping().await.is_err() {
             handle.connect().await?;
@@ -289,12 +368,20 @@ impl OpenScaleApp {
         scale_id: Uuid,
         fmt: LabelFormat,
     ) -> Result<LabelFormat, AppError> {
+        self.authorize(Permission::RunSync)?;
         let handle = self.scales.get(scale_id).await?;
         if handle.ping().await.is_err() {
             handle.connect().await?;
         }
         handle.upsert_label_format(fmt.clone()).await?;
         self.master_tables_repo().upsert_label_format(&fmt).await?;
+        self.record_audit(
+            "write_scale_label_format",
+            "label_format",
+            Some(format!("{scale_id}:{}", fmt.id)),
+            None,
+        )
+        .await;
         Ok(fmt)
     }
 
@@ -302,6 +389,7 @@ impl OpenScaleApp {
     ///
     /// The returned count includes successful writes only.
     pub async fn sync_master_tables(&self, scale_id: Uuid) -> Result<usize, AppError> {
+        self.authorize(Permission::RunSync)?;
         let handle = self.scales.get(scale_id).await?;
         let _ = handle.connect().await;
         let mut sent = 0usize;
@@ -332,6 +420,13 @@ impl OpenScaleApp {
             }
         }
 
+        self.record_audit(
+            "sync_master_tables",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({ "sent": sent })),
+        )
+        .await;
         Ok(sent)
     }
 
@@ -343,6 +438,7 @@ impl OpenScaleApp {
         scale_id: Uuid,
         period: u8,
     ) -> Result<ScaleSalesReport, AppError> {
+        self.authorize(Permission::ViewReports)?;
         let handle = self.scales.get(scale_id).await?;
         let report = handle.capture_sales_report(period).await?;
         let payload_json =
@@ -357,6 +453,13 @@ impl OpenScaleApp {
             meta: SyncMetadata::new(self.store_id),
         };
         self.sales_repo().insert(&snapshot).await?;
+        self.record_audit(
+            "capture_sales_snapshot",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({ "period": period, "snapshot_id": snapshot.id.to_string() })),
+        )
+        .await;
         Ok(report)
     }
 
@@ -366,6 +469,7 @@ impl OpenScaleApp {
         scale_id: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<SalesSnapshot>, AppError> {
+        self.authorize(Permission::ViewReports)?;
         Ok(self
             .sales_repo()
             .list_recent(self.store_id, scale_id, limit)

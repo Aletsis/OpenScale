@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
-use openscale_domain::{AuditLog, BranchPluPrice, Plu, PluKey};
+use openscale_domain::{BranchPluPrice, Permission, Plu, PluKey};
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
+use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -16,24 +17,48 @@ use crate::sync_engine::{
 impl OpenScaleApp {
     /// Lists active PLUs in the local master catalog.
     pub async fn list_plus(&self) -> Result<Vec<Plu>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self.plu_repo().list_active(self.store_id).await?)
     }
 
     /// Fetches a PLU by its department and PLU number.
     pub async fn get_plu(&self, key: PluKey) -> Result<Option<Plu>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
         Ok(self.plu_repo().get_by_key(self.store_id, key).await?)
     }
 
     /// Stores the PLU and recalculates its hash used by delta synchronization.
     pub async fn upsert_plu(&self, mut plu: Plu) -> Result<Plu, AppError> {
+        self.authorize(Permission::EditPlu)?;
         plu.delta_hash = plu.compute_delta_hash();
         self.plu_repo().upsert(&plu).await?;
+        self.record_audit(
+            "upsert_plu",
+            "plu",
+            Some(format!("{}:{}", plu.key.did, plu.key.plu)),
+            Some(json!({
+                "description": plu.description,
+                "price_1": plu.price_1.0,
+            })),
+        )
+        .await;
         Ok(plu)
     }
 
     /// Soft-deletes a PLU from the local master catalog.
     pub async fn delete_plu(&self, key: PluKey) -> Result<bool, AppError> {
-        Ok(self.plu_repo().soft_delete(self.store_id, key).await?)
+        self.authorize(Permission::EditPlu)?;
+        let deleted = self.plu_repo().soft_delete(self.store_id, key).await?;
+        if deleted {
+            self.record_audit(
+                "delete_plu",
+                "plu",
+                Some(format!("{}:{}", key.did, key.plu)),
+                None,
+            )
+            .await;
+        }
+        Ok(deleted)
     }
 
     /// Updates global Master Catalog prices (when `branch_id` is `None`) or per-branch price
@@ -50,6 +75,10 @@ impl OpenScaleApp {
         send_immediately: bool,
         branch_id: Option<Uuid>,
     ) -> Result<PriceChangeReport, AppError> {
+        self.authorize(Permission::ChangePrice)?;
+        if send_immediately {
+            self.authorize(Permission::RunSync)?;
+        }
         let plu_repo = self.plu_repo();
         let branch_repo = self.branch_repo();
         let now = Utc::now();
@@ -101,30 +130,20 @@ impl OpenScaleApp {
                 plu.price_3 = new_p3;
                 plu.delta_hash = plu.compute_delta_hash();
 
-                let _ = self
-                    .audit_repo()
-                    .record(&AuditLog {
-                        id: new_id(),
-                        store_id: self.store_id,
-                        actor_id: None,
-                        actor_name: "local".to_string(),
-                        action: "price_change".to_string(),
-                        target_type: "branch_plu".to_string(),
-                        target_id: Some(format!("{}:{}:{}", bid, plu.key.did, plu.key.plu)),
-                        details_json: Some(
-                            serde_json::json!({
-                                "scope": "branch",
-                                "branch_id": bid.to_string(),
-                                "previous_price_1": prev_p1,
-                                "new_price_1": plu.price_1.0,
-                                "new_price_2": plu.price_2.0,
-                                "new_price_3": plu.price_3.0,
-                            })
-                            .to_string(),
-                        ),
-                        created_at: now,
-                    })
-                    .await;
+                self.record_audit(
+                    "price_change",
+                    "branch_plu",
+                    Some(format!("{}:{}:{}", bid, plu.key.did, plu.key.plu)),
+                    Some(json!({
+                        "scope": "branch",
+                        "branch_id": bid.to_string(),
+                        "previous_price_1": prev_p1,
+                        "new_price_1": plu.price_1.0,
+                        "new_price_2": plu.price_2.0,
+                        "new_price_3": plu.price_3.0,
+                    })),
+                )
+                .await;
 
                 updated_records.push((plu, prev_hash));
             } else {
@@ -143,29 +162,19 @@ impl OpenScaleApp {
                 plu.meta.updated_at = now;
                 plu_repo.upsert(&plu).await?;
 
-                let _ = self
-                    .audit_repo()
-                    .record(&AuditLog {
-                        id: new_id(),
-                        store_id: self.store_id,
-                        actor_id: None,
-                        actor_name: "local".to_string(),
-                        action: "price_change".to_string(),
-                        target_type: "plu".to_string(),
-                        target_id: Some(format!("{}:{}", plu.key.did, plu.key.plu)),
-                        details_json: Some(
-                            serde_json::json!({
-                                "scope": "global",
-                                "previous_price_1": prev_p1,
-                                "new_price_1": plu.price_1.0,
-                                "new_price_2": plu.price_2.0,
-                                "new_price_3": plu.price_3.0,
-                            })
-                            .to_string(),
-                        ),
-                        created_at: now,
-                    })
-                    .await;
+                self.record_audit(
+                    "price_change",
+                    "plu",
+                    Some(format!("{}:{}", plu.key.did, plu.key.plu)),
+                    Some(json!({
+                        "scope": "global",
+                        "previous_price_1": prev_p1,
+                        "new_price_1": plu.price_1.0,
+                        "new_price_2": plu.price_2.0,
+                        "new_price_3": plu.price_3.0,
+                    })),
+                )
+                .await;
 
                 updated_records.push((plu, prev_hash));
             }
