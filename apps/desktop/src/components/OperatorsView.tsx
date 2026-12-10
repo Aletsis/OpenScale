@@ -2,10 +2,8 @@ import {
   type Branch,
   type BranchOperator,
   type KeyboardDeployPayload,
-  type KeyboardDeployReport,
   type KeyboardDeployTarget,
   type KeyboardDesignModel,
-  type OperatorImportResult,
   type OperatorSyncReport,
   type Scale,
   applyOperatorKeysToDesign,
@@ -13,7 +11,6 @@ import {
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   Building2,
@@ -207,8 +204,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const operatorsQuery = useQuery({
     queryKey: ["branch_operators", selectedBranchId],
     enabled: Boolean(selectedBranchId),
-    queryFn: () =>
-      invoke<BranchOperator[]>("list_branch_operators", { branchId: selectedBranchId }),
+    queryFn: () => transport.listBranchOperators?.(selectedBranchId) ?? Promise.resolve([]),
   });
 
   const savedBySlot = useMemo(() => {
@@ -387,16 +383,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       }
 
       if (toUpsert.length > 0) {
-        await invoke<number>("upsert_branch_operators_batch", {
-          branchId: selectedBranchId,
-          operators: toUpsert,
-        });
+        await transport.upsertBranchOperatorsBatch?.(selectedBranchId, toUpsert);
       }
       for (const opId of toDelete) {
-        await invoke<boolean>("delete_branch_operator", {
-          branchId: selectedBranchId,
-          operatorId: opId,
-        });
+        await transport.deleteBranchOperator?.(selectedBranchId, opId);
       }
       return toUpsert.length + toDelete.length;
     },
@@ -413,10 +403,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       if (!importScaleId || !selectedBranchId) {
         throw new Error(t("operators.messages.selectScaleAndBranch"));
       }
-      return invoke<OperatorImportResult>("import_operators_from_scale", {
-        scaleId: importScaleId,
-        branchId: selectedBranchId,
-      });
+      if (!transport.importOperatorsFromScale) {
+        throw new Error("importOperatorsFromScale is not supported by this transport");
+      }
+      return transport.importOperatorsFromScale(importScaleId, selectedBranchId);
     },
     onSuccess: (res) => {
       setDrafts({});
@@ -437,10 +427,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       if (!copySourceBranchId || !selectedBranchId) {
         throw new Error(t("operators.messages.selectSourceBranch"));
       }
-      return invoke<number>("copy_branch_operators", {
-        fromBranchId: copySourceBranchId,
-        toBranchId: selectedBranchId,
-      });
+      if (!transport.copyBranchOperators) {
+        throw new Error("copyBranchOperators is not supported by this transport");
+      }
+      return transport.copyBranchOperators(copySourceBranchId, selectedBranchId);
     },
     onSuccess: (count) => {
       setDrafts({});
@@ -459,13 +449,16 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         await saveAllMutation.mutateAsync(dirtyRows);
       }
       const scaleIds = syncTargetScaleId === "all_branch" ? null : [syncTargetScaleId];
-      return invoke<OperatorSyncReport>("sync_branch_operators", {
-        branchId: selectedBranchId,
+      if (!transport.syncBranchOperators) {
+        throw new Error("syncBranchOperators is not supported by this transport");
+      }
+      return transport.syncBranchOperators(
+        selectedBranchId,
         scaleIds,
-        operatorIds: null,
-        onlyConfigured: onlyConfiguredSync,
+        null,
+        onlyConfiguredSync,
         syncKeys,
-      });
+      );
     },
     onSuccess: (report) => {
       setLastSyncReport(report);
@@ -539,12 +532,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
         ],
         xml: "",
       };
-      const report = transport.deployKeyboardDesign
-        ? await transport.deployKeyboardDesign(target, payload)
-        : await invoke<KeyboardDeployReport>("deploy_keyboard_design", {
-            target,
-            payload,
-          });
+      if (!transport.deployKeyboardDesign) {
+        throw new Error("deployKeyboardDesign is not supported by this transport");
+      }
+      const report = await transport.deployKeyboardDesign(target, payload);
       return { row, report };
     },
     onSuccess: ({ row, report }) => {
@@ -602,11 +593,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const openApplyDesignDialog = async () => {
     let designs = loadLocalKeyboardDesigns();
     try {
-      const raw = transport.getAppSetting
-        ? await transport.getAppSetting(KEYBOARD_DESIGNS_APP_SETTING_KEY)
-        : await invoke<string | null>("get_app_setting", {
-            key: KEYBOARD_DESIGNS_APP_SETTING_KEY,
-          });
+      const raw = (await transport.getAppSetting?.(KEYBOARD_DESIGNS_APP_SETTING_KEY)) ?? null;
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -640,10 +627,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       setSavedDesigns(nextList);
       saveLocalKeyboardDesigns(nextList);
       try {
-        await invoke("set_app_setting", {
-          key: KEYBOARD_DESIGNS_APP_SETTING_KEY,
-          valueJson: JSON.stringify(nextList),
-        });
+        await transport.setAppSetting?.(KEYBOARD_DESIGNS_APP_SETTING_KEY, JSON.stringify(nextList));
       } catch {
         // Non-Tauri browser preview: localStorage already updated
       }

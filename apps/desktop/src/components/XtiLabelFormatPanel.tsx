@@ -1,10 +1,7 @@
-import type { LabelFormat, Scale } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { DEFAULT_STORE_ID, type LabelFormat, type Scale } from "@openscale/client";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import { Download, FileDown, FileUp, Loader2, Plus, Save, Send } from "lucide-react";
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 interface XtiLabelDef {
   family: "avery_berkel_xti";
@@ -72,6 +69,7 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pfid, setPfid] = useState<number>(1);
   const [name, setName] = useState<string>("Etiqueta XTi Estándar");
+  const transport = useOpenScaleTransport();
   const [ft2, setFt2] = useState<number>(0);
   const [gap, setGap] = useState<number>(200);
   const [clobfile, setClobfile] = useState<string>("label_1.awx");
@@ -81,14 +79,12 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
 
   const loadFormats = useCallback(async () => {
     try {
-      const list = await invoke<LabelFormat[]>("list_label_formats", {
-        family: "avery_berkel_xti",
-      });
+      const list = (await transport.listLabelFormats?.("avery_berkel_xti")) ?? [];
       setFormats(list);
     } catch (err) {
       onStatus(`Error cargando etiquetas XTi: ${String(err)}`);
     }
-  }, [onStatus]);
+  }, [onStatus, transport]);
 
   useEffect(() => {
     void loadFormats();
@@ -177,9 +173,10 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
   const handleSave = async () => {
     setIsBusy(true);
     try {
-      const saved = await invoke<LabelFormat>("upsert_label_format", {
-        fmt: buildLabelRecord(),
-      });
+      if (!transport.upsertLabelFormat) {
+        throw new Error("upsertLabelFormat is not supported by this transport");
+      }
+      const saved = await transport.upsertLabelFormat(buildLabelRecord());
       setSelectedId(saved.id);
       await loadFormats();
       onStatus(`Etiqueta XTi PFID #${saved.pfid} guardada en catálogo local.`);
@@ -194,11 +191,9 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
     if (!targetScaleId) return;
     setIsBusy(true);
     try {
-      const remote = await invoke<LabelFormat[]>("scale_list_label_formats", {
-        scaleId: targetScaleId,
-      });
+      const remote = (await transport.scaleListLabelFormats?.(targetScaleId)) ?? [];
       for (const fmt of remote) {
-        await invoke("upsert_label_format", { fmt });
+        await transport.upsertLabelFormat?.(fmt);
       }
       await loadFormats();
       if (remote[0]) selectFormat(remote[0]);
@@ -215,8 +210,8 @@ export function XtiLabelFormatPanel({ scales, onStatus }: XtiLabelFormatPanelPro
     setIsBusy(true);
     try {
       const rec = buildLabelRecord();
-      await invoke("upsert_label_format", { fmt: rec });
-      await invoke("scale_write_label_format", { scaleId: targetScaleId, fmt: rec });
+      await transport.upsertLabelFormat?.(rec);
+      await transport.scaleWriteLabelFormat?.(targetScaleId, rec);
       await loadFormats();
       onStatus(`Etiqueta XTi LFMT #${rec.pfid} enviada correctamente.`);
     } catch (err) {

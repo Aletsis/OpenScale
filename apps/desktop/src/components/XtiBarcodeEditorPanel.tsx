@@ -1,10 +1,7 @@
-import type { BarcodeFormat, Scale } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { type BarcodeFormat, DEFAULT_STORE_ID, type Scale } from "@openscale/client";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import { Barcode, Download, Loader2, Plus, Save, Send, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 interface XtiBarcodeDef {
   family: "avery_berkel_xti";
@@ -98,6 +95,7 @@ interface XtiBarcodeEditorPanelProps {
 }
 
 export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPanelProps) {
+  const transport = useOpenScaleTransport();
   const xtiScales = useMemo(() => scales.filter((s) => s.family === "avery_berkel_xti"), [scales]);
   const [formats, setFormats] = useState<BarcodeFormat[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -111,14 +109,12 @@ export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPane
 
   const loadFormats = useCallback(async () => {
     try {
-      const list = await invoke<BarcodeFormat[]>("list_barcode_formats", {
-        family: "avery_berkel_xti",
-      });
+      const list = (await transport.listBarcodeFormats?.("avery_berkel_xti")) ?? [];
       setFormats(list);
     } catch (err) {
       onStatus(`Error cargando códigos de barras XTi: ${String(err)}`);
     }
-  }, [onStatus]);
+  }, [onStatus, transport]);
 
   useEffect(() => {
     void loadFormats();
@@ -162,9 +158,10 @@ export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPane
   const handleSave = async () => {
     setIsBusy(true);
     try {
-      const saved = await invoke<BarcodeFormat>("upsert_barcode_format", {
-        fmt: buildBarcodeRecord(),
-      });
+      if (!transport.upsertBarcodeFormat) {
+        throw new Error("upsertBarcodeFormat is not supported by this transport");
+      }
+      const saved = await transport.upsertBarcodeFormat(buildBarcodeRecord());
       setSelectedId(saved.id);
       await loadFormats();
       onStatus(`Formato XTi BCODE #${saved.bid} guardado en catálogo local.`);
@@ -179,11 +176,9 @@ export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPane
     if (!targetScaleId) return;
     setIsBusy(true);
     try {
-      const remote = await invoke<BarcodeFormat[]>("scale_list_barcode_formats", {
-        scaleId: targetScaleId,
-      });
+      const remote = (await transport.scaleListBarcodeFormats?.(targetScaleId)) ?? [];
       for (const fmt of remote) {
-        await invoke("upsert_barcode_format", { fmt });
+        await transport.upsertBarcodeFormat?.(fmt);
       }
       await loadFormats();
       if (remote[0]) selectFormat(remote[0]);
@@ -200,8 +195,8 @@ export function XtiBarcodeEditorPanel({ scales, onStatus }: XtiBarcodeEditorPane
     setIsBusy(true);
     try {
       const rec = buildBarcodeRecord();
-      await invoke("upsert_barcode_format", { fmt: rec });
-      await invoke("scale_write_barcode_format", { scaleId: targetScaleId, fmt: rec });
+      await transport.upsertBarcodeFormat?.(rec);
+      await transport.scaleWriteBarcodeFormat?.(targetScaleId, rec);
       await loadFormats();
       onStatus(`BCODE #${rec.bid} enviado correctamente a la báscula XTi.`);
     } catch (err) {

@@ -47,7 +47,6 @@ import {
   validateKeyboardDesign,
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   AlertTriangle,
@@ -396,17 +395,14 @@ export function KeyboardDesignerView({
       setSavedDesigns(nextList);
       saveLocalDesigns(nextList);
       try {
-        await invoke("set_app_setting", {
-          key: APP_SETTING_KEY,
-          valueJson: JSON.stringify(nextList),
-        });
+        await transport.setAppSetting?.(APP_SETTING_KEY, JSON.stringify(nextList));
       } catch {
         // Non-Tauri browser preview: localStorage already updated
       }
       setIsDirty(false);
       onStatus(statusMessage);
     },
-    [onStatus],
+    [onStatus, transport],
   );
 
   const handleSave = useCallback(async () => {

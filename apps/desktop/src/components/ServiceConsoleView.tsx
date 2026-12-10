@@ -1,22 +1,20 @@
 import {
+  type LcdFrameDto,
   type MachineParametersWireDto,
   type NetworkParametersWireDto,
   type Scale,
   type ScaleFamily,
   type ScaleSettings748,
+  type ServiceWeightReading,
   type XtiAssetInfoDto,
   type XtiDiagnosticsDto,
-  type XtiLocalPrinterConfigDto,
-  type XtiMachineParamsDto,
-  type XtiNetworkParamsDto,
   type XtiOperatorRoleDto,
   type XtiRebootType,
   decode1BppBitmapToRgba,
   normalizeMachineDefaults,
   normalizeNetworkDefaults,
 } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import {
   Cpu,
   Download,
@@ -37,19 +35,6 @@ import { ScaleMachineDefaultsEditor } from "./ScaleMachineDefaultsEditor.js";
 import { ScaleNetworkDefaultsEditor } from "./ScaleNetworkDefaultsEditor.js";
 import { XtiConfigEditor } from "./XtiConfigEditor.js";
 
-interface ServiceWeightReading {
-  raw: string;
-  weight_display: string;
-  status: string;
-}
-
-interface LcdFrameDto {
-  width: number;
-  height: number;
-  bitmap: number[];
-  captured_at: string;
-}
-
 type MachineParametersDto = MachineParametersWireDto;
 type NetworkParametersDto = NetworkParametersWireDto;
 
@@ -60,6 +45,7 @@ interface ServiceConsoleViewProps {
 
 export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps) {
   const { t } = useTranslation();
+  const transport = useOpenScaleTransport();
   const [host, setHost] = useState<string>(scales[0]?.ip_address ?? "192.168.9.113");
   const matchedScale = scales.find((s) => s.ip_address === host) ?? null;
   const [manualFamily, setManualFamily] = useState<ScaleFamily>(
@@ -118,10 +104,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
     let cancelled = false;
     const poll = async () => {
       try {
-        const reading = await invoke<ServiceWeightReading>("xs_service_read_weight", {
-          host,
-          port: null,
-        });
+        if (!transport.xsServiceReadWeight) {
+          throw new Error("xsServiceReadWeight is not supported by this transport");
+        }
+        const reading = await transport.xsServiceReadWeight(host, null);
         if (!cancelled) {
           setWeight(reading);
           setWeightError(null);
@@ -139,7 +125,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [liveWeight, host]);
+  }, [liveWeight, host, transport]);
 
   useEffect(() => {
     if (!liveLcd) {
@@ -148,10 +134,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
     let cancelled = false;
     const poll = async () => {
       try {
-        const frame = await invoke<LcdFrameDto>("xs_service_read_lcd", {
-          host,
-          port: null,
-        });
+        if (!transport.xsServiceReadLcd) {
+          throw new Error("xsServiceReadLcd is not supported by this transport");
+        }
+        const frame = await transport.xsServiceReadLcd(host, null);
         if (!cancelled) {
           setLcdFrame(frame);
           setLcdError(null);
@@ -169,7 +155,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [liveLcd, host]);
+  }, [liveLcd, host, transport]);
 
   const runSafe = async (fn: () => Promise<void>) => {
     try {
@@ -233,10 +219,13 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const info = await invoke<XtiAssetInfoDto>("xti_read_asset_info", {
+                        if (!transport.xtiReadAssetInfo) {
+                          throw new Error("xtiReadAssetInfo is not supported by this transport");
+                        }
+                        const info = await transport.xtiReadAssetInfo(
                           host,
-                          port: matchedScale?.data_port ?? null,
-                        });
+                          matchedScale?.data_port ?? null,
+                        );
                         setXtiAsset(info);
                         onStatus(
                           `ASSET leído desde ${host} (${Object.keys(info.fields).length} campos)`,
@@ -251,10 +240,13 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const diag = await invoke<XtiDiagnosticsDto>("xti_read_diagnostics", {
+                        if (!transport.xtiReadDiagnostics) {
+                          throw new Error("xtiReadDiagnostics is not supported by this transport");
+                        }
+                        const diag = await transport.xtiReadDiagnostics(
                           host,
-                          port: matchedScale?.data_port ?? null,
-                        });
+                          matchedScale?.data_port ?? null,
+                        );
                         setXtiDiag(diag);
                         onStatus(`DIAG leído desde ${host}`);
                       })
@@ -267,12 +259,14 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const roles = await invoke<XtiOperatorRoleDto[]>(
-                          "xti_list_operator_roles",
-                          {
-                            host,
-                            port: matchedScale?.data_port ?? null,
-                          },
+                        if (!transport.xtiListOperatorRoles) {
+                          throw new Error(
+                            "xtiListOperatorRoles is not supported by this transport",
+                          );
+                        }
+                        const roles = await transport.xtiListOperatorRoles(
+                          host,
+                          matchedScale?.data_port ?? null,
                         );
                         setXtiRoles(roles);
                         onStatus(`${roles.length} roles de operador leídos desde ${host}`);
@@ -343,11 +337,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant={rt === "cold" ? "destructive" : "outline"}
                     onClick={() =>
                       void runSafe(async () => {
-                        await invoke("xti_reboot_scale", {
-                          host,
-                          port: matchedScale?.data_port ?? null,
-                          rebootType: rt,
-                        });
+                        await transport.xtiRebootScale?.(host, rt, matchedScale?.data_port ?? null);
                         onStatus(`Comando REB (${rt}) enviado a ${host}`);
                       })
                     }
@@ -371,17 +361,17 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   onClick={() =>
                     void runSafe(async () => {
                       const port = matchedScale?.data_port ?? null;
+                      if (
+                        !transport.xtiReadMachineParams ||
+                        !transport.xtiReadNetworkParams ||
+                        !transport.xtiListLocalPrinters
+                      ) {
+                        throw new Error("XTi config read is not supported by this transport");
+                      }
                       const [m, s, lpcList] = await Promise.all([
-                        invoke<XtiMachineParamsDto>("xti_read_machine_params", {
-                          host,
-                          port,
-                          machineId: null,
-                        }),
-                        invoke<XtiNetworkParamsDto>("xti_read_network_params", { host, port }),
-                        invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
-                          host,
-                          port,
-                        }),
+                        transport.xtiReadMachineParams(host, port, null),
+                        transport.xtiReadNetworkParams(host, port),
+                        transport.xtiListLocalPrinters(host, port),
                       ]);
                       setXtiMach(m.fields);
                       setXtiSys(s.fields);
@@ -407,32 +397,32 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   onClick={() =>
                     void runSafe(async () => {
                       const port = matchedScale?.data_port ?? null;
-                      if (Object.keys(xtiDirtyMach).length > 0) {
-                        const updated = await invoke<XtiMachineParamsDto>(
-                          "xti_write_machine_params",
-                          {
-                            host,
-                            port,
-                            machineId: xtiMach.MID ?? null,
-                            patch: xtiDirtyMach,
-                          },
+                      if (Object.keys(xtiDirtyMach).length > 0 && transport.xtiWriteMachineParams) {
+                        const updated = await transport.xtiWriteMachineParams(
+                          host,
+                          xtiDirtyMach,
+                          port,
+                          xtiMach.MID ?? null,
                         );
                         setXtiMach(updated.fields);
                         setXtiDirtyMach({});
                       }
-                      if (Object.keys(xtiDirtySys).length > 0) {
-                        const updated = await invoke<XtiNetworkParamsDto>(
-                          "xti_write_network_params",
-                          { host, port, patch: xtiDirtySys },
+                      if (Object.keys(xtiDirtySys).length > 0 && transport.xtiWriteNetworkParams) {
+                        const updated = await transport.xtiWriteNetworkParams(
+                          host,
+                          xtiDirtySys,
+                          port,
                         );
                         setXtiSys(updated.fields);
                         setXtiDirtySys({});
                       }
-                      if (Object.keys(xtiDirtyLpc).length > 0) {
+                      if (Object.keys(xtiDirtyLpc).length > 0 && transport.xtiWriteLocalPrinter) {
                         const pid = Number(xtiLpc.PID || "1") || 1;
-                        const updated = await invoke<XtiLocalPrinterConfigDto>(
-                          "xti_write_local_printer",
-                          { host, port, printerId: pid, patch: xtiDirtyLpc },
+                        const updated = await transport.xtiWriteLocalPrinter(
+                          host,
+                          pid,
+                          xtiDirtyLpc,
+                          port,
                         );
                         setXtiLpc(updated.fields);
                         setXtiDirtyLpc({});
@@ -486,13 +476,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const reading = await invoke<ServiceWeightReading>(
-                          "xs_service_read_weight",
-                          {
-                            host,
-                            port: null,
-                          },
-                        );
+                        if (!transport.xsServiceReadWeight) {
+                          throw new Error("xsServiceReadWeight is not supported by this transport");
+                        }
+                        const reading = await transport.xsServiceReadWeight(host, null);
                         setWeight(reading);
                         setWeightError(null);
                       })
@@ -517,7 +504,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      const res = await invoke<string>("xs_service_balance", { host, port: null });
+                      const res = (await transport.xsServiceBalance?.(host, null)) ?? "";
                       onStatus(t("service.messages.balanceResult", { result: res }));
                     })
                   }
@@ -529,11 +516,8 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      const res = await invoke<string>("xs_service_action", {
-                        host,
-                        port: null,
-                        action: "print_test",
-                      });
+                      const res =
+                        (await transport.xsServiceAction?.(host, "print_test", null)) ?? "";
                       onStatus(
                         res
                           ? t("service.messages.testPrintSentWithResult", { result: res })
@@ -549,11 +533,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      await invoke("xs_service_action", {
-                        host,
-                        port: null,
-                        action: "cash_drawer",
-                      });
+                      await transport.xsServiceAction?.(host, "cash_drawer", null);
                       onStatus(t("service.messages.cashDrawerSent"));
                     })
                   }
@@ -565,7 +545,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="destructive"
                   onClick={() =>
                     void runSafe(async () => {
-                      await invoke("xs_service_action", { host, port: null, action: "reboot" });
+                      await transport.xsServiceAction?.(host, "reboot", null);
                       onStatus(t("service.messages.rebootSent"));
                     })
                   }
@@ -594,10 +574,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const frame = await invoke<LcdFrameDto>("xs_service_read_lcd", {
-                          host,
-                          port: null,
-                        });
+                        if (!transport.xsServiceReadLcd) {
+                          throw new Error("xsServiceReadLcd is not supported by this transport");
+                        }
+                        const frame = await transport.xsServiceReadLcd(host, null);
                         setLcdFrame(frame);
                         setLcdError(null);
                       })
@@ -645,12 +625,8 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                         return;
                       }
                       const keyState = keyMode === "tap" ? null : keyMode === "down" ? 1 : 0;
-                      const res = await invoke<string>("xs_service_send_key", {
-                        host,
-                        port: null,
-                        scanCode: code,
-                        keyState,
-                      });
+                      const res =
+                        (await transport.xsServiceSendKey?.(host, code, keyState, null)) ?? "";
                       onStatus(
                         res
                           ? t("service.messages.keystrokeSentWithResult", {
@@ -679,10 +655,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      const cfg = await invoke<ScaleSettings748>("xs_service_read_settings", {
-                        host,
-                        port: null,
-                      });
+                      if (!transport.xsServiceReadSettings) {
+                        throw new Error("xsServiceReadSettings is not supported by this transport");
+                      }
+                      const cfg = await transport.xsServiceReadSettings(host, null);
                       setSettings748(cfg);
                       setSettings748Baseline(cfg);
                       onStatus(t("service.messages.banks748Loaded"));
@@ -696,11 +672,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     size="sm"
                     onClick={() =>
                       void runSafe(async () => {
-                        await invoke("xs_service_write_settings", {
-                          host,
-                          port: null,
-                          settings: settings748,
-                        });
+                        await transport.xsServiceWriteSettings?.(host, settings748, null);
                         setSettings748Baseline(settings748);
                         onStatus(t("service.messages.banks748Saved"));
                       })
@@ -730,10 +702,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      const params = await invoke<MachineParametersDto>("xs_read_machine_params", {
-                        host,
-                        port: null,
-                      });
+                      if (!transport.xsReadMachineParams) {
+                        throw new Error("xsReadMachineParams is not supported by this transport");
+                      }
+                      const params = await transport.xsReadMachineParams(host, null);
                       setMachineParams({
                         ...normalizeMachineDefaults(params),
                         raw: params.raw,
@@ -750,11 +722,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     size="sm"
                     onClick={() =>
                       void runSafe(async () => {
-                        await invoke("xs_write_machine_params", {
-                          host,
-                          port: null,
-                          params: machineParams,
-                        });
+                        await transport.xsWriteMachineParams?.(host, machineParams, null);
                         onStatus(t("service.messages.machineParamsSaved"));
                       })
                     }
@@ -784,10 +752,10 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                   variant="outline"
                   onClick={() =>
                     void runSafe(async () => {
-                      const params = await invoke<NetworkParametersDto>("xs_read_network_params", {
-                        host,
-                        port: null,
-                      });
+                      if (!transport.xsReadNetworkParams) {
+                        throw new Error("xsReadNetworkParams is not supported by this transport");
+                      }
+                      const params = await transport.xsReadNetworkParams(host, null);
                       setNetworkParams({
                         ...normalizeNetworkDefaults(params),
                         raw_network: params.raw_network,
@@ -804,11 +772,7 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     size="sm"
                     onClick={() =>
                       void runSafe(async () => {
-                        await invoke("xs_write_network_params", {
-                          host,
-                          port: null,
-                          params: networkParams,
-                        });
+                        await transport.xsWriteNetworkParams?.(host, networkParams, null);
                         onStatus(t("service.messages.networkParamsSaved"));
                       })
                     }
@@ -840,11 +804,8 @@ export function ServiceConsoleView({ scales, onStatus }: ServiceConsoleViewProps
                     variant="outline"
                     onClick={() =>
                       void runSafe(async () => {
-                        const lines = await invoke<string[]>("xs_service_read_diag_log", {
-                          host,
-                          port: null,
-                          logType: kind,
-                        });
+                        const lines =
+                          (await transport.xsServiceReadDiagLog?.(host, kind, null)) ?? [];
                         setDiagLog(lines);
                         onStatus(
                           t("service.messages.diagLogsLoaded", { count: lines.length, kind }),

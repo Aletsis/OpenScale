@@ -1,13 +1,5 @@
-import type {
-  Branch,
-  Scale,
-  ScaleConfigProfile,
-  XtiLocalPrinterConfigDto,
-  XtiMachineParamsDto,
-  XtiNetworkParamsDto,
-} from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import type { Branch, Scale, ScaleConfigProfile } from "@openscale/client";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import { Download, Loader2, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -28,6 +20,7 @@ export function XtiProfileSettingsPanel({
   onStatus,
   onProfilesChanged,
 }: XtiProfileSettingsPanelProps) {
+  const transport = useOpenScaleTransport();
   const [scope, setScope] = useState<"global" | "branch">("global");
   const [branchId, setBranchId] = useState<string>(branches[0]?.id ?? "");
   const [profiles, setProfiles] = useState<ScaleConfigProfile[]>([]);
@@ -49,14 +42,12 @@ export function XtiProfileSettingsPanel({
 
   const loadProfiles = useCallback(async () => {
     try {
-      const list = await invoke<ScaleConfigProfile[]>("list_scale_config_profiles", {
-        family: "avery_berkel_xti",
-      });
+      const list = (await transport.listScaleConfigProfiles?.("avery_berkel_xti")) ?? [];
       setProfiles(list);
     } catch (err) {
       onStatus(`Error cargando perfiles XTi: ${String(err)}`);
     }
-  }, [onStatus]);
+  }, [onStatus, transport]);
 
   useEffect(() => {
     void loadProfiles();
@@ -90,21 +81,19 @@ export function XtiProfileSettingsPanel({
     if (scope === "branch" && !branchId) return;
     setIsBusy(true);
     try {
-      await invoke("save_scale_config_profile", {
-        profile: {
-          id: profileId,
-          store_id: storeId,
-          scope,
-          target_id: targetId,
-          family: "avery_berkel_xti",
-          machine_params_json: JSON.stringify(xtiMach),
-          network_params_json: JSON.stringify(xtiSys),
-          printer_params_json: JSON.stringify(xtiLpc),
-          banks_748_json: null,
-          overrides_json: "[]",
-          updated_at: new Date().toISOString(),
-        } satisfies ScaleConfigProfile,
-      });
+      await transport.saveScaleConfigProfile?.({
+        id: profileId,
+        store_id: storeId,
+        scope,
+        target_id: targetId,
+        family: "avery_berkel_xti",
+        machine_params_json: JSON.stringify(xtiMach),
+        network_params_json: JSON.stringify(xtiSys),
+        printer_params_json: JSON.stringify(xtiLpc),
+        banks_748_json: null,
+        overrides_json: "[]",
+        updated_at: new Date().toISOString(),
+      } satisfies ScaleConfigProfile);
       await loadProfiles();
       onProfilesChanged?.();
       onStatus(`Plantilla XTi (${scope === "global" ? "Global" : "Sucursal"}) guardada.`);
@@ -120,20 +109,17 @@ export function XtiProfileSettingsPanel({
     if (!src) return;
     setIsBusy(true);
     try {
+      if (
+        !transport.xtiReadMachineParams ||
+        !transport.xtiReadNetworkParams ||
+        !transport.xtiListLocalPrinters
+      ) {
+        throw new Error("XTi config read is not supported by this transport");
+      }
       const [m, s, lpcList] = await Promise.all([
-        invoke<XtiMachineParamsDto>("xti_read_machine_params", {
-          host: src.ip_address,
-          port: src.data_port,
-          machineId: null,
-        }),
-        invoke<XtiNetworkParamsDto>("xti_read_network_params", {
-          host: src.ip_address,
-          port: src.data_port,
-        }),
-        invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
-          host: src.ip_address,
-          port: src.data_port,
-        }),
+        transport.xtiReadMachineParams(src.ip_address, src.data_port, null),
+        transport.xtiReadNetworkParams(src.ip_address, src.data_port),
+        transport.xtiListLocalPrinters(src.ip_address, src.data_port),
       ]);
       setXtiMach(m.fields);
       setXtiSys(s.fields);
@@ -155,27 +141,18 @@ export function XtiProfileSettingsPanel({
       for (const s of targetScales) {
         try {
           if (Object.keys(xtiMach).length > 0) {
-            await invoke("xti_write_machine_params", {
-              host: s.ip_address,
-              port: s.data_port,
-              machineId: null,
-              patch: xtiMach,
-            });
+            await transport.xtiWriteMachineParams?.(s.ip_address, xtiMach, s.data_port, null);
           }
           if (Object.keys(xtiSys).length > 0) {
-            await invoke("xti_write_network_params", {
-              host: s.ip_address,
-              port: s.data_port,
-              patch: xtiSys,
-            });
+            await transport.xtiWriteNetworkParams?.(s.ip_address, xtiSys, s.data_port);
           }
           if (Object.keys(xtiLpc).length > 0) {
-            await invoke("xti_write_local_printer", {
-              host: s.ip_address,
-              port: s.data_port,
-              printerId: Number(xtiLpc.PID || "1") || 1,
-              patch: xtiLpc,
-            });
+            await transport.xtiWriteLocalPrinter?.(
+              s.ip_address,
+              Number(xtiLpc.PID || "1") || 1,
+              xtiLpc,
+              s.data_port,
+            );
           }
           ok += 1;
         } catch {

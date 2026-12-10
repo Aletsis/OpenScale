@@ -1,5 +1,8 @@
 import type {
+  BarcodeDeployReport,
+  BarcodeFormat,
   Branch,
+  BranchOperator,
   BranchPluPrice,
   DeltaSyncPreview,
   Department,
@@ -10,25 +13,50 @@ import type {
   KeyboardDeployPayload,
   KeyboardDeployReport,
   KeyboardDeployTarget,
+  LabelFormat,
+  LabelFormatModel,
+  LcdFrameDto,
+  LogInfoDto,
+  LogReadResultDto,
+  MachineParametersWireDto,
+  NetworkParametersWireDto,
   OpenScaleTransport,
+  OperatorImportResult,
+  OperatorSyncReport,
   Plu,
   PluKey,
   PriceChangeItem,
   PriceChangeReport,
+  SalesSnapshot,
   Scale,
   ScaleConfigProfile,
   ScaleEvent,
+  ScaleFamily,
   ScaleHealthCheckResult,
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
   ScalePluAuditReport,
   ScalePluSyncState,
+  ScaleSalesReport,
+  ScaleSettings748,
+  ServiceWeightReading,
+  StoredText,
   SyncJobItemRecord,
   SyncJobRecord,
   SyncMode,
   SyncReport,
+  Tare,
+  TaxRate,
   Unsubscribe,
+  XtiAssetInfoDto,
+  XtiDiagnosticsDto,
+  XtiLocalPrinterConfigDto,
+  XtiMachineParamsDto,
+  XtiNetworkParamsDto,
+  XtiOperatorRoleDto,
+  XtiPrinterRecordDto,
+  XtiRebootType,
   ZeroDeptPolicy,
 } from "@openscale/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -38,20 +66,29 @@ import { listen } from "@tauri-apps/api/event";
  * Phase 1 Desktop Standalone transport powered by Tauri v2 IPC commands.
  */
 export class TauriIpcTransport implements OpenScaleTransport {
+  // Branches, Settings & Config Profiles
   listBranches(): Promise<Branch[]> {
     return invoke<Branch[]>("list_branches");
-  }
-
-  listDepartments(): Promise<Department[]> {
-    return invoke<Department[]>("list_departments");
   }
 
   listScaleConfigProfiles(family?: string | null): Promise<ScaleConfigProfile[]> {
     return invoke<ScaleConfigProfile[]>("list_scale_config_profiles", { family: family ?? null });
   }
 
+  saveScaleConfigProfile(profile: ScaleConfigProfile): Promise<ScaleConfigProfile> {
+    return invoke<ScaleConfigProfile>("save_scale_config_profile", { profile });
+  }
+
+  deleteScaleConfigProfile(scope: string, targetId: string, family: string): Promise<boolean> {
+    return invoke<boolean>("delete_scale_config_profile", { scope, targetId, family });
+  }
+
   getAppSetting(key: string): Promise<string | null> {
     return invoke<string | null>("get_app_setting", { key });
+  }
+
+  setAppSetting(key: string, valueJson: string): Promise<void> {
+    return invoke<void>("set_app_setting", { key, valueJson });
   }
 
   upsertBranch(branch: Branch): Promise<Branch> {
@@ -98,6 +135,134 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<ScalePluSyncState[]>("list_scale_plu_sync_states");
   }
 
+  // Master Tables, Barcodes & Labels
+  listDepartments(): Promise<Department[]> {
+    return invoke<Department[]>("list_departments");
+  }
+
+  upsertDepartment(dept: Department): Promise<Department> {
+    return invoke<Department>("upsert_department", { dept });
+  }
+
+  listTares(): Promise<Tare[]> {
+    return invoke<Tare[]>("list_tares");
+  }
+
+  upsertTare(tare: Tare): Promise<Tare> {
+    return invoke<Tare>("upsert_tare", { tare });
+  }
+
+  listTaxRates(): Promise<TaxRate[]> {
+    return invoke<TaxRate[]>("list_tax_rates");
+  }
+
+  upsertTaxRate(tax: TaxRate): Promise<TaxRate> {
+    return invoke<TaxRate>("upsert_tax_rate", { tax });
+  }
+
+  listStoredTexts(): Promise<StoredText[]> {
+    return invoke<StoredText[]>("list_stored_texts");
+  }
+
+  upsertStoredText(text: StoredText): Promise<StoredText> {
+    return invoke<StoredText>("upsert_stored_text", { text });
+  }
+
+  listBarcodeFormats(family?: ScaleFamily | null): Promise<BarcodeFormat[]> {
+    return invoke<BarcodeFormat[]>("list_barcode_formats", { family: family ?? null });
+  }
+
+  upsertBarcodeFormat(fmt: BarcodeFormat): Promise<BarcodeFormat> {
+    return invoke<BarcodeFormat>("upsert_barcode_format", { fmt });
+  }
+
+  scaleListBarcodeFormats(scaleId: string): Promise<BarcodeFormat[]> {
+    return invoke<BarcodeFormat[]>("scale_list_barcode_formats", { scaleId });
+  }
+
+  scaleWriteBarcodeFormat(scaleId: string, fmt: BarcodeFormat): Promise<BarcodeFormat> {
+    return invoke<BarcodeFormat>("scale_write_barcode_format", { scaleId, fmt });
+  }
+
+  scaleDeployBarcodeFormat(
+    fmt: BarcodeFormat,
+    scaleIds: string[],
+    setAsDefault: boolean,
+  ): Promise<BarcodeDeployReport> {
+    return invoke<BarcodeDeployReport>("scale_deploy_barcode_format", {
+      fmt,
+      scaleIds,
+      setAsDefault,
+    });
+  }
+
+  listLabelFormats(family?: ScaleFamily | null): Promise<LabelFormat[]> {
+    return invoke<LabelFormat[]>("list_label_formats", { family: family ?? null });
+  }
+
+  upsertLabelFormat(fmt: LabelFormat): Promise<LabelFormat> {
+    return invoke<LabelFormat>("upsert_label_format", { fmt });
+  }
+
+  scaleListLabelFormats(scaleId: string): Promise<LabelFormat[]> {
+    return invoke<LabelFormat[]>("scale_list_label_formats", { scaleId });
+  }
+
+  scaleWriteLabelFormat(scaleId: string, fmt: LabelFormat): Promise<LabelFormat> {
+    return invoke<LabelFormat>("scale_write_label_format", { scaleId, fmt });
+  }
+
+  syncMasterTables(scaleId: string): Promise<number> {
+    return invoke<number>("sync_master_tables", { scaleId });
+  }
+
+  // Branch Operators
+  listBranchOperators(branchId: string): Promise<BranchOperator[]> {
+    return invoke<BranchOperator[]>("list_branch_operators", { branchId });
+  }
+
+  upsertBranchOperatorsBatch(branchId: string, operators: BranchOperator[]): Promise<number> {
+    return invoke<number>("upsert_branch_operators_batch", { branchId, operators });
+  }
+
+  deleteBranchOperator(branchId: string, operatorId: number): Promise<boolean> {
+    return invoke<boolean>("delete_branch_operator", { branchId, operatorId });
+  }
+
+  copyBranchOperators(fromBranchId: string, toBranchId: string): Promise<number> {
+    return invoke<number>("copy_branch_operators", { fromBranchId, toBranchId });
+  }
+
+  importOperatorsFromScale(scaleId: string, branchId: string): Promise<OperatorImportResult> {
+    return invoke<OperatorImportResult>("import_operators_from_scale", { scaleId, branchId });
+  }
+
+  syncBranchOperators(
+    branchId: string,
+    scaleIds: string[] | null,
+    operatorIds: number[] | null = null,
+    onlyConfigured = false,
+    syncKeys = false,
+  ): Promise<OperatorSyncReport> {
+    return invoke<OperatorSyncReport>("sync_branch_operators", {
+      branchId,
+      scaleIds,
+      operatorIds,
+      onlyConfigured,
+      syncKeys,
+    });
+  }
+
+  // Sales & Reports
+  listSalesSnapshots(scaleId?: string | null): Promise<SalesSnapshot[]> {
+    return invoke<SalesSnapshot[]>("list_sales_snapshots", { scaleId: scaleId ?? null });
+  }
+
+  captureSalesSnapshot(scaleId: string, period: number): Promise<ScaleSalesReport> {
+    return invoke<ScaleSalesReport>("capture_sales_snapshot", { scaleId, period });
+  }
+
+  // Scales
   discoverScales(): Promise<DiscoveredScale[]> {
     return invoke<DiscoveredScale[]>("discover_scales");
   }
@@ -134,6 +299,7 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<ScaleHealthCheckResult[]>("check_all_scales_health");
   }
 
+  // Master PLU Catalog
   listPlus(): Promise<Plu[]> {
     return invoke<Plu[]>("list_plus");
   }
@@ -150,6 +316,7 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<boolean>("delete_plu", { key });
   }
 
+  // Synchronization
   importFromScale(scaleId: string): Promise<number> {
     return invoke<number>("import_from_scale", { scaleId });
   }
@@ -239,6 +406,184 @@ export class TauriIpcTransport implements OpenScaleTransport {
     });
   }
 
+  // XS Hardware Configuration, Raw Labels & Service Port
+  xsReadMachineParams(host: string, port?: number | null): Promise<MachineParametersWireDto> {
+    return invoke<MachineParametersWireDto>("xs_read_machine_params", {
+      host,
+      port: port ?? null,
+    });
+  }
+
+  xsWriteMachineParams(
+    host: string,
+    params: MachineParametersWireDto,
+    port?: number | null,
+  ): Promise<void> {
+    return invoke<void>("xs_write_machine_params", { host, port: port ?? null, params });
+  }
+
+  xsReadNetworkParams(host: string, port?: number | null): Promise<NetworkParametersWireDto> {
+    return invoke<NetworkParametersWireDto>("xs_read_network_params", {
+      host,
+      port: port ?? null,
+    });
+  }
+
+  xsWriteNetworkParams(
+    host: string,
+    params: NetworkParametersWireDto,
+    port?: number | null,
+  ): Promise<void> {
+    return invoke<void>("xs_write_network_params", { host, port: port ?? null, params });
+  }
+
+  xsListLabelFormats(host: string, port?: number | null): Promise<LabelFormatModel[]> {
+    return invoke<LabelFormatModel[]>("xs_list_label_formats", { host, port: port ?? null });
+  }
+
+  xsReadLabelFormat(host: string, pfid: number, port?: number | null): Promise<LabelFormatModel> {
+    return invoke<LabelFormatModel>("xs_read_label_format", { host, port: port ?? null, pfid });
+  }
+
+  xsWriteLabelFormat(host: string, record: LabelFormatModel, port?: number | null): Promise<void> {
+    return invoke<void>("xs_write_label_format", { host, port: port ?? null, record });
+  }
+
+  xsServiceReadWeight(host: string, port?: number | null): Promise<ServiceWeightReading> {
+    return invoke<ServiceWeightReading>("xs_service_read_weight", { host, port: port ?? null });
+  }
+
+  xsServiceBalance(host: string, port?: number | null): Promise<string> {
+    return invoke<string>("xs_service_balance", { host, port: port ?? null });
+  }
+
+  xsServiceReadSettings(host: string, port?: number | null): Promise<ScaleSettings748> {
+    return invoke<ScaleSettings748>("xs_service_read_settings", { host, port: port ?? null });
+  }
+
+  xsServiceWriteSettings(
+    host: string,
+    settings: ScaleSettings748,
+    port?: number | null,
+  ): Promise<string> {
+    return invoke<string>("xs_service_write_settings", { host, port: port ?? null, settings });
+  }
+
+  xsServiceReadLcd(host: string, port?: number | null): Promise<LcdFrameDto> {
+    return invoke<LcdFrameDto>("xs_service_read_lcd", { host, port: port ?? null });
+  }
+
+  xsServiceSendKey(
+    host: string,
+    scanCode: number,
+    keyState?: number | null,
+    port?: number | null,
+  ): Promise<string> {
+    return invoke<string>("xs_service_send_key", {
+      host,
+      port: port ?? null,
+      scanCode,
+      keyState: keyState ?? null,
+    });
+  }
+
+  xsServiceReadDiagLog(host: string, logType: string, port?: number | null): Promise<string[]> {
+    return invoke<string[]>("xs_service_read_diag_log", {
+      host,
+      port: port ?? null,
+      logType,
+    });
+  }
+
+  xsServiceAction(host: string, action: string, port?: number | null): Promise<string> {
+    return invoke<string>("xs_service_action", { host, port: port ?? null, action });
+  }
+
+  // XTi Hardware Configuration & Diagnostics
+  xtiReadMachineParams(
+    host: string,
+    port?: number | null,
+    machineId?: string | null,
+  ): Promise<XtiMachineParamsDto> {
+    return invoke<XtiMachineParamsDto>("xti_read_machine_params", {
+      host,
+      port: port ?? null,
+      machineId: machineId ?? null,
+    });
+  }
+
+  xtiWriteMachineParams(
+    host: string,
+    patch: Record<string, string>,
+    port?: number | null,
+    machineId?: string | null,
+  ): Promise<XtiMachineParamsDto> {
+    return invoke<XtiMachineParamsDto>("xti_write_machine_params", {
+      host,
+      port: port ?? null,
+      machineId: machineId ?? null,
+      patch,
+    });
+  }
+
+  xtiReadNetworkParams(host: string, port?: number | null): Promise<XtiNetworkParamsDto> {
+    return invoke<XtiNetworkParamsDto>("xti_read_network_params", { host, port: port ?? null });
+  }
+
+  xtiWriteNetworkParams(
+    host: string,
+    patch: Record<string, string>,
+    port?: number | null,
+  ): Promise<XtiNetworkParamsDto> {
+    return invoke<XtiNetworkParamsDto>("xti_write_network_params", {
+      host,
+      port: port ?? null,
+      patch,
+    });
+  }
+
+  xtiListLocalPrinters(host: string, port?: number | null): Promise<XtiLocalPrinterConfigDto[]> {
+    return invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
+      host,
+      port: port ?? null,
+    });
+  }
+
+  xtiWriteLocalPrinter(
+    host: string,
+    printerId: number,
+    patch: Record<string, string>,
+    port?: number | null,
+  ): Promise<XtiLocalPrinterConfigDto> {
+    return invoke<XtiLocalPrinterConfigDto>("xti_write_local_printer", {
+      host,
+      port: port ?? null,
+      printerId,
+      patch,
+    });
+  }
+
+  xtiListPrinters(host: string, port?: number | null): Promise<XtiPrinterRecordDto[]> {
+    return invoke<XtiPrinterRecordDto[]>("xti_list_printers", { host, port: port ?? null });
+  }
+
+  xtiReadAssetInfo(host: string, port?: number | null): Promise<XtiAssetInfoDto> {
+    return invoke<XtiAssetInfoDto>("xti_read_asset_info", { host, port: port ?? null });
+  }
+
+  xtiReadDiagnostics(host: string, port?: number | null): Promise<XtiDiagnosticsDto> {
+    return invoke<XtiDiagnosticsDto>("xti_read_diagnostics", { host, port: port ?? null });
+  }
+
+  xtiRebootScale(host: string, rebootType: XtiRebootType, port?: number | null): Promise<void> {
+    return invoke<void>("xti_reboot_scale", { host, port: port ?? null, rebootType });
+  }
+
+  xtiListOperatorRoles(host: string, port?: number | null): Promise<XtiOperatorRoleDto[]> {
+    return invoke<XtiOperatorRoleDto[]>("xti_list_operator_roles", { host, port: port ?? null });
+  }
+
+  // Installation, Version Detection & Logs
   getInstallInfo(): Promise<InstallCheckResult> {
     return invoke<InstallCheckResult>("get_install_info");
   }
@@ -249,6 +594,26 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   openExternalUrl(url: string): Promise<void> {
     return invoke<void>("open_external_url", { url });
+  }
+
+  getLogInfo(): Promise<LogInfoDto> {
+    return invoke<LogInfoDto>("get_log_info");
+  }
+
+  readLogEntries(
+    fileName?: string | null,
+    maxLines?: number | null,
+    levelFilter?: string | null,
+  ): Promise<LogReadResultDto> {
+    return invoke<LogReadResultDto>("read_log_entries", {
+      fileName: fileName ?? null,
+      maxLines: maxLines ?? null,
+      levelFilter: levelFilter ?? null,
+    });
+  }
+
+  openLogsDir(): Promise<void> {
+    return invoke<void>("open_logs_dir");
   }
 
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe {

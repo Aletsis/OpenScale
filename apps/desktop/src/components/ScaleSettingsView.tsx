@@ -7,12 +7,12 @@ import {
   type DepartmentTemplateScope,
   type InstallCheckResult,
   type InstallKind,
+  type LogInfoDto,
+  type LogReadResultDto,
   type MachineDefaultKey,
   type MachineDefaultsConfig,
-  type MachineParametersWireDto,
   type NetworkDefaultKey,
   type NetworkDefaultsConfig,
-  type NetworkParametersWireDto,
   type Scale,
   type ScaleConfigProfile,
   type ScaleConfigScope,
@@ -27,8 +27,7 @@ import {
   resolveParentBaselineForScope,
   resolveScaleConfig,
 } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import {
   Building2,
   Download,
@@ -58,31 +57,6 @@ export type GlobalMachineParamsConfig = MachineDefaultsConfig;
 export const DEFAULT_GLOBAL_MACHINE_PARAMS: GlobalMachineParamsConfig = DEFAULT_MACHINE_DEFAULTS;
 export type GlobalNetworkParamsConfig = NetworkDefaultsConfig;
 export const DEFAULT_GLOBAL_NETWORK_PARAMS: GlobalNetworkParamsConfig = DEFAULT_NETWORK_DEFAULTS;
-
-interface LogFileEntryDto {
-  name: string;
-  channel: string;
-  path: string;
-  size_bytes: number;
-  modified_at: string | null;
-  is_current: boolean;
-}
-
-interface LogInfoDto {
-  log_dir: string;
-  current_log_file: string;
-  current_size_bytes: number;
-  channels?: string[];
-  files: LogFileEntryDto[];
-}
-
-interface LogReadResultDto {
-  file_name: string;
-  file_path: string;
-  total_lines: number;
-  returned_lines: number;
-  content: string;
-}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -190,13 +164,12 @@ export function ScaleSettingsView({
     }
   }, [departments, selectedDepartmentId]);
 
+  const transport = useOpenScaleTransport();
   const loadProfilesAndSettings = useCallback(async () => {
     try {
       const [allProfiles, generalRaw] = await Promise.all([
-        invoke<ScaleConfigProfile[]>("list_scale_config_profiles", {
-          family: "avery_berkel_xs",
-        }),
-        invoke<string | null>("get_app_setting", { key: "general" }),
+        transport.listScaleConfigProfiles?.("avery_berkel_xs") ?? Promise.resolve([]),
+        transport.getAppSetting?.("general") ?? Promise.resolve(null),
       ]);
       setProfiles(allProfiles);
       if (generalRaw) {
@@ -221,7 +194,7 @@ export function ScaleSettingsView({
     } catch {
       // Use defaults in non-Tauri environments
     }
-  }, []);
+  }, [transport]);
 
   useEffect(() => {
     void loadProfilesAndSettings();
@@ -478,15 +451,15 @@ export function ScaleSettingsView({
     setIsSaving(true);
     try {
       if (subTab === "app") {
-        await invoke("set_app_setting", {
-          key: "general",
-          valueJson: JSON.stringify({
+        await transport.setAppSetting?.(
+          "general",
+          JSON.stringify({
             health_interval_secs: healthIntervalSecs,
             currency_symbol: currencySymbol,
             block_sync_on_identity_conflict: blockSyncOnIdentityConflict,
             department_template_scope: departmentTemplateScope,
           }),
-        });
+        );
         onProfilesChanged?.();
         onStatus(t("settings.messages.appSaved"));
         return;
@@ -510,7 +483,7 @@ export function ScaleSettingsView({
         updated_at: new Date().toISOString(),
       };
 
-      await invoke("save_scale_config_profile", { profile: profileDto });
+      await transport.saveScaleConfigProfile?.(profileDto);
       await loadProfilesAndSettings();
       onProfilesChanged?.();
       onStatus(t("settings.messages.templateSaved", { title: activeScopeSpec.title }));
@@ -525,11 +498,11 @@ export function ScaleSettingsView({
     if (isGlobalScope || !activeScopeSpec.ready || !activeProfileExists) return;
     setIsSaving(true);
     try {
-      await invoke("delete_scale_config_profile", {
-        scope: activeScopeSpec.scope,
-        targetId: activeScopeSpec.targetId,
-        family: "avery_berkel_xs",
-      });
+      await transport.deleteScaleConfigProfile?.(
+        activeScopeSpec.scope,
+        activeScopeSpec.targetId,
+        "avery_berkel_xs",
+      );
       await loadProfilesAndSettings();
       onProfilesChanged?.();
       onStatus(t("settings.messages.templateDeleted", { title: activeScopeSpec.title }));
@@ -551,7 +524,10 @@ export function ScaleSettingsView({
     async (fileNameOverride?: string, filterOverride?: "ALL" | "ERROR" | "WARN") => {
       setIsLoadingLogs(true);
       try {
-        const info = await invoke<LogInfoDto>("get_log_info");
+        if (!transport.getLogInfo || !transport.readLogEntries) {
+          throw new Error("Logs API is not supported by this transport");
+        }
+        const info = await transport.getLogInfo();
         setLogInfo(info);
         const targetFile =
           fileNameOverride !== undefined
@@ -561,11 +537,11 @@ export function ScaleSettingsView({
           setSelectedLogFile(targetFile);
         }
         const activeFilter = filterOverride ?? logLevelFilter;
-        const result = await invoke<LogReadResultDto>("read_log_entries", {
-          fileName: targetFile || null,
-          maxLines: 500,
-          levelFilter: activeFilter === "ALL" ? null : activeFilter,
-        });
+        const result = await transport.readLogEntries(
+          targetFile || null,
+          500,
+          activeFilter === "ALL" ? null : activeFilter,
+        );
         setLogResult(result);
       } catch (err) {
         onStatus(t("settings.messages.readLogsError", { error: String(err) }));
@@ -573,23 +549,26 @@ export function ScaleSettingsView({
         setIsLoadingLogs(false);
       }
     },
-    [logLevelFilter, onStatus, selectedLogFile, t],
+    [logLevelFilter, onStatus, selectedLogFile, t, transport],
   );
 
   useEffect(() => {
     if (subTab === "app") {
       void loadLogs();
-      void invoke<InstallCheckResult>("get_install_info")
-        .then(setInstallInfo)
-        .catch(() => {
-          // Non-Tauri environments
-        });
+      if (transport.getInstallInfo) {
+        void transport
+          .getInstallInfo()
+          .then(setInstallInfo)
+          .catch(() => {
+            // Non-Tauri environments
+          });
+      }
     }
-  }, [subTab, loadLogs]);
+  }, [subTab, loadLogs, transport]);
 
   const handleOpenLogsDir = async () => {
     try {
-      await invoke("open_logs_dir");
+      await transport.openLogsDir?.();
     } catch (err) {
       onStatus(t("settings.messages.openLogsDirError", { error: String(err) }));
     }
@@ -597,12 +576,11 @@ export function ScaleSettingsView({
 
   const handleDownloadLog = async () => {
     try {
+      if (!transport.readLogEntries) {
+        throw new Error("readLogEntries is not supported by this transport");
+      }
       const targetFile = selectedLogFile || logInfo?.files[0]?.name || null;
-      const full = await invoke<LogReadResultDto>("read_log_entries", {
-        fileName: targetFile,
-        maxLines: 10000,
-        levelFilter: null,
-      });
+      const full = await transport.readLogEntries(targetFile, 10000, null);
       const blob = new Blob([full.content], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -695,42 +673,37 @@ export function ScaleSettingsView({
             departments,
           });
 
+          if (
+            !transport.xsReadMachineParams ||
+            !transport.xsWriteMachineParams ||
+            !transport.xsReadNetworkParams ||
+            !transport.xsWriteNetworkParams
+          ) {
+            throw new Error("XS config sync is not supported by this transport");
+          }
+
           // Read live 80-byte MACHINE_PARAMETERS first to preserve unknown bytes safely
-          const liveParams = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          });
+          const liveParams = await transport.xsReadMachineParams(scale.ip_address, scale.data_port);
           const merged = { ...liveParams };
           for (const key of Object.keys(DEFAULT_GLOBAL_MACHINE_PARAMS) as MachineDefaultKey[]) {
             (merged as Record<string, unknown>)[key] = resolved.machine[key];
           }
-          await invoke("xs_write_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            params: merged,
-          });
+          await transport.xsWriteMachineParams(scale.ip_address, merged, scale.data_port);
 
           // Read live NETWORK_PARAMETERS (CMD 86/71/126) and write resolved values
-          const liveNet = await invoke<NetworkParametersWireDto>("xs_read_network_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          });
+          const liveNet = await transport.xsReadNetworkParams(scale.ip_address, scale.data_port);
           const mergedNet = { ...liveNet };
           for (const key of Object.keys(DEFAULT_GLOBAL_NETWORK_PARAMS) as NetworkDefaultKey[]) {
             (mergedNet as Record<string, unknown>)[key] = resolved.network[key];
           }
-          await invoke("xs_write_network_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            params: mergedNet,
-          });
+          await transport.xsWriteNetworkParams(scale.ip_address, mergedNet, scale.data_port);
 
           if (applyBanks) {
-            await invoke("xs_service_write_settings", {
-              host: scale.ip_address,
-              port: scale.service_port,
-              settings: resolved.banks,
-            });
+            await transport.xsServiceWriteSettings?.(
+              scale.ip_address,
+              resolved.banks,
+              scale.service_port,
+            );
           }
           ok += 1;
         } catch {

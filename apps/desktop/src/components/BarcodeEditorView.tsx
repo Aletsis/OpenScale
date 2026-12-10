@@ -9,7 +9,6 @@ import {
   type BarcodePreset,
   type BarcodeTemplateBlock,
   type Branch,
-  type BranchOperator,
   type Plu,
   type Scale,
   type ScaleFamily,
@@ -23,9 +22,8 @@ import {
   resolveBarcodeTemplate,
   xsTemplateToMxDefinition,
 } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   ArrowLeft,
@@ -142,6 +140,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   // Editor state (defaults to 2NNAAAAWWWWWC in EAN-13)
   const [bid, setBid] = useState<number>(1);
+  const transport = useOpenScaleTransport();
   const [name, setName] = useState<string>(() => t("barcodes.defaultFormatName"));
   const [def, setDef] = useState<XsBarcodeFormatDef>(DEFAULT_OPERATOR_DEF);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -188,13 +187,12 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
 
   const localQuery = useQuery({
     queryKey: ["barcode_formats", "avery_berkel_xs"],
-    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
+    queryFn: () => transport.listBarcodeFormats?.("avery_berkel_xs") ?? Promise.resolve([]),
   });
 
   const operatorsQuery = useQuery({
     queryKey: ["branch_operators", activeOperatorBranchId],
-    queryFn: () =>
-      invoke<BranchOperator[]>("list_branch_operators", { branchId: activeOperatorBranchId }),
+    queryFn: () => transport.listBranchOperators?.(activeOperatorBranchId) ?? Promise.resolve([]),
     enabled: Boolean(activeOperatorBranchId),
   });
 
@@ -378,9 +376,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     }
     setIsLoadingScale(true);
     try {
-      const items = await invoke<BarcodeFormat[]>("scale_list_barcode_formats", {
-        scaleId: readScaleId,
-      });
+      const items = (await transport.scaleListBarcodeFormats?.(readScaleId)) ?? [];
       setScaleFormats(items);
       if (items[0]) {
         selectFormat(items[0]);
@@ -418,7 +414,7 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     setIsSaving(true);
     try {
       const payload = buildPayload();
-      await invoke("upsert_barcode_format", { fmt: payload });
+      await transport.upsertBarcodeFormat?.(payload);
       await queryClient.invalidateQueries({ queryKey: ["barcode_formats"] });
       setEditingId(payload.id);
       onStatus(t("barcodes.messages.savedLocal", { bid: payload.bid }));
@@ -444,11 +440,14 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     setDeployReport(null);
     try {
       const payload = buildPayload();
-      const report = await invoke<BarcodeDeployReport>("scale_deploy_barcode_format", {
-        fmt: payload,
-        scaleIds: selectedScaleIds,
-        setAsDefault: setAsDefaultBid,
-      });
+      if (!transport.scaleDeployBarcodeFormat) {
+        throw new Error("scaleDeployBarcodeFormat is not supported by this transport");
+      }
+      const report = await transport.scaleDeployBarcodeFormat(
+        payload,
+        selectedScaleIds,
+        setAsDefaultBid,
+      );
       setDeployReport(report);
       setEditingId(payload.id);
       await queryClient.invalidateQueries({ queryKey: ["barcode_formats"] });

@@ -4,15 +4,10 @@ import {
   type Department,
   type DepartmentTemplateScope,
   type MachineDefaultKey,
-  type MachineParametersWireDto,
   type NetworkDefaultKey,
-  type NetworkParametersWireDto,
   type Scale,
   type ScaleConfigProfile,
   type ScaleSettings748,
-  type XtiLocalPrinterConfigDto,
-  type XtiMachineParamsDto,
-  type XtiNetworkParamsDto,
   configSourceBadgeVariant,
   countBlockOverrides,
   normalizeMachineDefaults,
@@ -20,8 +15,7 @@ import {
   parseProfileOverrides,
   resolveParentBaselineForScope,
 } from "@openscale/client";
-import { Badge, Button, Dialog } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import { Building2, Download, Layers, Loader2, RotateCcw, Save, Send, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -90,6 +84,7 @@ export function ScaleIndividualConfigDialog({
     banks: { label: "Global", detail: "Global", source: "global" },
   });
 
+  const transport = useOpenScaleTransport();
   const [localParams, setLocalParams] = useState<GlobalMachineParamsConfig>(
     DEFAULT_GLOBAL_MACHINE_PARAMS,
   );
@@ -127,10 +122,8 @@ export function ScaleIndividualConfigDialog({
     const load = async () => {
       try {
         const [allProfiles, generalRaw] = await Promise.all([
-          invoke<ScaleConfigProfile[]>("list_scale_config_profiles", {
-            family: scale.family,
-          }),
-          invoke<string | null>("get_app_setting", { key: "general" }),
+          transport.listScaleConfigProfiles?.(scale.family) ?? Promise.resolve([]),
+          transport.getAppSetting?.("general") ?? Promise.resolve(null),
         ]);
 
         let departmentTemplateScope: DepartmentTemplateScope = "global";
@@ -265,7 +258,7 @@ export function ScaleIndividualConfigDialog({
       }
     };
     void load();
-  }, [open, scale, branches, departments]);
+  }, [open, scale, branches, departments, transport]);
 
   const overrideCounts = useMemo(() => countBlockOverrides(overrides), [overrides]);
 
@@ -337,20 +330,17 @@ export function ScaleIndividualConfigDialog({
     setIsBusy(true);
     try {
       if (isXti) {
+        if (
+          !transport.xtiReadMachineParams ||
+          !transport.xtiReadNetworkParams ||
+          !transport.xtiListLocalPrinters
+        ) {
+          throw new Error("XTi config read is not supported by this transport");
+        }
         const [m, s, lpcList] = await Promise.all([
-          invoke<XtiMachineParamsDto>("xti_read_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            machineId: null,
-          }),
-          invoke<XtiNetworkParamsDto>("xti_read_network_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          }),
-          invoke<XtiLocalPrinterConfigDto[]>("xti_list_local_printers", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          }),
+          transport.xtiReadMachineParams(scale.ip_address, scale.data_port, null),
+          transport.xtiReadNetworkParams(scale.ip_address, scale.data_port),
+          transport.xtiListLocalPrinters(scale.ip_address, scale.data_port),
         ]);
         setXtiMach(m.fields);
         setXtiSys(s.fields);
@@ -359,26 +349,25 @@ export function ScaleIndividualConfigDialog({
         return;
       }
 
-      const liveM = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
-        host: scale.ip_address,
-        port: scale.data_port,
-      });
+      if (
+        !transport.xsReadMachineParams ||
+        !transport.xsReadNetworkParams ||
+        !transport.xsServiceReadSettings
+      ) {
+        throw new Error("XS config read is not supported by this transport");
+      }
+
+      const liveM = await transport.xsReadMachineParams(scale.ip_address, scale.data_port);
       setLiveRawParams(liveM.raw);
       const { raw: _raw, trace_code: _traceCode, ...wireFields } = liveM;
       setLocalParams((prev) => normalizeMachineDefaults({ ...prev, ...wireFields }));
 
-      const liveNet = await invoke<NetworkParametersWireDto>("xs_read_network_params", {
-        host: scale.ip_address,
-        port: scale.data_port,
-      });
+      const liveNet = await transport.xsReadNetworkParams(scale.ip_address, scale.data_port);
       setLiveRawNetwork({ raw_network: liveNet.raw_network, raw_audit: liveNet.raw_audit });
       const { raw_network: _rn, raw_audit: _ra, ...netWireFields } = liveNet;
       setLocalNetParams((prev) => normalizeNetworkDefaults({ ...prev, ...netWireFields }));
 
-      const liveB = await invoke<ScaleSettings748>("xs_service_read_settings", {
-        host: scale.ip_address,
-        port: scale.service_port,
-      });
+      const liveB = await transport.xsServiceReadSettings(scale.ip_address, scale.service_port);
       setLocalBanks(liveB);
       onStatus(`Configuración leída en vivo desde ${scale.name}.`);
     } catch (err) {
@@ -393,21 +382,19 @@ export function ScaleIndividualConfigDialog({
     setIsBusy(true);
     try {
       if (isXti) {
-        await invoke("save_scale_config_profile", {
-          profile: {
-            id: profileId,
-            store_id: storeId,
-            scope: "scale",
-            target_id: scale.id,
-            family: scale.family,
-            machine_params_json: JSON.stringify(xtiMach),
-            network_params_json: JSON.stringify(xtiSys),
-            printer_params_json: JSON.stringify(xtiLpc),
-            banks_748_json: null,
-            overrides_json: JSON.stringify(Array.from(overrides)),
-            updated_at: new Date().toISOString(),
-          } satisfies ScaleConfigProfile,
-        });
+        await transport.saveScaleConfigProfile?.({
+          id: profileId,
+          store_id: storeId,
+          scope: "scale",
+          target_id: scale.id,
+          family: scale.family,
+          machine_params_json: JSON.stringify(xtiMach),
+          network_params_json: JSON.stringify(xtiSys),
+          printer_params_json: JSON.stringify(xtiLpc),
+          banks_748_json: null,
+          overrides_json: JSON.stringify(Array.from(overrides)),
+          updated_at: new Date().toISOString(),
+        } satisfies ScaleConfigProfile);
         setHasStoredProfile(true);
         onSaved?.();
         onStatus(`Perfil individual XTi de ${scale.name} guardado.`);
@@ -415,31 +402,25 @@ export function ScaleIndividualConfigDialog({
       }
 
       if (overrides.size === 0 && hasStoredProfile) {
-        await invoke("delete_scale_config_profile", {
-          scope: "scale",
-          targetId: scale.id,
-          family: scale.family,
-        });
+        await transport.deleteScaleConfigProfile?.("scale", scale.id, scale.family);
         setHasStoredProfile(false);
         onSaved?.();
         onStatus(`${scale.name} ahora hereda 100% de su plantilla.`);
         return;
       }
 
-      await invoke("save_scale_config_profile", {
-        profile: {
-          id: profileId,
-          store_id: storeId,
-          scope: "scale",
-          target_id: scale.id,
-          family: scale.family,
-          machine_params_json: JSON.stringify(localParams),
-          network_params_json: JSON.stringify(localNetParams),
-          banks_748_json: JSON.stringify(localBanks),
-          overrides_json: JSON.stringify(Array.from(overrides)),
-          updated_at: new Date().toISOString(),
-        } satisfies ScaleConfigProfile,
-      });
+      await transport.saveScaleConfigProfile?.({
+        id: profileId,
+        store_id: storeId,
+        scope: "scale",
+        target_id: scale.id,
+        family: scale.family,
+        machine_params_json: JSON.stringify(localParams),
+        network_params_json: JSON.stringify(localNetParams),
+        banks_748_json: JSON.stringify(localBanks),
+        overrides_json: JSON.stringify(Array.from(overrides)),
+        updated_at: new Date().toISOString(),
+      } satisfies ScaleConfigProfile);
       setHasStoredProfile(true);
       onSaved?.();
       onStatus(
@@ -456,11 +437,7 @@ export function ScaleIndividualConfigDialog({
     if (!scale || !hasStoredProfile) return;
     setIsBusy(true);
     try {
-      await invoke("delete_scale_config_profile", {
-        scope: "scale",
-        targetId: scale.id,
-        family: scale.family,
-      });
+      await transport.deleteScaleConfigProfile?.("scale", scale.id, scale.family);
       setHasStoredProfile(false);
       setOverrides(new Set());
       setLocalParams(inheritedParams);
@@ -480,31 +457,31 @@ export function ScaleIndividualConfigDialog({
     setIsBusy(true);
     try {
       if (isXti) {
-        if (Object.keys(xtiMach).length > 0) {
-          const updatedM = await invoke<XtiMachineParamsDto>("xti_write_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            machineId: xtiMach.MID ?? null,
-            patch: xtiMach,
-          });
+        if (Object.keys(xtiMach).length > 0 && transport.xtiWriteMachineParams) {
+          const updatedM = await transport.xtiWriteMachineParams(
+            scale.ip_address,
+            xtiMach,
+            scale.data_port,
+            xtiMach.MID ?? null,
+          );
           setXtiMach(updatedM.fields);
         }
-        if (Object.keys(xtiSys).length > 0) {
-          const updatedS = await invoke<XtiNetworkParamsDto>("xti_write_network_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            patch: xtiSys,
-          });
+        if (Object.keys(xtiSys).length > 0 && transport.xtiWriteNetworkParams) {
+          const updatedS = await transport.xtiWriteNetworkParams(
+            scale.ip_address,
+            xtiSys,
+            scale.data_port,
+          );
           setXtiSys(updatedS.fields);
         }
-        if (Object.keys(xtiLpc).length > 0) {
+        if (Object.keys(xtiLpc).length > 0 && transport.xtiWriteLocalPrinter) {
           const pid = Number(xtiLpc.PID || "1") || 1;
-          const updatedL = await invoke<XtiLocalPrinterConfigDto>("xti_write_local_printer", {
-            host: scale.ip_address,
-            port: scale.data_port,
-            printerId: pid,
-            patch: xtiLpc,
-          });
+          const updatedL = await transport.xtiWriteLocalPrinter(
+            scale.ip_address,
+            pid,
+            xtiLpc,
+            scale.data_port,
+          );
           setXtiLpc(updatedL.fields);
         }
         await handleSaveProfile();
@@ -512,44 +489,40 @@ export function ScaleIndividualConfigDialog({
         return;
       }
 
+      if (
+        !transport.xsReadMachineParams ||
+        !transport.xsWriteMachineParams ||
+        !transport.xsReadNetworkParams ||
+        !transport.xsWriteNetworkParams
+      ) {
+        throw new Error("XS config write is not supported by this transport");
+      }
+
       const raw =
         liveRawParams ??
-        (
-          await invoke<MachineParametersWireDto>("xs_read_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          })
-        ).raw;
+        (await transport.xsReadMachineParams(scale.ip_address, scale.data_port)).raw;
 
-      await invoke("xs_write_machine_params", {
-        host: scale.ip_address,
-        port: scale.data_port,
-        params: { ...localParams, raw },
-      });
+      await transport.xsWriteMachineParams(
+        scale.ip_address,
+        { ...localParams, raw },
+        scale.data_port,
+      );
 
       const rawNet =
-        liveRawNetwork ??
-        (await invoke<NetworkParametersWireDto>("xs_read_network_params", {
-          host: scale.ip_address,
-          port: scale.data_port,
-        }));
+        liveRawNetwork ?? (await transport.xsReadNetworkParams(scale.ip_address, scale.data_port));
 
-      await invoke("xs_write_network_params", {
-        host: scale.ip_address,
-        port: scale.data_port,
-        params: {
+      await transport.xsWriteNetworkParams(
+        scale.ip_address,
+        {
           ...localNetParams,
           raw_network: rawNet.raw_network,
           raw_audit: rawNet.raw_audit,
         },
-      });
+        scale.data_port,
+      );
 
       if (tab === "banks" || overrides.has("banks_748")) {
-        await invoke("xs_service_write_settings", {
-          host: scale.ip_address,
-          port: scale.service_port,
-          settings: localBanks,
-        });
+        await transport.xsServiceWriteSettings?.(scale.ip_address, localBanks, scale.service_port);
       }
       await handleSaveProfile();
       onStatus(`Configuración enviada correctamente a ${scale.name} (${scale.ip_address}).`);

@@ -1,16 +1,14 @@
 import {
   type PluTotals,
-  type SalesSnapshot,
   type Scale,
   type ScaleSalesReport,
   buildPrintableSalesReportHtml,
   exportSalesReportToXlsxBuffer,
   serializeSalesReportToCsv,
 } from "@openscale/client";
-import { Badge, Button, DataTable } from "@openscale/ui";
+import { Badge, Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { invoke } from "@tauri-apps/api/core";
 import { BarChart3, Download, Printer } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -32,6 +30,7 @@ function downloadBlob(data: BlobPart, filename: string, mimeType: string) {
 
 export function SalesReportsView({ scales, onStatus }: SalesReportsViewProps) {
   const { t } = useTranslation();
+  const transport = useOpenScaleTransport();
   const queryClient = useQueryClient();
   const [selectedScaleId, setSelectedScaleId] = useState<string>(scales[0]?.id ?? "");
   const [period, setPeriod] = useState<number>(0);
@@ -39,18 +38,14 @@ export function SalesReportsView({ scales, onStatus }: SalesReportsViewProps) {
 
   const snapshotsQuery = useQuery({
     queryKey: ["sales_snapshots", selectedScaleId],
-    queryFn: () =>
-      invoke<SalesSnapshot[]>("list_sales_snapshots", {
-        scaleId: selectedScaleId || null,
-      }),
+    queryFn: () => transport.listSalesSnapshots?.(selectedScaleId || null) ?? Promise.resolve([]),
   });
 
   const captureMutation = useMutation({
     mutationFn: () =>
-      invoke<ScaleSalesReport>("capture_sales_snapshot", {
-        scaleId: selectedScaleId,
-        period,
-      }),
+      transport.captureSalesSnapshot
+        ? transport.captureSalesSnapshot(selectedScaleId, period)
+        : Promise.reject(new Error("captureSalesSnapshot is not supported by this transport")),
     onSuccess: async (report) => {
       setActiveReport(report);
       await queryClient.invalidateQueries({ queryKey: ["sales_snapshots"] });

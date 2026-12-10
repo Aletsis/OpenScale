@@ -1,20 +1,18 @@
-import type {
-  BarcodeFormat,
-  Department,
-  Scale,
-  StoredText,
-  Tare,
-  TaxRate,
+import {
+  type BarcodeFormat,
+  DEFAULT_STORE_ID,
+  type Department,
+  type Scale,
+  type StoredText,
+  type Tare,
+  type TaxRate,
 } from "@openscale/client";
-import { Button, DataTable } from "@openscale/ui";
+import { Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 type SubTab = "departments" | "tares" | "taxes" | "texts" | "barcodes";
 
@@ -34,6 +32,7 @@ function makeMeta() {
 
 export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
   const { t } = useTranslation();
+  const transport = useOpenScaleTransport();
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<SubTab>("departments");
   const [selectedScaleId, setSelectedScaleId] = useState<string>(scales[0]?.id ?? "");
@@ -45,27 +44,30 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
 
   const deptsQuery = useQuery({
     queryKey: ["departments"],
-    queryFn: () => invoke<Department[]>("list_departments"),
+    queryFn: () => transport.listDepartments?.() ?? Promise.resolve([]),
   });
   const taresQuery = useQuery({
     queryKey: ["tares"],
-    queryFn: () => invoke<Tare[]>("list_tares"),
+    queryFn: () => transport.listTares?.() ?? Promise.resolve([]),
   });
   const taxesQuery = useQuery({
     queryKey: ["tax_rates"],
-    queryFn: () => invoke<TaxRate[]>("list_tax_rates"),
+    queryFn: () => transport.listTaxRates?.() ?? Promise.resolve([]),
   });
   const textsQuery = useQuery({
     queryKey: ["stored_texts"],
-    queryFn: () => invoke<StoredText[]>("list_stored_texts"),
+    queryFn: () => transport.listStoredTexts?.() ?? Promise.resolve([]),
   });
   const barcodesQuery = useQuery({
     queryKey: ["barcode_formats"],
-    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats"),
+    queryFn: () => transport.listBarcodeFormats?.() ?? Promise.resolve([]),
   });
 
   const syncMutation = useMutation({
-    mutationFn: (scaleId: string) => invoke<number>("sync_master_tables", { scaleId }),
+    mutationFn: (scaleId: string) =>
+      transport.syncMasterTables
+        ? transport.syncMasterTables(scaleId)
+        : Promise.reject(new Error("syncMasterTables is not supported by this transport")),
     onSuccess: (count) => onStatus(t("masterTables.messages.synced", { count })),
     onError: (err) => onStatus(t("masterTables.messages.syncError", { error: String(err) })),
   });
@@ -78,59 +80,56 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
     }
 
     if (subTab === "departments") {
-      await invoke("upsert_department", {
-        dept: { id: crypto.randomUUID(), did: numId, name: nameInput.trim(), meta: makeMeta() },
+      await transport.upsertDepartment?.({
+        id: crypto.randomUUID(),
+        did: numId,
+        name: nameInput.trim(),
+        meta: makeMeta(),
       });
       await queryClient.invalidateQueries({ queryKey: ["departments"] });
     } else if (subTab === "tares") {
-      await invoke("upsert_tare", {
-        tare: {
-          id: crypto.randomUUID(),
-          cid: numId,
-          name: nameInput.trim() || t("masterTables.defaultNames.tare", { id: numId }),
-          weight_grams: Math.max(0, Number.parseInt(extraInput, 10) || 0),
-          meta: makeMeta(),
-        },
+      await transport.upsertTare?.({
+        id: crypto.randomUUID(),
+        cid: numId,
+        name: nameInput.trim() || t("masterTables.defaultNames.tare", { id: numId }),
+        weight_grams: Math.max(0, Number.parseInt(extraInput, 10) || 0),
+        meta: makeMeta(),
       });
       await queryClient.invalidateQueries({ queryKey: ["tares"] });
     } else if (subTab === "taxes") {
       const pct = Number.parseFloat(extraInput) || 0;
-      await invoke("upsert_tax_rate", {
-        tax: {
-          id: crypto.randomUUID(),
-          tax_id: numId,
-          name: nameInput.trim() || t("masterTables.defaultNames.tax", { id: numId }),
-          rate_basis_points: Math.max(0, Math.round(pct * 100)),
-          meta: makeMeta(),
-        },
+      await transport.upsertTaxRate?.({
+        id: crypto.randomUUID(),
+        tax_id: numId,
+        name: nameInput.trim() || t("masterTables.defaultNames.tax", { id: numId }),
+        rate_basis_points: Math.max(0, Math.round(pct * 100)),
+        meta: makeMeta(),
       });
       await queryClient.invalidateQueries({ queryKey: ["tax_rates"] });
     } else if (subTab === "texts") {
-      await invoke("upsert_stored_text", {
-        text: {
-          id: crypto.randomUUID(),
-          text_id: numId,
-          title: nameInput.trim() || t("masterTables.defaultNames.text", { id: numId }),
-          content: extraInput.trim(),
-          meta: makeMeta(),
-        },
+      await transport.upsertStoredText?.({
+        id: crypto.randomUUID(),
+        category_id: 1,
+        text_id: numId,
+        title: nameInput.trim() || t("masterTables.defaultNames.text", { id: numId }),
+        content: extraInput.trim(),
+        meta: makeMeta(),
       });
       await queryClient.invalidateQueries({ queryKey: ["stored_texts"] });
     } else {
-      await invoke("upsert_barcode_format", {
-        fmt: {
-          id: crypto.randomUUID(),
-          bid: numId,
-          name: nameInput.trim() || t("masterTables.defaultNames.barcode", { id: numId }),
-          definition_json: JSON.stringify({
-            bmc: 0,
-            bt: 3,
-            bpd: 1,
-            subtype: 3,
-            template: extraInput.trim() || "2NNAAAAWWWWWC",
-          }),
-          meta: makeMeta(),
-        },
+      await transport.upsertBarcodeFormat?.({
+        id: crypto.randomUUID(),
+        family: "avery_berkel_xs",
+        bid: numId,
+        name: nameInput.trim() || t("masterTables.defaultNames.barcode", { id: numId }),
+        definition_json: JSON.stringify({
+          bmc: 0,
+          bt: 3,
+          bpd: 1,
+          subtype: 3,
+          template: extraInput.trim() || "2NNAAAAWWWWWC",
+        }),
+        meta: makeMeta(),
       });
       await queryClient.invalidateQueries({ queryKey: ["barcode_formats"] });
     }

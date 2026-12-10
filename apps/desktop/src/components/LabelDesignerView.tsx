@@ -1,6 +1,5 @@
 import {
   ABML_FONTS,
-  type BarcodeFormat,
   type FieldAlignMode,
   type FieldDistributeAxis,
   type FieldSizeMatchMode,
@@ -17,7 +16,6 @@ import {
   type Scale,
   type ScaleCapabilityId,
   type ScaleFamily,
-  type StoredText,
   alignFields,
   convertLabelFormatProfile,
   createBlankLabelFormat,
@@ -50,9 +48,8 @@ import {
   tenthsToMm,
   validateLabelFormat,
 } from "@openscale/client";
-import { Badge, Button } from "@openscale/ui";
+import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   AlertTriangle,
@@ -170,6 +167,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const [loadError, setLoadError] = useState<string | null>(null);
   const [formatSearch, setFormatSearch] = useState("");
 
+  const transport = useOpenScaleTransport();
   const [label, setLabel] = useState<LabelFormatModel>(() => createBlankLabelFormat(98, 59));
   const [heightMm, setHeightMm] = useState<number>(40);
   const [profileId, setProfileId] = useState<ScaleCapabilityId>("avery_berkel_xs");
@@ -254,17 +252,17 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const localFormatsQuery = useQuery({
     queryKey: ["label_formats", "avery_berkel_xs"],
-    queryFn: () => invoke<LabelFormat[]>("list_label_formats", { family: "avery_berkel_xs" }),
+    queryFn: () => transport.listLabelFormats?.("avery_berkel_xs") ?? Promise.resolve([]),
   });
 
   const barcodeFormatsQuery = useQuery({
     queryKey: ["barcode_formats", "avery_berkel_xs"],
-    queryFn: () => invoke<BarcodeFormat[]>("list_barcode_formats", { family: "avery_berkel_xs" }),
+    queryFn: () => transport.listBarcodeFormats?.("avery_berkel_xs") ?? Promise.resolve([]),
   });
 
   const storedTextsQuery = useQuery({
     queryKey: ["stored_texts"],
-    queryFn: () => invoke<StoredText[]>("list_stored_texts"),
+    queryFn: () => transport.listStoredTexts?.() ?? Promise.resolve([]),
   });
 
   const barcodeFormats = barcodeFormatsQuery.data ?? [];
@@ -316,18 +314,13 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         const nextDomainMap: Record<number, LabelFormat> = {};
 
         if (selectedScale) {
-          const domainFormats = await invoke<LabelFormat[]>("scale_list_label_formats", {
-            scaleId: selectedScale.id,
-          });
+          const domainFormats = (await transport.scaleListLabelFormats?.(selectedScale.id)) ?? [];
           for (const df of domainFormats) {
             nextDomainMap[df.pfid] = df;
           }
           models = domainFormats.map(labelFormatToModel).sort((a, b) => a.pfid - b.pfid);
         } else {
-          const records = await invoke<LabelFormatModel[]>("xs_list_label_formats", {
-            host: manualHost,
-            port: null,
-          });
+          const records = (await transport.xsListLabelFormats?.(manualHost, null)) ?? [];
           models = [...records].sort((a, b) => a.pfid - b.pfid);
         }
 
@@ -365,7 +358,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
         }
       }
     },
-    [activeTargetLabel, manualHost, onStatus, selectFormatIntoEditor, selectedScale, t],
+    [activeTargetLabel, manualHost, onStatus, selectFormatIntoEditor, selectedScale, t, transport],
   );
 
   // Automatically read existing formats from the selected registered scale on mount / scale switch
@@ -744,11 +737,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const handleLoadSinglePfid = async () => {
     try {
-      const rec = await invoke<LabelFormatModel>("xs_read_label_format", {
-        host: activeHost,
-        port: selectedScale?.data_port ?? null,
-        pfid: label.pfid,
-      });
+      if (!transport.xsReadLabelFormat) {
+        throw new Error("xsReadLabelFormat is not supported by this transport");
+      }
+      const rec = await transport.xsReadLabelFormat(
+        activeHost,
+        label.pfid,
+        selectedScale?.data_port ?? null,
+      );
       selectFormatIntoEditor(rec);
       onStatus(
         t("labels.messages.loadedSinglePfid", {
@@ -779,18 +775,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
           DEFAULT_STORE_ID,
           existingDomain,
         );
-        const saved = await invoke<LabelFormat>("scale_write_label_format", {
-          scaleId: selectedScale.id,
-          fmt: domainPayload,
-        });
+        if (!transport.scaleWriteLabelFormat) {
+          throw new Error("scaleWriteLabelFormat is not supported by this transport");
+        }
+        const saved = await transport.scaleWriteLabelFormat(selectedScale.id, domainPayload);
         setDomainFormatsByPfid((prev) => ({ ...prev, [saved.pfid]: saved }));
         void queryClient.invalidateQueries({ queryKey: ["label_formats"] });
       } else {
-        await invoke("xs_write_label_format", {
-          host: manualHost,
-          port: null,
-          record: label,
-        });
+        await transport.xsWriteLabelFormat?.(manualHost, label, null);
       }
 
       const savedSnapshot = cloneFormatModel(label);
@@ -825,11 +817,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
   const handleTestPrint = async () => {
     try {
-      const res = await invoke<string>("xs_service_action", {
-        host: activeHost,
-        port: selectedScale?.service_port ?? null,
-        action: "print_test",
-      });
+      if (!transport.xsServiceAction) {
+        throw new Error("xsServiceAction is not supported by this transport");
+      }
+      const res = await transport.xsServiceAction(
+        activeHost,
+        "print_test",
+        selectedScale?.service_port ?? null,
+      );
       onStatus(
         res
           ? t("labels.messages.testPrintSentWithResult", { host: activeHost, result: res })

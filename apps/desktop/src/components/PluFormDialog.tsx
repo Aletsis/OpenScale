@@ -1,20 +1,13 @@
 import {
-  type BarcodeFormat,
-  type Department,
-  type LabelFormat,
   type Plu,
   type PluExtended,
   type ProductType,
-  type StoredText,
-  type Tare,
-  type TaxRate,
   calculateMarginBasisPoints,
   calculateSalePriceFromMargin,
   normalizePluExtended,
 } from "@openscale/client";
-import { Button, Dialog } from "@openscale/ui";
+import { Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import { useQuery } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   Apple,
@@ -139,9 +132,12 @@ const CHECKBOX_CLASS =
 
 const CARD_CLASS = "space-y-3 rounded-lg border border-border/80 bg-muted/20 p-3.5";
 
-async function safeInvoke<T>(command: string, fallback: T): Promise<T> {
+async function safeCall<T>(fn: (() => Promise<T>) | undefined, fallback: T): Promise<T> {
+  if (!fn) {
+    return fallback;
+  }
   try {
-    return await invoke<T>(command);
+    return await fn();
   } catch {
     return fallback;
   }
@@ -374,6 +370,7 @@ export function PluFormDialog({
   onSubmit,
 }: PluFormDialogProps) {
   const { t } = useTranslation();
+  const transport = useOpenScaleTransport();
   const [activeTab, setActiveTab] = useState<PluFormTab>("product");
   const [form, setForm] = useState<PluFormState>(() => buildInitialState(editingPlu, existingPlus));
 
@@ -387,32 +384,32 @@ export function PluFormDialog({
   // Master tables for helpful select/datalist hints
   const deptsQuery = useQuery({
     queryKey: ["departments"],
-    queryFn: () => safeInvoke<Department[]>("list_departments", []),
+    queryFn: () => safeCall(() => transport.listDepartments?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
   const taresQuery = useQuery({
     queryKey: ["tares"],
-    queryFn: () => safeInvoke<Tare[]>("list_tares", []),
+    queryFn: () => safeCall(() => transport.listTares?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
   const taxesQuery = useQuery({
     queryKey: ["tax_rates"],
-    queryFn: () => safeInvoke<TaxRate[]>("list_tax_rates", []),
+    queryFn: () => safeCall(() => transport.listTaxRates?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
   const textsQuery = useQuery({
     queryKey: ["stored_texts"],
-    queryFn: () => safeInvoke<StoredText[]>("list_stored_texts", []),
+    queryFn: () => safeCall(() => transport.listStoredTexts?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
   const barcodesQuery = useQuery({
     queryKey: ["barcode_formats"],
-    queryFn: () => safeInvoke<BarcodeFormat[]>("list_barcode_formats", []),
+    queryFn: () => safeCall(() => transport.listBarcodeFormats?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
   const labelsQuery = useQuery({
     queryKey: ["label_formats"],
-    queryFn: () => safeInvoke<LabelFormat[]>("list_label_formats", []),
+    queryFn: () => safeCall(() => transport.listLabelFormats?.() ?? Promise.resolve([]), []),
     enabled: open,
   });
 

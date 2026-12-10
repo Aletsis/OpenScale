@@ -3,12 +3,9 @@ import {
   type ConfigFieldDiff,
   type Department,
   type DepartmentTemplateScope,
-  type MachineParametersWireDto,
-  type NetworkParametersWireDto,
   type Scale,
   type ScaleConfigProfile,
   type ScalePluAuditReport,
-  type ScaleSettings748,
   configSourceBadgeVariant,
   diffBanks748ConfigForAudit,
   diffMachineConfigForAudit,
@@ -17,7 +14,6 @@ import {
   resolveScaleConfig,
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -202,10 +198,10 @@ export function ScaleAuditDialog({
 
       if (isXs && selectedSections.machine) {
         try {
-          const liveM = await invoke<MachineParametersWireDto>("xs_read_machine_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          });
+          if (!transport.xsReadMachineParams) {
+            throw new Error("xsReadMachineParams is not supported by this transport");
+          }
+          const liveM = await transport.xsReadMachineParams(scale.ip_address, scale.data_port);
           entry.machineDiffs = diffMachineConfigForAudit(resolved, liveM);
         } catch (err) {
           entry.machineError = String(err);
@@ -214,10 +210,10 @@ export function ScaleAuditDialog({
 
       if (isXs && selectedSections.network) {
         try {
-          const liveNet = await invoke<NetworkParametersWireDto>("xs_read_network_params", {
-            host: scale.ip_address,
-            port: scale.data_port,
-          });
+          if (!transport.xsReadNetworkParams) {
+            throw new Error("xsReadNetworkParams is not supported by this transport");
+          }
+          const liveNet = await transport.xsReadNetworkParams(scale.ip_address, scale.data_port);
           entry.networkDiffs = diffNetworkConfigForAudit(resolved, liveNet);
         } catch (err) {
           entry.networkError = String(err);
@@ -226,10 +222,13 @@ export function ScaleAuditDialog({
 
       if (isXs && selectedSections.banks) {
         try {
-          const liveBanks = await invoke<ScaleSettings748>("xs_service_read_settings", {
-            host: scale.ip_address,
-            port: scale.service_port,
-          });
+          if (!transport.xsServiceReadSettings) {
+            throw new Error("xsServiceReadSettings is not supported by this transport");
+          }
+          const liveBanks = await transport.xsServiceReadSettings(
+            scale.ip_address,
+            scale.service_port,
+          );
           entry.banksDiffs = diffBanks748ConfigForAudit(resolved, liveBanks);
         } catch (err) {
           entry.banksError = String(err);

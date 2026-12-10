@@ -1,33 +1,12 @@
-import type { Scale } from "@openscale/client";
-import { Badge, Button, DataTable } from "@openscale/ui";
+import type { LabelFieldModel, LabelFormatModel, Scale } from "@openscale/client";
+import { Badge, Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
 import type { ColumnDef } from "@tanstack/react-table";
-import { invoke } from "@tauri-apps/api/core";
 import { Copy, Download, FileCode2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-interface LabelFieldDto {
-  slot: number;
-  field_type: number;
-  orientation: number;
-  style: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  font: string;
-  dsr: number;
-}
-
-interface LabelFormatDto {
-  pfid: number;
-  orientation: number;
-  active: boolean;
-  width_hundredths_mm: number;
-  name: string;
-  fields: LabelFieldDto[];
-  raw: number[];
-}
+type LabelFieldDto = LabelFieldModel;
+type LabelFormatDto = LabelFormatModel;
 
 interface LabelFormatsViewProps {
   scales: Scale[];
@@ -36,6 +15,7 @@ interface LabelFormatsViewProps {
 
 export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
   const { t } = useTranslation();
+  const transport = useOpenScaleTransport();
   const xsScales = scales.filter((s) => s.family === "avery_berkel_xs");
   const [host, setHost] = useState<string>(xsScales[0]?.ip_address ?? "192.168.9.113");
   const [pfid, setPfid] = useState("1");
@@ -45,11 +25,10 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
 
   const handleRead = async () => {
     try {
-      const rec = await invoke<LabelFormatDto>("xs_read_label_format", {
-        host,
-        port: null,
-        pfid: Number.parseInt(pfid, 10) || 0,
-      });
+      if (!transport.xsReadLabelFormat) {
+        throw new Error("xsReadLabelFormat is not supported by this transport");
+      }
+      const rec = await transport.xsReadLabelFormat(host, Number.parseInt(pfid, 10) || 0, null);
       setLabel(rec);
       onStatus(t("labels.rawInspector.readDone", { pfid: rec.pfid, count: rec.fields.length }));
     } catch (err) {
@@ -62,15 +41,14 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
       return;
     }
     try {
+      if (!transport.xsWriteLabelFormat) {
+        throw new Error("xsWriteLabelFormat is not supported by this transport");
+      }
       const cloned: LabelFormatDto = {
         ...label,
         pfid: Number.parseInt(targetPfid, 10) || label.pfid,
       };
-      await invoke("xs_write_label_format", {
-        host: targetHost,
-        port: null,
-        record: cloned,
-      });
+      await transport.xsWriteLabelFormat(targetHost, cloned, null);
       onStatus(
         t("labels.rawInspector.clonedDone", {
           from: label.pfid,

@@ -1,3 +1,5 @@
+export const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
+
 export type ScaleFamily = "avery_berkel_xs" | "avery_berkel_xti";
 
 export type ScaleStatus = "unknown" | "online" | "offline" | "syncing" | "error";
@@ -762,4 +764,44 @@ export type XtiRebootType = "warm" | "cold" | "extended";
 export interface XtiOperatorRoleDto {
   role_id: number;
   description: string;
+}
+
+// --- Service Port & Application Diagnostics DTOs ---
+
+export interface ServiceWeightReading {
+  raw: string;
+  weight_display: string;
+  status: string;
+}
+
+export interface LcdFrameDto {
+  width: number;
+  height: number;
+  bitmap: number[];
+  captured_at: string;
+}
+
+export interface LogFileEntryDto {
+  name: string;
+  channel: string;
+  path: string;
+  size_bytes: number;
+  modified_at: string | null;
+  is_current: boolean;
+}
+
+export interface LogInfoDto {
+  log_dir: string;
+  current_log_file: string;
+  current_size_bytes: number;
+  channels?: string[];
+  files: LogFileEntryDto[];
+}
+
+export interface LogReadResultDto {
+  file_name: string;
+  file_path: string;
+  total_lines: number;
+  returned_lines: number;
+  content: string;
 }

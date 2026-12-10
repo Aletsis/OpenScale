@@ -14,7 +14,6 @@ import {
   validateKeyboardDesign,
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   Building2,
@@ -186,12 +185,10 @@ export function SendKeyboardDialog({
     setReport(null);
     try {
       const payload = buildKeyboardDeployPayload(design, { includeUnassigned });
-      const res = transport.deployKeyboardDesign
-        ? await transport.deployKeyboardDesign(activeTarget, payload)
-        : await invoke<KeyboardDeployReport>("deploy_keyboard_design", {
-            target: activeTarget,
-            payload,
-          });
+      if (!transport.deployKeyboardDesign) {
+        throw new Error("deployKeyboardDesign is not supported by this transport");
+      }
+      const res = await transport.deployKeyboardDesign(activeTarget, payload);
       setReport(res);
       onStatus(
         t("keyboards.sendDialog.resultSummary", {
