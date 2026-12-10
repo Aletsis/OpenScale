@@ -6,14 +6,18 @@ import {
   exportSalesReportToXlsxBuffer,
   serializeSalesReportToCsv,
 } from "@openscale/client";
-import { Badge, Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
+import { useTranslation } from "@openscale/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BarChart3, Download, Printer } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 
-interface SalesReportsViewProps {
+import { Badge } from "../components/badge.js";
+import { Button } from "../components/button.js";
+import { DataTable } from "../components/data-table.js";
+import { useOpenScaleTransport } from "../providers/OpenScaleProvider.js";
+
+export interface SalesReportsViewProps {
   scales: Scale[];
   onStatus: (msg: string) => void;
 }

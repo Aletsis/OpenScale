@@ -5,3 +5,6 @@ export * from "./components/data-table.js";
 export * from "./components/dialog.js";
 export * from "./components/toast.js";
 export * from "./providers/OpenScaleProvider.js";
+export * from "./views/LabelFormatsView.js";
+export * from "./views/MasterTablesView.js";
+export * from "./views/SalesReportsView.js";

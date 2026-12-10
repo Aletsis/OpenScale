@@ -25,7 +25,9 @@ import {
   Button,
   ConfirmDialog,
   DataTable,
-  Dialog,
+  LabelFormatsView,
+  MasterTablesView,
+  SalesReportsView,
   useOpenScaleTransport,
   useToast,
 } from "@openscale/ui";
@@ -36,22 +38,12 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUpCircle,
-  BarChart3,
-  Barcode,
   Building2,
   Check,
   ClipboardCheck,
   Database,
-  DollarSign,
   Download,
-  FileCode2,
-  Globe,
-  History,
-  Keyboard,
   Layers,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Percent,
   Plus,
@@ -61,119 +53,46 @@ import {
   Search,
   Send,
   Settings,
-  Sun,
   Trash2,
   Upload,
-  Users,
   Wifi,
   WifiOff,
-  Wrench,
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import desktopPackage from "../package.json";
+import {
+  DISMISSED_RELEASE_STORAGE_KEY,
+  MAX_SYNC_HISTORY,
+  RELEASE_CHECK_STALE_MS,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
+  type SyncHistoryEntry,
+  type Tab,
+  isScaleRegistered,
+  loadSyncHistory,
+  saveSyncHistory,
+  triggerBlobDownload,
+} from "./app-helpers.js";
+import { AppSidebar } from "./components/AppSidebar.js";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
+import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
 import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
-import { LabelFormatsView } from "./components/LabelFormatsView.js";
-import { MasterTablesView } from "./components/MasterTablesView.js";
 import { OperatorsView } from "./components/OperatorsView.js";
 import { PluFormDialog } from "./components/PluFormDialog.js";
 import { PriceChangeView } from "./components/PriceChangeView.js";
 import { ReleaseUpdateDialog } from "./components/ReleaseUpdateDialog.js";
-import { SalesReportsView } from "./components/SalesReportsView.js";
 import { ScaleAuditDialog } from "./components/ScaleAuditDialog.js";
 import { ScaleEditDialog } from "./components/ScaleEditDialog.js";
 import { ScaleImportDialog } from "./components/ScaleImportDialog.js";
 import { ScaleIndividualConfigDialog } from "./components/ScaleIndividualConfigDialog.js";
 import { ScaleSettingsView } from "./components/ScaleSettingsView.js";
 import { ServiceConsoleView } from "./components/ServiceConsoleView.js";
-
-type Tab =
-  | "scales"
-  | "catalog"
-  | "priceChange"
-  | "operators"
-  | "masterTables"
-  | "reports"
-  | "service"
-  | "labels"
-  | "keyboards"
-  | "barcodes"
-  | "settings"
-  | "sync";
-
-interface SyncHistoryEntry {
-  id: string;
-  timestamp: string;
-  operation: "delta" | "full" | "import" | "discover" | "connection";
-  target: string;
-  status: "success" | "warning" | "error";
-  details: string;
-}
-
-const SYNC_HISTORY_STORAGE_KEY = "openscale.syncHistory";
-const DISMISSED_RELEASE_STORAGE_KEY = "openscale.dismissedReleaseVersion";
-const SIDEBAR_COLLAPSED_STORAGE_KEY = "openscale.sidebarCollapsed";
-const RELEASE_CHECK_STALE_MS = 6 * 60 * 60 * 1000;
-const MAX_SYNC_HISTORY = 50;
-
-const INPUT_CLASS =
-  "w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
-
-function triggerBlobDownload(data: BlobPart, filename: string, mimeType: string) {
-  const blob = new Blob([data], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-function isScaleRegistered(candidate: DiscoveredScale, registered: Scale[]): boolean {
-  return registered.some((scale) => {
-    if (scale.ip_address === candidate.ip_address && scale.data_port === candidate.data_port) {
-      return true;
-    }
-    if (
-      candidate.serial_number &&
-      scale.serial_number &&
-      candidate.serial_number === scale.serial_number
-    ) {
-      return true;
-    }
-    if (candidate.mac_address && scale.mac_address && candidate.mac_address === scale.mac_address) {
-      return true;
-    }
-    return false;
-  });
-}
-
-function loadSyncHistory(): SyncHistoryEntry[] {
-  try {
-    const raw = window.localStorage.getItem(SYNC_HISTORY_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SyncHistoryEntry[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveSyncHistory(entries: SyncHistoryEntry[]) {
-  try {
-    window.localStorage.setItem(SYNC_HISTORY_STORAGE_KEY, JSON.stringify(entries));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
+import { SyncHistoryView } from "./components/SyncHistoryView.js";
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -1802,314 +1721,26 @@ export function App() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
-      <aside
-        className={`flex h-full shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 ${
-          sidebarCollapsed ? "w-16 px-2 py-4" : "w-56 p-4 xl:w-64"
-        }`}
-      >
-        <div
-          className={`mb-5 flex items-center ${
-            sidebarCollapsed ? "flex-col gap-2" : "justify-between gap-2 px-1"
-          }`}
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-              <ScaleIcon className="h-5 w-5" />
-            </div>
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <h1 className="text-base font-bold tracking-tight leading-tight">
-                  {t("app.name")}
-                </h1>
-                <p className="truncate text-[11px] text-muted-foreground" title={t("app.tagline")}>
-                  {t("app.tagline")}
-                </p>
-              </div>
-            )}
-          </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
-            title={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
-          <Button
-            variant={activeTab === "scales" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "relative justify-center px-0" : "justify-between"}
-            onClick={() => setActiveTab("scales")}
-            title={sidebarCollapsed ? `${t("nav.scales")} (${scales.length})` : undefined}
-            aria-label={t("nav.scales")}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <ScaleIcon className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed && <span className="truncate">{t("nav.scales")}</span>}
-            </span>
-            {sidebarCollapsed ? (
-              offlineScalesCount > 0 && (
-                <span
-                  className="absolute top-1.5 right-1.5 inline-flex h-2 w-2 rounded-full bg-destructive"
-                  title={`${offlineScalesCount} ${t("scales.stats.offline").toLowerCase()}`}
-                />
-              )
-            ) : (
-              <span className="flex shrink-0 items-center gap-1.5">
-                {offlineScalesCount > 0 && (
-                  <span
-                    className="inline-flex h-2 w-2 rounded-full bg-destructive"
-                    title={`${offlineScalesCount} ${t("scales.stats.offline").toLowerCase()}`}
-                  />
-                )}
-                <span
-                  className={
-                    activeTab === "scales"
-                      ? "rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                      : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-                  }
-                >
-                  {scales.length}
-                </span>
-              </span>
-            )}
-          </Button>
-          <Button
-            variant={activeTab === "catalog" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-between"}
-            onClick={() => setActiveTab("catalog")}
-            title={sidebarCollapsed ? `${t("nav.catalog")} (${allPlus.length})` : undefined}
-            aria-label={t("nav.catalog")}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Database className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed && <span className="truncate">{t("nav.catalog")}</span>}
-            </span>
-            {!sidebarCollapsed && (
-              <span
-                className={
-                  activeTab === "catalog"
-                    ? "shrink-0 rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                    : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-                }
-              >
-                {allPlus.length}
-              </span>
-            )}
-          </Button>
-          <Button
-            variant={activeTab === "priceChange" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("priceChange")}
-            title={sidebarCollapsed ? t("nav.priceChange") : undefined}
-            aria-label={t("nav.priceChange")}
-          >
-            <DollarSign className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.priceChange")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "sync" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "relative justify-center px-0" : "justify-between"}
-            onClick={() => setActiveTab("sync")}
-            title={
-              sidebarCollapsed
-                ? `${t("nav.sync")} (${pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length})`
-                : undefined
-            }
-            aria-label={t("nav.sync")}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <History className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed && <span className="truncate">{t("nav.sync")}</span>}
-            </span>
-            {sidebarCollapsed ? (
-              pendingSyncItems.length > 0 && (
-                <span className="absolute top-1.5 right-1.5 inline-flex h-2 w-2 rounded-full bg-amber-500" />
-              )
-            ) : (
-              <span
-                className={
-                  pendingSyncItems.length > 0
-                    ? "shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-600 tabular-nums dark:text-amber-400"
-                    : activeTab === "sync"
-                      ? "shrink-0 rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                      : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums"
-                }
-                title={
-                  pendingSyncItems.length > 0
-                    ? `${pendingSyncItems.length} envío(s) pendiente(s) o rechazado(s)`
-                    : undefined
-                }
-              >
-                {pendingSyncItems.length > 0 ? `${pendingSyncItems.length}!` : syncHistory.length}
-              </span>
-            )}
-          </Button>
-          <Button
-            variant={activeTab === "operators" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("operators")}
-            title={sidebarCollapsed ? t("nav.operators") : undefined}
-            aria-label={t("nav.operators")}
-          >
-            <Users className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.operators")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "masterTables" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("masterTables")}
-            title={sidebarCollapsed ? t("nav.masterTables") : undefined}
-            aria-label={t("nav.masterTables")}
-          >
-            <Layers className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.masterTables")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "reports" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("reports")}
-            title={sidebarCollapsed ? t("nav.reports") : undefined}
-            aria-label={t("nav.reports")}
-          >
-            <BarChart3 className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.reports")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "service" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("service")}
-            title={sidebarCollapsed ? t("nav.service") : undefined}
-            aria-label={t("nav.service")}
-          >
-            <Wrench className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.service")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "barcodes" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("barcodes")}
-            title={sidebarCollapsed ? t("nav.barcodes") : undefined}
-            aria-label={t("nav.barcodes")}
-          >
-            <Barcode className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.barcodes")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "labels" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("labels")}
-            title={sidebarCollapsed ? t("nav.labels") : undefined}
-            aria-label={t("nav.labels")}
-          >
-            <FileCode2 className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.labels")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "keyboards" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("keyboards")}
-            title={sidebarCollapsed ? t("nav.keyboards") : undefined}
-            aria-label={t("nav.keyboards")}
-          >
-            <Keyboard className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.keyboards")}</span>}
-          </Button>
-          <Button
-            variant={activeTab === "settings" ? "default" : "ghost"}
-            className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
-            onClick={() => setActiveTab("settings")}
-            title={sidebarCollapsed ? t("nav.settings") : undefined}
-            aria-label={t("nav.settings")}
-          >
-            <Settings className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">{t("nav.settings")}</span>}
-          </Button>
-        </nav>
-
-        <div className="mt-auto space-y-2 border-t border-border pt-3">
-          {!sidebarCollapsed && (
-            <div className="flex items-center justify-between gap-2 px-1">
-              <span className="font-mono text-[11px] text-muted-foreground">
-                v{currentAppVersion}
-              </span>
-              {hasUpdateAvailable && releaseCheck ? (
-                <Button
-                  size="sm"
-                  variant="default"
-                  className="h-6 gap-1 px-2 text-[11px]"
-                  onClick={() => setShowReleaseDialog(true)}
-                  title={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
-                >
-                  <ArrowUpCircle className="h-3 w-3" />
-                  {t("updates.availableShort", { version: releaseCheck.latestVersion })}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
-                  onClick={() => void handleManualReleaseCheck()}
-                  disabled={latestReleaseQuery.isFetching}
-                  title={t("updates.checkNow")}
-                  aria-label={t("updates.checkNow")}
-                >
-                  <RefreshCw
-                    className={`h-3 w-3 ${latestReleaseQuery.isFetching ? "animate-spin" : ""}`}
-                  />
-                </Button>
-              )}
-            </div>
-          )}
-          <div
-            className={
-              sidebarCollapsed ? "flex flex-col items-center gap-1.5" : "flex items-center gap-2"
-            }
-          >
-            {sidebarCollapsed && hasUpdateAvailable && releaseCheck && (
-              <Button
-                size="sm"
-                variant="default"
-                className="h-8 w-8 p-0"
-                onClick={() => setShowReleaseDialog(true)}
-                title={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
-                aria-label={t("updates.bannerTitle", { latest: releaseCheck.latestVersion })}
-              >
-                <ArrowUpCircle className="h-4 w-4" />
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              className={sidebarCollapsed ? "h-8 w-8 p-0" : "flex-1"}
-              onClick={toggleLanguage}
-              title={`${t("common.language")}: ${i18n.language.toUpperCase()}`}
-              aria-label={t("common.language")}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {!sidebarCollapsed && i18n.language.toUpperCase()}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className={sidebarCollapsed ? "h-8 w-8 p-0" : undefined}
-              onClick={toggleTheme}
-              aria-label={darkMode ? t("common.lightMode") : t("common.darkMode")}
-              title={darkMode ? t("common.lightMode") : t("common.darkMode")}
-            >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-          </div>
-        </div>
-      </aside>
+      <AppSidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebar}
+        scalesCount={scales.length}
+        offlineScalesCount={offlineScalesCount}
+        plusCount={allPlus.length}
+        pendingSyncCount={pendingSyncItems.length}
+        syncHistoryCount={syncHistory.length}
+        currentAppVersion={currentAppVersion}
+        hasUpdateAvailable={hasUpdateAvailable}
+        releaseCheck={releaseCheck}
+        isCheckingRelease={latestReleaseQuery.isFetching}
+        onOpenReleaseDialog={() => setShowReleaseDialog(true)}
+        onManualReleaseCheck={() => void handleManualReleaseCheck()}
+        darkMode={darkMode}
+        onToggleTheme={toggleTheme}
+        onToggleLanguage={toggleLanguage}
+      />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 lg:p-6 xl:px-8">
         <div
@@ -2751,130 +2382,19 @@ export function App() {
           )}
 
           {activeTab === "sync" && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-semibold tracking-tight">{t("syncHistory.title")}</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {t("syncHistory.subtitle")}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={clearHistory}
-                  disabled={syncHistory.length === 0}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("syncHistory.clear")}
-                </Button>
-              </div>
-
-              {pendingSyncItems.length > 0 && (
-                <div className="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold">
-                        Cola de envíos pendientes y rechazos ({pendingSyncItems.length})
-                      </h3>
-                      <p className="text-xs text-muted-foreground">
-                        Los fallos de red se reintentan automáticamente cuando la báscula vuelve a
-                        estar en línea. Los rechazos de protocolo requieren revisión manual.
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={retryScalePendingMutation.isPending}
-                      onClick={() => {
-                        const uniqueScales = Array.from(
-                          new Set(pendingSyncItems.map((i) => i.scale_id)),
-                        );
-                        for (const sid of uniqueScales) {
-                          retryScalePendingMutation.mutate({
-                            scaleId: sid,
-                            includeRejected: true,
-                          });
-                        }
-                      }}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Reintentar todo
-                    </Button>
-                  </div>
-
-                  <div className="min-h-[14rem] max-h-[40vh] divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
-                    {pendingSyncItems.map((item) => {
-                      const isRejected = item.status === "rejected" || !item.retryable;
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium">{getScaleLabel(item.scale_id)}</span>
-                              <Badge variant="default" className="font-mono text-[10px]">
-                                {item.entity_type.toUpperCase()} {item.entity_key} ({item.action})
-                              </Badge>
-                              <Badge variant={isRejected ? "danger" : "warning"}>
-                                {isRejected
-                                  ? "Rechazado por báscula"
-                                  : "Pendiente (auto-reintento al reconectar)"}
-                              </Badge>
-                              {item.retry_count > 0 && (
-                                <span className="text-[11px] text-muted-foreground">
-                                  {item.retry_count} reintento(s)
-                                </span>
-                              )}
-                            </div>
-                            {item.error_message && (
-                              <p className="truncate text-[11px] text-destructive">
-                                {item.error_message}
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={retryScalePendingMutation.isPending}
-                              onClick={() =>
-                                retryScalePendingMutation.mutate({
-                                  scaleId: item.scale_id,
-                                  includeRejected: true,
-                                })
-                              }
-                            >
-                              <RefreshCw className="h-3 w-3" />
-                              Reintentar
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={dismissPendingMutation.isPending}
-                              onClick={() => dismissPendingMutation.mutate(item.id)}
-                              title="Descartar de la cola"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <DataTable
-                columns={syncHistoryColumns}
-                data={syncHistory}
-                emptyMessage={t("common.noData")}
-                emptyDescription={t("syncHistory.emptyHint")}
-                emptyIcon={<History className="h-8 w-8" />}
-                sortable
-              />
-            </>
+            <SyncHistoryView
+              syncHistory={syncHistory}
+              syncHistoryColumns={syncHistoryColumns}
+              pendingSyncItems={pendingSyncItems}
+              isRetrying={retryScalePendingMutation.isPending}
+              isDismissing={dismissPendingMutation.isPending}
+              getScaleLabel={getScaleLabel}
+              onClearHistory={clearHistory}
+              onRetryScale={(scaleId, includeRejected) =>
+                retryScalePendingMutation.mutate({ scaleId, includeRejected })
+              }
+              onDismissItem={(itemId) => dismissPendingMutation.mutate(itemId)}
+            />
           )}
         </div>
       </main>
@@ -2994,62 +2514,17 @@ export function App() {
         onSubmit={handleSavePlu}
       />
 
-      <Dialog
+      <BulkPriceAdjustDialog
         open={showBulk}
+        filteredCount={filteredPlus.length}
+        bulkMode={bulkMode}
+        bulkValue={bulkValue}
+        isApplying={isApplyingBulk}
+        onChangeMode={setBulkMode}
+        onChangeValue={setBulkValue}
         onClose={() => setShowBulk(false)}
-        title={t("catalog.bulkPrice")}
-        description={t("catalog.bulkDescription", { count: filteredPlus.length })}
-        size="sm"
-        closeLabel={t("common.close")}
-        footer={
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setShowBulk(false)}
-              disabled={isApplyingBulk}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button size="sm" type="submit" form="bulk-price-form" disabled={isApplyingBulk}>
-              {t("common.apply")}
-            </Button>
-          </>
-        }
-      >
-        <form
-          id="bulk-price-form"
-          onSubmit={(ev) => void handleBulkPriceApply(ev)}
-          className="grid grid-cols-1 gap-3.5 text-sm sm:grid-cols-2"
-        >
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted-foreground">
-              {t("catalog.columns.productType")}
-            </span>
-            <select
-              value={bulkMode}
-              onChange={(ev) => setBulkMode(ev.target.value as "percent" | "fixed_cents")}
-              className={INPUT_CLASS}
-            >
-              <option value="percent">{t("catalog.bulkModePercent")}</option>
-              <option value="fixed_cents">{t("catalog.bulkModeFixed")}</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted-foreground">
-              {t("catalog.bulkValueLabel")}
-            </span>
-            <input
-              type="number"
-              step="0.5"
-              required
-              value={bulkValue}
-              onChange={(ev) => setBulkValue(ev.target.value)}
-              className={INPUT_CLASS}
-            />
-          </label>
-        </form>
-      </Dialog>
+        onSubmit={(ev) => void handleBulkPriceApply(ev)}
+      />
 
       <ConfirmDialog
         open={pendingDeletePlu !== null}

@@ -1,14 +1,18 @@
 import type { LabelFieldModel, LabelFormatModel, Scale } from "@openscale/client";
-import { Badge, Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
+import { useTranslation } from "@openscale/i18n";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Copy, Download, FileCode2 } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+
+import { Badge } from "../components/badge.js";
+import { Button } from "../components/button.js";
+import { DataTable } from "../components/data-table.js";
+import { useOpenScaleTransport } from "../providers/OpenScaleProvider.js";
 
 type LabelFieldDto = LabelFieldModel;
 type LabelFormatDto = LabelFormatModel;
 
-interface LabelFormatsViewProps {
+export interface LabelFormatsViewProps {
   scales: Scale[];
   onStatus: (msg: string) => void;
 }

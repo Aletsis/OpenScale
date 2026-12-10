@@ -7,16 +7,19 @@ import {
   type Tare,
   type TaxRate,
 } from "@openscale/client";
-import { Button, DataTable, useOpenScaleTransport } from "@openscale/ui";
+import { useTranslation } from "@openscale/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+
+import { Button } from "../components/button.js";
+import { DataTable } from "../components/data-table.js";
+import { useOpenScaleTransport } from "../providers/OpenScaleProvider.js";
 
 type SubTab = "departments" | "tares" | "taxes" | "texts" | "barcodes";
 
-interface MasterTablesViewProps {
+export interface MasterTablesViewProps {
   scales: Scale[];
   onStatus: (msg: string) => void;
 }

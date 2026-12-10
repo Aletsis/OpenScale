@@ -27,3 +27,4 @@ export function initOpenScaleI18n(defaultLanguage: SupportedLanguage = "en"): I1
 }
 
 export { i18next };
+export { useTranslation } from "react-i18next";
