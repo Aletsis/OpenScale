@@ -138,16 +138,13 @@ impl Database {
     pub async fn run_migrations(&self) -> Result<(), StorageError> {
         tracing::debug!("Running SQLite database migrations");
         self.reconcile_legacy_doc_migration_checksums().await?;
-        MIGRATOR
-            .run(&self.pool)
-            .await
-            .inspect_err(|err| {
-                tracing::error!(error = %err, "SQLite database migration failed");
-            })?;
+        MIGRATOR.run(&self.pool).await.inspect_err(|err| {
+            tracing::error!(error = %err, "SQLite database migration failed");
+        })?;
         Ok(())
     }
 
-    async fn reconcile_legacy_doc_migration_checksums(&self) -> Result<(), StorageError> {
+    async fn reconcile_legacy_doc_migration_checksums(&self) -> Result<u64, StorageError> {
         let has_migrations_table: Option<i64> = sqlx::query_scalar(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
         )
@@ -155,9 +152,10 @@ impl Database {
         .await?;
 
         if has_migrations_table.is_none() {
-            return Ok(());
+            return Ok(0);
         }
 
+        let mut reconciled = 0u64;
         for (version, legacy_checksum) in LEGACY_DOC_ONLY_MIGRATION_CHECKSUMS {
             let Some(current) = MIGRATOR.iter().find(|m| m.version == *version) else {
                 continue;
@@ -171,15 +169,17 @@ impl Database {
             .execute(&self.pool)
             .await?;
 
-            if result.rows_affected() > 0 {
-                tracing::info!(
-                    version = *version,
-                    "Reconciled legacy comment-only SQLx migration checksum"
-                );
+            if result.rows_affected() == 0 {
+                continue;
             }
+            reconciled += result.rows_affected();
+            tracing::info!(
+                version = *version,
+                "Reconciled legacy comment-only SQLx migration checksum"
+            );
         }
 
-        Ok(())
+        Ok(reconciled)
     }
 
     /// Devuelve el pool SQLite compartido por los repositorios.
@@ -254,5 +254,33 @@ mod tests {
             err,
             StorageError::Migrate(sqlx::migrate::MigrateError::VersionMismatch(1))
         ));
+    }
+
+    #[tokio::test]
+    /// Comprueba que la reconciliación devuelve el conteo exacto de checksums actualizados.
+    async fn reconcile_reports_updated_legacy_checksum_count() {
+        let db = Database::connect_in_memory().await.unwrap();
+        assert_eq!(
+            db.reconcile_legacy_doc_migration_checksums().await.unwrap(),
+            0
+        );
+
+        for (version, legacy_checksum) in LEGACY_DOC_ONLY_MIGRATION_CHECKSUMS {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(legacy_checksum.as_slice())
+                .bind(*version)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            db.reconcile_legacy_doc_migration_checksums().await.unwrap(),
+            LEGACY_DOC_ONLY_MIGRATION_CHECKSUMS.len() as u64
+        );
+        assert_eq!(
+            db.reconcile_legacy_doc_migration_checksums().await.unwrap(),
+            0
+        );
     }
 }

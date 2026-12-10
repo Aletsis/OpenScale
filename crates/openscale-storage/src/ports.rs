@@ -700,24 +700,24 @@ impl StoragePorts for Database {
 #[cfg(test)]
 mod tests {
     use openscale_domain::types::new_id;
-    use openscale_domain::{Department, SyncMetadata};
+    use openscale_domain::{BranchCatalogMode, Department, PluExtended, ProductType, SyncMetadata};
 
     use super::*;
-    use crate::DEFAULT_LOCAL_STORE_ID;
+    use crate::{DEFAULT_LOCAL_BRANCH_ID, DEFAULT_LOCAL_STORE_ID};
 
     #[tokio::test]
     async fn sqlite_database_satisfies_storage_ports_polymorphically() {
         let db = Database::connect_in_memory().await.expect("in-memory db");
         let ports: Arc<dyn StoragePorts> = Arc::new(db);
 
-        ports
-            .settings()
+        // --- SettingsPort ---
+        let settings = ports.settings();
+        settings
             .set_app_setting("storage.backend", "\"sqlite\"")
             .await
             .expect("set_app_setting via trait");
         assert_eq!(
-            ports
-                .settings()
+            settings
                 .get_app_setting("storage.backend")
                 .await
                 .expect("get_app_setting via trait")
@@ -725,8 +725,65 @@ mod tests {
             Some("\"sqlite\"")
         );
 
-        ports
-            .master_tables()
+        let profile = ScaleConfigProfile {
+            id: new_id(),
+            store_id: DEFAULT_LOCAL_STORE_ID,
+            scope: "global".to_string(),
+            target_id: "global".to_string(),
+            family: "avery_berkel_xs".to_string(),
+            machine_params_json: Some("{}".to_string()),
+            network_params_json: None,
+            printer_params_json: None,
+            banks_748_json: None,
+            overrides_json: "[]".to_string(),
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        settings.upsert_profile(&profile).await.unwrap();
+        let fetched_profile = settings
+            .get_profile(
+                DEFAULT_LOCAL_STORE_ID,
+                "global",
+                "global",
+                "avery_berkel_xs",
+            )
+            .await
+            .unwrap()
+            .expect("profile should exist");
+        assert_eq!(fetched_profile.id, profile.id);
+        assert_eq!(
+            settings
+                .list_profiles(DEFAULT_LOCAL_STORE_ID, Some("avery_berkel_xs"))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            settings
+                .delete_profile(
+                    DEFAULT_LOCAL_STORE_ID,
+                    "global",
+                    "global",
+                    "avery_berkel_xs",
+                )
+                .await
+                .unwrap()
+        );
+        assert!(
+            !settings
+                .delete_profile(
+                    DEFAULT_LOCAL_STORE_ID,
+                    "global",
+                    "global",
+                    "avery_berkel_xs",
+                )
+                .await
+                .unwrap()
+        );
+
+        // --- MasterTablesPort ---
+        let master = ports.master_tables();
+        master
             .upsert_department(&Department {
                 id: new_id(),
                 did: 7,
@@ -734,17 +791,143 @@ mod tests {
                 meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
             })
             .await
-            .expect("upsert_department via trait");
-        let depts = ports
-            .master_tables()
-            .list_departments(DEFAULT_LOCAL_STORE_ID)
-            .await
-            .expect("list_departments via trait");
-        assert_eq!(depts.len(), 1);
-        assert_eq!(depts[0].name, "Deli");
+            .unwrap();
+        assert_eq!(
+            master
+                .list_departments(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
 
-        ports
-            .audit()
+        master
+            .upsert_tare(&Tare {
+                id: new_id(),
+                cid: 1,
+                name: "Charola".to_string(),
+                weight_grams: 15,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            master
+                .list_tares(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        master
+            .upsert_tax_rate(&TaxRate {
+                id: new_id(),
+                tax_id: 1,
+                name: "IVA 16%".to_string(),
+                rate_basis_points: 1600,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            master
+                .list_tax_rates(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        master
+            .upsert_stored_text(&StoredText {
+                id: new_id(),
+                category_id: 1,
+                text_id: 1,
+                title: "Header".to_string(),
+                content: "OpenScale".to_string(),
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            master
+                .list_stored_texts(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        master
+            .upsert_barcode_format(&BarcodeFormat {
+                id: new_id(),
+                family: ScaleFamily::AveryBerkelXs,
+                bid: 1,
+                name: "EAN-13".to_string(),
+                definition_json: "{}".to_string(),
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            master
+                .list_barcode_formats(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            master
+                .list_barcode_formats_by_family(
+                    DEFAULT_LOCAL_STORE_ID,
+                    Some(ScaleFamily::AveryBerkelXs),
+                )
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        master
+            .upsert_label_format(&LabelFormat {
+                id: new_id(),
+                family: ScaleFamily::AveryBerkelXs,
+                pfid: 1,
+                name: "Etiqueta 1".to_string(),
+                width_tenths_mm: 580,
+                height_tenths_mm: 400,
+                definition_json: "{}".to_string(),
+                raw_binary: None,
+                raw_xml: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            master
+                .list_label_formats(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            master
+                .list_label_formats_by_family(
+                    DEFAULT_LOCAL_STORE_ID,
+                    Some(ScaleFamily::AveryBerkelXs),
+                )
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // --- AuditPort ---
+        let audit = ports.audit();
+        audit
             .record(&AuditLog {
                 id: new_id(),
                 store_id: DEFAULT_LOCAL_STORE_ID,
@@ -757,13 +940,435 @@ mod tests {
                 created_at: Utc::now(),
             })
             .await
-            .expect("audit record via trait");
-        let logs = ports
-            .audit()
-            .list_recent(DEFAULT_LOCAL_STORE_ID, 5)
-            .await
-            .expect("audit list_recent via trait");
+            .unwrap();
+        let logs = audit.list_recent(DEFAULT_LOCAL_STORE_ID, 5).await.unwrap();
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].actor_name, "port-test");
+    }
+
+    #[tokio::test]
+    async fn storage_ports_cover_branches_operators_plus_scales_sales_and_sync() {
+        let db = Database::connect_in_memory().await.expect("in-memory db");
+        let ports: Arc<dyn StoragePorts> = Arc::new(db);
+
+        // --- BranchPort ---
+        let branches = ports.branches();
+        let branch = Branch {
+            id: new_id(),
+            code: "PORT-B2".to_string(),
+            name: "Sucursal Port".to_string(),
+            address: Some("Calle 1".to_string()),
+            notes: None,
+            catalog_mode: BranchCatalogMode::Selected,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        branches.upsert(&branch).await.unwrap();
+        assert!(
+            branches
+                .list_active(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .iter()
+                .any(|b| b.id == branch.id)
+        );
+        assert_eq!(
+            branches
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, branch.id)
+                .await
+                .unwrap()
+                .expect("branch found")
+                .code,
+            "PORT-B2"
+        );
+
+        let key1 = PluKey::new(1, 101).unwrap();
+        let key2 = PluKey::new(1, 102).unwrap();
+        assert_eq!(
+            branches
+                .set_plu_keys(branch.id, &[key1, key2])
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            branches.list_plu_keys(branch.id).await.unwrap(),
+            vec![key1, key2]
+        );
+
+        let branch_price = BranchPluPrice {
+            branch_id: branch.id,
+            key: key1,
+            price_1: MoneyCents(4500),
+            price_2: MoneyCents(4200),
+            price_3: MoneyCents(0),
+            updated_at: Utc::now(),
+        };
+        branches.upsert_plu_price(&branch_price).await.unwrap();
+        assert_eq!(branches.list_plu_prices(branch.id).await.unwrap().len(), 1);
+        assert_eq!(
+            branches
+                .list_all_plu_prices(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(branches.delete_plu_price(branch.id, key1).await.unwrap());
+        assert!(!branches.delete_plu_price(branch.id, key1).await.unwrap());
+
+        // --- OperatorPort ---
+        let operators = ports.operators();
+        let make_op = |operator_id: u8, name: &str| BranchOperator {
+            id: new_id(),
+            branch_id: DEFAULT_LOCAL_BRANCH_ID,
+            operator_id,
+            payroll_number: format!("P{operator_id}"),
+            name: name.to_string(),
+            pin: "1234".to_string(),
+            security_level: 5,
+            training_mode: false,
+            logged_on: true,
+            key_keyboard_type: None,
+            key_position: None,
+            xti_role_id: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        let op1 = make_op(1, "Op Uno");
+        operators.upsert(&op1).await.unwrap();
+        let batch = vec![make_op(2, "Op Dos"), make_op(3, "Op Tres")];
+        assert_eq!(operators.upsert_batch(&batch).await.unwrap(), 2);
+        assert_eq!(
+            operators
+                .list_by_branch(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            operators
+                .copy_between_branches(DEFAULT_LOCAL_STORE_ID, DEFAULT_LOCAL_BRANCH_ID, branch.id)
+                .await
+                .unwrap(),
+            3
+        );
+        assert!(
+            operators
+                .delete(DEFAULT_LOCAL_STORE_ID, branch.id, 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !operators
+                .delete(DEFAULT_LOCAL_STORE_ID, branch.id, 1)
+                .await
+                .unwrap()
+        );
+
+        assert!(
+            branches
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, branch.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !branches
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, branch.id)
+                .await
+                .unwrap()
+        );
+
+        // --- PluPort ---
+        let plus = ports.plus();
+        let plu = Plu {
+            id: new_id(),
+            key: key1,
+            description: "CARNE MOLIDA".to_string(),
+            button_text: Some("Molida".to_string()),
+            price_1: MoneyCents(15900),
+            price_2: MoneyCents(0),
+            price_3: MoneyCents(0),
+            product_type: ProductType::ByWeight,
+            ean: None,
+            sku: None,
+            group_id: 1,
+            barcode_format_id: 1,
+            label_format_id: 1,
+            tare_id: None,
+            tare_grams: None,
+            date_offset_1: 0,
+            date_print_control_1: 0,
+            date_offset_2: 0,
+            date_print_control_2: 0,
+            tax_rate_id_1: 0,
+            tax_rate_id_2: 0,
+            text_areas: vec![],
+            extended: PluExtended::default(),
+            delta_hash: "hash-1".to_string(),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        plus.upsert(&plu).await.unwrap();
+        assert_eq!(
+            plus.get_by_key(DEFAULT_LOCAL_STORE_ID, key1)
+                .await
+                .unwrap()
+                .expect("plu found")
+                .description,
+            "CARNE MOLIDA"
+        );
+        assert_eq!(
+            plus.list_active(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            plus.soft_delete(DEFAULT_LOCAL_STORE_ID, key1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !plus
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, key1)
+                .await
+                .unwrap()
+        );
+
+        // --- ScalePort ---
+        let scales = ports.scales();
+        let scale = Scale {
+            id: new_id(),
+            branch_id: Some(DEFAULT_LOCAL_BRANCH_ID),
+            department_id: None,
+            group_id: None,
+            name: "Báscula Port".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            ip_address: "192.168.10.20".to_string(),
+            data_port: 3001,
+            service_port: Some(28822),
+            serial_number: None,
+            model: Some("XS200".to_string()),
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Offline,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        scales.upsert(&scale).await.unwrap();
+        assert_eq!(
+            scales
+                .list_active(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            scales
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, scale.id)
+                .await
+                .unwrap()
+                .expect("scale found")
+                .name,
+            "Báscula Port"
+        );
+        assert!(
+            scales
+                .update_status(
+                    DEFAULT_LOCAL_STORE_ID,
+                    scale.id,
+                    ScaleStatus::Online,
+                    Some(Utc::now()),
+                )
+                .await
+                .unwrap()
+        );
+        assert!(
+            !scales
+                .update_status(DEFAULT_LOCAL_STORE_ID, new_id(), ScaleStatus::Online, None,)
+                .await
+                .unwrap()
+        );
+
+        // --- SalesSnapshotPort ---
+        let sales = ports.sales();
+        sales
+            .insert(&SalesSnapshot {
+                id: new_id(),
+                scale_id: scale.id,
+                period: 1,
+                captured_at: Utc::now(),
+                payload_json: "{\"total\":100}".to_string(),
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            sales
+                .list_recent(DEFAULT_LOCAL_STORE_ID, Some(scale.id), 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // --- SyncJobPort ---
+        let sync_jobs = ports.sync_jobs();
+        let now = Utc::now().to_rfc3339();
+        let job = SyncJobRecord {
+            id: new_id(),
+            store_id: DEFAULT_LOCAL_STORE_ID,
+            mode: "delta".to_string(),
+            status: "running".to_string(),
+            total_items: 2,
+            processed_items: 0,
+            failed_items: 0,
+            started_at: Some(now.clone()),
+            finished_at: None,
+            created_at: now.clone(),
+        };
+        sync_jobs.create_job(&job).await.unwrap();
+        sync_jobs
+            .finish_job(job.id, "completed_with_errors", 2, 0, 2)
+            .await
+            .unwrap();
+        let jobs = sync_jobs
+            .list_recent_jobs(DEFAULT_LOCAL_STORE_ID, 5)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].status, "completed_with_errors");
+
+        let item1 = SyncJobItemRecord {
+            id: new_id(),
+            job_id: job.id,
+            scale_id: scale.id,
+            entity_type: "plu".to_string(),
+            entity_key: "1:101".to_string(),
+            action: "upsert".to_string(),
+            status: "failed_retryable".to_string(),
+            error_message: Some("timeout".to_string()),
+            error_kind: Some("network".to_string()),
+            retryable: true,
+            retry_count: 0,
+            updated_at: now.clone(),
+        };
+        let item2 = SyncJobItemRecord {
+            id: new_id(),
+            entity_key: "1:101".to_string(),
+            ..item1.clone()
+        };
+        let item3 = SyncJobItemRecord {
+            id: new_id(),
+            entity_key: "1:102".to_string(),
+            ..item1.clone()
+        };
+        sync_jobs.record_item(&item1).await.unwrap();
+        sync_jobs.record_item(&item2).await.unwrap();
+        sync_jobs.record_item(&item3).await.unwrap();
+        assert_eq!(
+            sync_jobs
+                .list_pending_items(DEFAULT_LOCAL_STORE_ID, Some(scale.id))
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            sync_jobs
+                .list_retryable_items_for_scale(scale.id, false)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        sync_jobs
+            .update_item_retry_result(
+                item3.id,
+                "failed_retryable",
+                Some("still offline"),
+                Some("network"),
+                true,
+            )
+            .await
+            .unwrap();
+        let pending_after_retry = sync_jobs
+            .list_pending_items(DEFAULT_LOCAL_STORE_ID, Some(scale.id))
+            .await
+            .unwrap();
+        assert_eq!(
+            pending_after_retry
+                .iter()
+                .find(|i| i.id == item3.id)
+                .unwrap()
+                .retry_count,
+            1
+        );
+        assert_eq!(
+            sync_jobs
+                .mark_scale_entity_resolved(scale.id, "plu", "1:101")
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            sync_jobs
+                .mark_scale_entity_resolved(scale.id, "plu", "1:101")
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(sync_jobs.dismiss_item(item3.id).await.unwrap());
+        assert!(!sync_jobs.dismiss_item(item3.id).await.unwrap());
+
+        // --- ScaleSyncStatePort ---
+        let sync_state = ports.sync_state();
+        sync_state
+            .upsert_plu_checksum(
+                scale.id,
+                key1,
+                "abc123",
+                Some((MoneyCents(100), MoneyCents(0), MoneyCents(0))),
+                &now,
+            )
+            .await
+            .unwrap();
+        let checksums = sync_state.load_plu_checksums(scale.id).await.unwrap();
+        assert_eq!(checksums.get(&key1).map(String::as_str), Some("abc123"));
+        assert_eq!(
+            sync_state
+                .list_scale_plu_sync_states(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        sync_state
+            .delete_plu_checksum(scale.id, key1)
+            .await
+            .unwrap();
+        assert!(
+            sync_state
+                .load_plu_checksums(scale.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Soft delete scale at the end (after FK dependents were exercised)
+        assert!(
+            scales
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, scale.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !scales
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, scale.id)
+                .await
+                .unwrap()
+        );
     }
 }
