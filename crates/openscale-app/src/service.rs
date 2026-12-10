@@ -40,6 +40,7 @@ use crate::import_engine::{
     preview_import_from_scale as preview_import_from_scale_impl,
 };
 use crate::scale_manager::ScaleManager;
+use crate::service_port::ServicePortPool;
 use crate::sync_engine::{
     DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
     ZeroDeptPolicy, classify_sync_error, is_transient_network_error,
@@ -136,6 +137,7 @@ pub struct OpenScaleApp {
     pub db: Database,
     pub scales: ScaleManager,
     pub sync: SyncEngine,
+    pub(crate) service_port: ServicePortPool,
 }
 
 impl OpenScaleApp {
@@ -145,23 +147,27 @@ impl OpenScaleApp {
     pub fn new(db: Database) -> Self {
         let scales = ScaleManager::new();
         let sync = SyncEngine::new(db.clone(), scales.clone());
+        let service_port = ServicePortPool::new(scales.driver_factory_arc());
         Self {
             store_id: DEFAULT_LOCAL_STORE_ID,
             db,
             scales,
             sync,
+            service_port,
         }
     }
 
     /// Builds the app facade with the provided scale-driver factory.
     pub fn with_driver_factory(db: Database, driver_factory: Arc<dyn ScaleDriverFactory>) -> Self {
-        let scales = ScaleManager::with_driver_factory(driver_factory);
+        let scales = ScaleManager::with_driver_factory(driver_factory.clone());
         let sync = SyncEngine::new(db.clone(), scales.clone());
+        let service_port = ServicePortPool::new(driver_factory);
         Self {
             store_id: DEFAULT_LOCAL_STORE_ID,
             db,
             scales,
             sync,
+            service_port,
         }
     }
 

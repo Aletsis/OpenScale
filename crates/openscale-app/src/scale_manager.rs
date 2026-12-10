@@ -71,6 +71,34 @@ enum ScaleCommand {
     ),
     ListOperators(oneshot::Sender<Result<Vec<ScaleOperatorRecord>, DriverError>>),
     CaptureSalesReport(u8, oneshot::Sender<Result<ScaleSalesReport, DriverError>>),
+    ReadMachineConfigJson(
+        Option<String>,
+        oneshot::Sender<Result<serde_json::Value, DriverError>>,
+    ),
+    WriteMachineConfigJson(
+        Option<String>,
+        serde_json::Value,
+        oneshot::Sender<Result<serde_json::Value, DriverError>>,
+    ),
+    ReadNetworkConfigJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    WriteNetworkConfigJson(
+        serde_json::Value,
+        oneshot::Sender<Result<serde_json::Value, DriverError>>,
+    ),
+    ListLocalPrintersJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    WriteLocalPrinterJson(
+        u32,
+        serde_json::Value,
+        oneshot::Sender<Result<serde_json::Value, DriverError>>,
+    ),
+    ListPrintersJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    ReadAssetInfoJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    ReadDiagnosticsJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    RebootScale(String, oneshot::Sender<Result<(), DriverError>>),
+    ListOperatorRolesJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    ListLabelFormatRecordsJson(oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    ReadLabelFormatRecordJson(u8, oneshot::Sender<Result<serde_json::Value, DriverError>>),
+    WriteLabelFormatRecordJson(serde_json::Value, oneshot::Sender<Result<(), DriverError>>),
 }
 
 /// Handle for sending serialized commands to a single scale's dedicated Tokio actor.
@@ -393,6 +421,154 @@ impl ScaleHandle {
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
     }
+
+    pub async fn read_machine_config_json(
+        &self,
+        machine_id: Option<String>,
+    ) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadMachineConfigJson(machine_id, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn write_machine_config_json(
+        &self,
+        machine_id: Option<String>,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::WriteMachineConfigJson(
+                machine_id, payload, tx,
+            ))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn read_network_config_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadNetworkConfigJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn write_network_config_json(
+        &self,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::WriteNetworkConfigJson(payload, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_local_printers_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListLocalPrintersJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn write_local_printer_json(
+        &self,
+        printer_id: u32,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::WriteLocalPrinterJson(printer_id, payload, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_printers_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListPrintersJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn read_asset_info_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadAssetInfoJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn read_diagnostics_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadDiagnosticsJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn reboot_scale(&self, mode: String) -> Result<(), AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::RebootScale(mode, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_operator_roles_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListOperatorRolesJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_label_format_records_json(&self) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListLabelFormatRecordsJson(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn read_label_format_record_json(
+        &self,
+        pfid: u8,
+    ) -> Result<serde_json::Value, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadLabelFormatRecordJson(pfid, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn write_label_format_record_json(
+        &self,
+        payload: serde_json::Value,
+    ) -> Result<(), AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::WriteLabelFormatRecordJson(payload, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
 }
 
 /// Fallback driver used only when `ScaleManager::new()` is constructed without a factory
@@ -480,6 +656,20 @@ impl ScaleDriverFactory for UnconfiguredDriverFactory {
         Box::new(UnconfiguredDriver { capabilities })
     }
 
+    fn create_driver_for_endpoint(
+        &self,
+        family: ScaleFamily,
+        _host: &str,
+        _port: Option<u16>,
+        _io_timeout: Duration,
+    ) -> Box<dyn ScaleDriver> {
+        let capabilities = match family {
+            ScaleFamily::AveryBerkelXs => DriverCapabilities::xs_default(),
+            ScaleFamily::AveryBerkelXti => DriverCapabilities::xti_default(),
+        };
+        Box::new(UnconfiguredDriver { capabilities })
+    }
+
     async fn discover_scales(
         &self,
         _timeout: Duration,
@@ -490,6 +680,16 @@ impl ScaleDriverFactory for UnconfiguredDriverFactory {
     }
 }
 
+fn default_data_port(family: ScaleFamily) -> u16 {
+    match family {
+        ScaleFamily::AveryBerkelXs => 3001,
+        ScaleFamily::AveryBerkelXti => 3002,
+    }
+}
+
+type EndpointKey = (ScaleFamily, String, u16);
+type EndpointMap = Arc<RwLock<HashMap<EndpointKey, Uuid>>>;
+
 /// Manages a pool of persistent scale actors (one Tokio task per registered scale).
 ///
 /// The actor owns its driver, ensuring that concurrent callers cannot issue overlapping
@@ -497,6 +697,7 @@ impl ScaleDriverFactory for UnconfiguredDriverFactory {
 #[derive(Clone)]
 pub struct ScaleManager {
     actors: Arc<RwLock<HashMap<Uuid, ScaleHandle>>>,
+    endpoints: EndpointMap,
     events: broadcast::Sender<ScaleEvent>,
     driver_factory: Arc<dyn ScaleDriverFactory>,
 }
@@ -516,6 +717,7 @@ impl ScaleManager {
         let (events, _) = broadcast::channel(256);
         Self {
             actors: Arc::new(RwLock::new(HashMap::new())),
+            endpoints: Arc::new(RwLock::new(HashMap::new())),
             events,
             driver_factory,
         }
@@ -523,6 +725,10 @@ impl ScaleManager {
 
     pub fn driver_factory(&self) -> &dyn ScaleDriverFactory {
         self.driver_factory.as_ref()
+    }
+
+    pub fn driver_factory_arc(&self) -> Arc<dyn ScaleDriverFactory> {
+        self.driver_factory.clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ScaleEvent> {
@@ -570,7 +776,31 @@ impl ScaleManager {
         let driver = self
             .driver_factory
             .create_driver(scale, Duration::from_secs(5));
-        self.register_driver(scale.id, driver).await
+        let handle = self.register_driver(scale.id, driver).await;
+        let mut endpoints = self.endpoints.write().await;
+        endpoints.retain(|_, id| *id != scale.id);
+        endpoints.insert(
+            (
+                scale.family,
+                scale.ip_address.trim().to_string(),
+                scale.data_port,
+            ),
+            scale.id,
+        );
+        handle
+    }
+
+    /// Returns the persistent actor handle matching `(family, host, port)` if registered.
+    pub async fn get_by_endpoint(
+        &self,
+        family: ScaleFamily,
+        host: &str,
+        port: Option<u16>,
+    ) -> Option<ScaleHandle> {
+        let resolved_port = port.unwrap_or_else(|| default_data_port(family));
+        let key = (family, host.trim().to_string(), resolved_port);
+        let scale_id = self.endpoints.read().await.get(&key).copied()?;
+        self.actors.read().await.get(&scale_id).cloned()
     }
 
     /// Registers a custom `ScaleDriver` instance (also used for deterministic unit tests).
@@ -610,6 +840,7 @@ impl ScaleManager {
     }
 
     pub async fn unregister(&self, scale_id: Uuid) {
+        self.endpoints.write().await.retain(|_, id| *id != scale_id);
         if let Some(handle) = self.actors.write().await.remove(&scale_id) {
             let _ = handle.disconnect().await;
         }
@@ -771,6 +1002,156 @@ async fn run_scale_actor(
                     })
                 }
                 .await;
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ReadMachineConfigJson(machine_id, reply) => {
+                let res = match driver.read_machine_config_json(machine_id.as_deref()).await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.read_machine_config_json(machine_id.as_deref()).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::WriteMachineConfigJson(machine_id, payload, reply) => {
+                let res = match driver
+                    .write_machine_config_json(machine_id.as_deref(), payload.clone())
+                    .await
+                {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => {
+                            driver
+                                .write_machine_config_json(machine_id.as_deref(), payload)
+                                .await
+                        }
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ReadNetworkConfigJson(reply) => {
+                let res = match driver.read_network_config_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.read_network_config_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::WriteNetworkConfigJson(payload, reply) => {
+                let res = match driver.write_network_config_json(payload.clone()).await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.write_network_config_json(payload).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ListLocalPrintersJson(reply) => {
+                let res = match driver.list_local_printers_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.list_local_printers_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::WriteLocalPrinterJson(printer_id, payload, reply) => {
+                let res = match driver
+                    .write_local_printer_json(printer_id, payload.clone())
+                    .await
+                {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.write_local_printer_json(printer_id, payload).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ListPrintersJson(reply) => {
+                let res = match driver.list_printers_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.list_printers_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ReadAssetInfoJson(reply) => {
+                let res = match driver.read_asset_info_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.read_asset_info_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ReadDiagnosticsJson(reply) => {
+                let res = match driver.read_diagnostics_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.read_diagnostics_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::RebootScale(mode, reply) => {
+                let res = match driver.reboot_scale(&mode).await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.reboot_scale(&mode).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ListOperatorRolesJson(reply) => {
+                let res = match driver.list_operator_roles_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.list_operator_roles_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ListLabelFormatRecordsJson(reply) => {
+                let res = match driver.list_label_format_records_json().await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.list_label_format_records_json().await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::ReadLabelFormatRecordJson(pfid, reply) => {
+                let res = match driver.read_label_format_record_json(pfid).await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.read_label_format_record_json(pfid).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
+                let _ = reply.send(res);
+            }
+            ScaleCommand::WriteLabelFormatRecordJson(payload, reply) => {
+                let res = match driver.write_label_format_record_json(payload.clone()).await {
+                    Err(DriverError::NotConnected) => match driver.connect().await {
+                        Ok(_) => driver.write_label_format_record_json(payload).await,
+                        Err(e) => Err(e),
+                    },
+                    other => other,
+                };
                 let _ = reply.send(res);
             }
         }

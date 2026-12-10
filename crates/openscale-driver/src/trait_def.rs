@@ -311,6 +311,84 @@ pub trait ScaleDriver: Send + Sync {
     async fn list_plu_totals(&mut self, _period: u8) -> Result<Vec<PluTotals>, DriverError> {
         Err(DriverError::Unsupported("list_plu_totals"))
     }
+
+    // --- Hardware Configuration, Diagnostics & Raw Label Records ---
+
+    async fn read_machine_config_json(
+        &mut self,
+        _machine_id: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("read_machine_config_json"))
+    }
+
+    async fn write_machine_config_json(
+        &mut self,
+        _machine_id: Option<&str>,
+        _payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("write_machine_config_json"))
+    }
+
+    async fn read_network_config_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("read_network_config_json"))
+    }
+
+    async fn write_network_config_json(
+        &mut self,
+        _payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("write_network_config_json"))
+    }
+
+    async fn list_local_printers_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("list_local_printers_json"))
+    }
+
+    async fn write_local_printer_json(
+        &mut self,
+        _printer_id: u32,
+        _payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("write_local_printer_json"))
+    }
+
+    async fn list_printers_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("list_printers_json"))
+    }
+
+    async fn read_asset_info_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("read_asset_info_json"))
+    }
+
+    async fn read_diagnostics_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("read_diagnostics_json"))
+    }
+
+    async fn reboot_scale(&mut self, _mode: &str) -> Result<(), DriverError> {
+        Err(DriverError::Unsupported("reboot_scale"))
+    }
+
+    async fn list_operator_roles_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("list_operator_roles_json"))
+    }
+
+    async fn list_label_format_records_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("list_label_format_records_json"))
+    }
+
+    async fn read_label_format_record_json(
+        &mut self,
+        _pfid: u8,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::Unsupported("read_label_format_record_json"))
+    }
+
+    async fn write_label_format_record_json(
+        &mut self,
+        _payload: serde_json::Value,
+    ) -> Result<(), DriverError> {
+        Err(DriverError::Unsupported("write_label_format_record_json"))
+    }
 }
 
 #[cfg(test)]

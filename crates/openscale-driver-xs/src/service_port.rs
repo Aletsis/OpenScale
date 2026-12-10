@@ -1,8 +1,9 @@
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::Utc;
 use openscale_driver::{DriverError, LcdFrame};
-use serde::{Deserialize, Serialize};
+pub use openscale_driver::{ScaleServiceSession, ScaleSettings748, ServiceWeightReading};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -84,48 +85,6 @@ pub fn decode_service_response(raw: &[u8]) -> Result<(bool, String, String), Dri
         code: None,
         message: format!("unexpected XsServicePort reply: {text:?}"),
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServiceWeightReading {
-    pub raw: String,
-    pub weight_display: String,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScaleSettings748 {
-    pub version: String,
-    pub bank1: String,
-    pub bank2: String,
-    pub bank3: String,
-    pub bank4: String,
-}
-
-impl ScaleSettings748 {
-    pub fn parse(raw: &str) -> Result<Self, DriverError> {
-        let parts: Vec<&str> = raw.trim().split(',').collect();
-        if parts.len() < 5 {
-            return Err(DriverError::Protocol {
-                code: None,
-                message: format!("invalid #748 configuration string: {raw:?}"),
-            });
-        }
-        Ok(Self {
-            version: parts[0].to_string(),
-            bank1: parts[1].to_string(),
-            bank2: parts[2].to_string(),
-            bank3: parts[3].to_string(),
-            bank4: parts[4].to_string(),
-        })
-    }
-
-    pub fn format(&self) -> String {
-        format!(
-            "{},{},{},{},{}",
-            self.version, self.bank1, self.bank2, self.bank3, self.bank4
-        )
-    }
 }
 
 /// Parses `READ_DISPLAY_BITMAP` (`CMD=56`) reply: `"320 x 128,1,<10240 hex chars>"`.
@@ -405,6 +364,68 @@ impl XsServiceClient {
         settings: &ScaleSettings748,
     ) -> Result<String, DriverError> {
         self.send(63, &settings.format()).await
+    }
+}
+
+#[async_trait]
+impl ScaleServiceSession for XsServiceClient {
+    async fn read_weight(&mut self) -> Result<ServiceWeightReading, DriverError> {
+        Self::read_weight(self).await
+    }
+
+    async fn balance_scale(&mut self) -> Result<String, DriverError> {
+        Self::balance_scale(self).await
+    }
+
+    async fn read_scale_settings(&mut self) -> Result<ScaleSettings748, DriverError> {
+        Self::read_scale_settings(self).await
+    }
+
+    async fn write_scale_settings(
+        &mut self,
+        settings: &ScaleSettings748,
+    ) -> Result<String, DriverError> {
+        Self::write_scale_settings(self, settings).await
+    }
+
+    async fn read_display_bitmap(&mut self) -> Result<LcdFrame, DriverError> {
+        Self::read_display_bitmap(self).await
+    }
+
+    async fn write_keystroke(
+        &mut self,
+        scan_code: u8,
+        key_state: u8,
+    ) -> Result<String, DriverError> {
+        Self::write_keystroke(self, scan_code, key_state).await
+    }
+
+    async fn tap_keystroke(&mut self, scan_code: u8) -> Result<String, DriverError> {
+        Self::tap_keystroke(self, scan_code).await
+    }
+
+    async fn read_diagnostic_log(
+        &mut self,
+        log_type: &str,
+        clear: bool,
+    ) -> Result<Vec<String>, DriverError> {
+        Self::read_diagnostic_log(self, log_type, clear).await
+    }
+
+    async fn print_test_report(&mut self) -> Result<String, DriverError> {
+        Self::print_test_report(self).await
+    }
+
+    async fn activate_cash_drawer(&mut self) -> Result<String, DriverError> {
+        Self::activate_cash_drawer(self).await
+    }
+
+    async fn reboot(&mut self) -> Result<String, DriverError> {
+        Self::reboot(self).await
+    }
+
+    async fn read_memory_details(&mut self, section: &str) -> Result<String, DriverError> {
+        Self::read_memory_details(self, section).await
     }
 }
 

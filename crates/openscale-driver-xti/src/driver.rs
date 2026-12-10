@@ -846,6 +846,130 @@ impl ScaleDriver for XtiDriver {
             .map(|rec| plu_totals_from_xti_record(rec, period))
             .collect()
     }
+
+    async fn read_machine_config_json(
+        &mut self,
+        machine_id: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        let params = Self::read_machine_params(self, machine_id).await?;
+        serde_json::to_value(params).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiMachineParams: {e}"),
+        })
+    }
+
+    async fn write_machine_config_json(
+        &mut self,
+        machine_id: Option<&str>,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        let patch: BTreeMap<String, String> =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XTi machine params patch: {e}"),
+            })?;
+        let updated = Self::write_machine_params(self, machine_id, &patch).await?;
+        serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiMachineParams: {e}"),
+        })
+    }
+
+    async fn read_network_config_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let params = Self::read_network_params(self).await?;
+        serde_json::to_value(params).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiNetworkParams: {e}"),
+        })
+    }
+
+    async fn write_network_config_json(
+        &mut self,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        let patch: BTreeMap<String, String> =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XTi network params patch: {e}"),
+            })?;
+        let updated = Self::write_network_params(self, &patch).await?;
+        serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiNetworkParams: {e}"),
+        })
+    }
+
+    async fn list_local_printers_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let printers = Self::list_local_printers(self).await?;
+        serde_json::to_value(printers).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiLocalPrinterConfig list: {e}"),
+        })
+    }
+
+    async fn write_local_printer_json(
+        &mut self,
+        printer_id: u32,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        let patch: BTreeMap<String, String> =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XTi local printer patch: {e}"),
+            })?;
+        let updated = Self::write_local_printer(self, printer_id, &patch).await?;
+        serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiLocalPrinterConfig: {e}"),
+        })
+    }
+
+    async fn list_printers_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let printers = Self::list_printers(self).await?;
+        serde_json::to_value(printers).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiPrinterRecord list: {e}"),
+        })
+    }
+
+    async fn read_asset_info_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let info = Self::read_asset_info(self).await?;
+        serde_json::to_value(info).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiAssetInfo: {e}"),
+        })
+    }
+
+    async fn read_diagnostics_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let diag = Self::read_diagnostics(self).await?;
+        serde_json::to_value(diag).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiDiagnostics: {e}"),
+        })
+    }
+
+    async fn reboot_scale(&mut self, mode: &str) -> Result<(), DriverError> {
+        let reboot_type = match mode {
+            "warm" => XtiRebootType::Warm,
+            "cold" => XtiRebootType::Cold,
+            "extended" => XtiRebootType::Extended,
+            other => {
+                return Err(DriverError::Protocol {
+                    code: None,
+                    message: format!("unknown XTi reboot type: {other}"),
+                });
+            }
+        };
+        Self::reboot(self, reboot_type).await
+    }
+
+    async fn list_operator_roles_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let roles = Self::list_operator_roles(self).await?;
+        serde_json::to_value(roles).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XtiOperatorRole list: {e}"),
+        })
+    }
 }
 
 #[cfg(test)]

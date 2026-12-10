@@ -777,7 +777,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openscale-app"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "openscale-domain"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "chrono",
  "serde",
@@ -805,19 +805,20 @@ dependencies = [
 
 [[package]]
 name = "openscale-driver"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "async-trait",
  "chrono",
  "openscale-domain",
  "serde",
+ "serde_json",
  "thiserror",
  "uuid",
 ]
 
 [[package]]
 name = "openscale-driver-xs"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -834,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "openscale-driver-xti"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "async-trait",
  "openscale-domain",
@@ -848,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "openscale-storage"
-version = "0.24.0"
+version = "0.24.2"
 dependencies = [
  "chrono",
  "openscale-domain",

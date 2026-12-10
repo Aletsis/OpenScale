@@ -11,6 +11,8 @@ pub mod error;
 pub mod events;
 /// Defines the factory abstraction for creating drivers and discovering scales.
 pub mod factory;
+/// Defines the diagnostic/service-port session abstraction and shared DTOs.
+pub mod service_port;
 /// Defines the common asynchronous operations implemented by scale drivers.
 pub mod trait_def;
 
@@ -20,4 +22,5 @@ pub use events::{
     ConnectionState, DiscoveredScale, LcdFrame, LiveWeight, ScaleDateTime, ScaleEvent, ScaleInfo,
 };
 pub use factory::ScaleDriverFactory;
+pub use service_port::{ScaleServiceSession, ScaleSettings748, ServiceWeightReading};
 pub use trait_def::ScaleDriver;

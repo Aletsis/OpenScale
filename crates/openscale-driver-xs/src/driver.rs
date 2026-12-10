@@ -1419,6 +1419,83 @@ impl ScaleDriver for XsDriver {
 
         Ok(results)
     }
+
+    async fn read_machine_config_json(
+        &mut self,
+        _machine_id: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        let params = Self::read_machine_parameters(self).await?;
+        serde_json::to_value(params).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XS MachineParameters: {e}"),
+        })
+    }
+
+    async fn write_machine_config_json(
+        &mut self,
+        _machine_id: Option<&str>,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        let params: MachineParameters =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XS MachineParameters payload: {e}"),
+            })?;
+        Self::write_machine_parameters(self, &params).await?;
+        Ok(serde_json::Value::Null)
+    }
+
+    async fn read_network_config_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let params = Self::read_network_parameters(self).await?;
+        serde_json::to_value(params).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XS NetworkParameters: {e}"),
+        })
+    }
+
+    async fn write_network_config_json(
+        &mut self,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, DriverError> {
+        let params: NetworkParameters =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XS NetworkParameters payload: {e}"),
+            })?;
+        Self::write_network_parameters(self, &params).await?;
+        Ok(serde_json::Value::Null)
+    }
+
+    async fn list_label_format_records_json(&mut self) -> Result<serde_json::Value, DriverError> {
+        let records = Self::list_label_format_records(self).await?;
+        serde_json::to_value(records).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XS LabelFormatRecord list: {e}"),
+        })
+    }
+
+    async fn read_label_format_record_json(
+        &mut self,
+        pfid: u8,
+    ) -> Result<serde_json::Value, DriverError> {
+        let record = Self::read_label_format(self, pfid).await?;
+        serde_json::to_value(record).map_err(|e| DriverError::Protocol {
+            code: None,
+            message: format!("failed to serialize XS LabelFormatRecord: {e}"),
+        })
+    }
+
+    async fn write_label_format_record_json(
+        &mut self,
+        payload: serde_json::Value,
+    ) -> Result<(), DriverError> {
+        let record: LabelFormatRecord =
+            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
+                code: None,
+                message: format!("invalid XS LabelFormatRecord payload: {e}"),
+            })?;
+        Self::write_label_format(self, &record).await
+    }
 }
 
 #[cfg(test)]

@@ -5,12 +5,14 @@
 
 pub mod audit_engine;
 pub mod error;
+pub mod hardware;
 pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
 pub mod install;
 pub mod scale_manager;
 pub mod service;
+pub mod service_port;
 pub mod sync_engine;
 
 pub use audit_engine::{
@@ -36,6 +38,7 @@ pub use service::{
     OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
     PriceChangeScaleResult,
 };
+pub use service_port::ServicePortPool;
 pub use sync_engine::{
     DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
     ZeroDeptPolicy,

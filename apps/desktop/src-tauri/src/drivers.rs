@@ -3,8 +3,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openscale_domain::{Scale, ScaleFamily};
-use openscale_driver::{DiscoveredScale, DriverError, ScaleDriver, ScaleDriverFactory};
-use openscale_driver_xs::{XsDriver, XsDriverConfig, discover_xs_scales};
+use openscale_driver::{
+    DiscoveredScale, DriverError, ScaleDriver, ScaleDriverFactory, ScaleServiceSession,
+};
+use openscale_driver_xs::{XsDriver, XsDriverConfig, XsServiceClient, discover_xs_scales};
 use openscale_driver_xti::{XtiDriver, XtiDriverConfig, discover_xti_scales};
 use openscale_storage::DEFAULT_LOCAL_STORE_ID;
 use tokio::task::JoinSet;
@@ -30,6 +32,43 @@ impl ScaleDriverFactory for HardwareDriverFactory {
                 Box::new(XtiDriver::new(cfg))
             }
         }
+    }
+
+    fn create_driver_for_endpoint(
+        &self,
+        family: ScaleFamily,
+        host: &str,
+        port: Option<u16>,
+        io_timeout: Duration,
+    ) -> Box<dyn ScaleDriver> {
+        match family {
+            ScaleFamily::AveryBerkelXs => {
+                let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
+                if let Some(p) = port {
+                    cfg.port = p;
+                }
+                cfg.io_timeout = io_timeout;
+                Box::new(XsDriver::new(cfg))
+            }
+            ScaleFamily::AveryBerkelXti => {
+                let mut cfg = XtiDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
+                if let Some(p) = port {
+                    cfg.port = p;
+                }
+                cfg.io_timeout = io_timeout;
+                Box::new(XtiDriver::new(cfg))
+            }
+        }
+    }
+
+    async fn connect_service_port(
+        &self,
+        host: &str,
+        port: Option<u16>,
+        timeout: Duration,
+    ) -> Result<Box<dyn ScaleServiceSession>, DriverError> {
+        let client = XsServiceClient::connect(host, port, timeout).await?;
+        Ok(Box::new(client))
     }
 
     async fn discover_scales(

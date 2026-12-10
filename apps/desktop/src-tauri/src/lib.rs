@@ -1,12 +1,13 @@
+mod commands;
 mod drivers;
 mod logging;
 
-use std::collections::{BTreeMap, HashMap};
 use std::error::Error as StdError;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use commands::hardware::*;
 use logging::{DEFAULT_LOG_TAIL_LINES, LogInfo, LogManager, LogReadResult, format_error_chain};
 use openscale_app::{
     BarcodeDeployReport, DEFAULT_HEALTH_CHECK_INTERVAL, DeltaSyncPreview, DiscoveredScaleMatch,
@@ -22,27 +23,17 @@ use openscale_domain::{
     SalesSnapshot, Scale, ScaleFamily, ScalePluSyncState, ScaleSalesReport, StoredText, Tare,
     TaxRate,
 };
-use openscale_driver::{DiscoveredScale, DriverError, LcdFrame, ScaleDriver};
-use openscale_driver_xs::{
-    LabelFormatRecord, MachineParameters, NetworkParameters, ScaleSettings748,
-    ServiceWeightReading, XS_SERVICE_PORT, XsDriver, XsDriverConfig, XsServiceClient,
-};
-use openscale_driver_xti::{
-    XtiAssetInfo, XtiDiagnostics, XtiDriver, XtiDriverConfig, XtiLocalPrinterConfig,
-    XtiMachineParams, XtiNetworkParams, XtiOperatorRole, XtiPrinterRecord, XtiRebootType,
-};
+use openscale_driver::DiscoveredScale;
 use openscale_storage::repos::{ScaleConfigProfile, SyncJobItemRecord, SyncJobRecord};
-use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
+use openscale_storage::{Database, StorageConfig};
 use tauri::{Emitter, Manager, State};
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
-struct DesktopState {
-    app: OpenScaleApp,
-    logger: Arc<LogManager>,
-    service_sessions: Arc<Mutex<HashMap<String, XsServiceClient>>>,
-    data_dir: PathBuf,
-    install_info: InstallCheckResult,
+pub(crate) struct DesktopState {
+    pub(crate) app: OpenScaleApp,
+    pub(crate) logger: Arc<LogManager>,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) install_info: InstallCheckResult,
 }
 
 /// Handles headless CLI inspection/recording flags so installers and scripts on any OS
@@ -190,7 +181,7 @@ async fn check_version_transition(
         })
 }
 
-fn log_cmd_err<E>(command: &str, context: &str, err: E) -> String
+pub(crate) fn log_cmd_err<E>(command: &str, context: &str, err: E) -> String
 where
     E: StdError + std::fmt::Debug + 'static,
 {
@@ -206,61 +197,6 @@ where
         "IPC command failed"
     );
     err_msg
-}
-
-macro_rules! run_service_op {
-    ($state:expr, $op_name:expr, $host:expr, $port:expr, |$client:ident| $op:expr) => {{
-        let host_trimmed = $host.trim().to_string();
-        let key = format!("{}:{}", host_trimmed, $port.unwrap_or(XS_SERVICE_PORT));
-        let mut sessions = $state.service_sessions.lock().await;
-        let mut result: Result<_, String> = Err("XsServicePort session failed".to_string());
-
-        for attempt in 0..2 {
-            let was_cached = sessions.contains_key(&key);
-            if !was_cached {
-                match XsServiceClient::connect(&host_trimmed, $port, Duration::from_secs(5)).await {
-                    Ok(client) => {
-                        sessions.insert(key.clone(), client);
-                    }
-                    Err(e) => {
-                        result = Err(log_cmd_err($op_name, &format!("connect target={key}"), e));
-                        break;
-                    }
-                }
-            }
-
-            let $client = sessions.get_mut(&key).expect("session just inserted");
-            match ($op).await {
-                Ok(val) => {
-                    result = Ok(val);
-                    break;
-                }
-                Err(err) => {
-                    let is_protocol_err = matches!(err, DriverError::Protocol { .. });
-                    let should_retry = was_cached
-                        && attempt == 0
-                        && matches!(err, DriverError::Io(_) | DriverError::ConnectionFailed(_));
-
-                    if !is_protocol_err {
-                        sessions.remove(&key);
-                    }
-                    if should_retry {
-                        tracing::warn!(
-                            target: "openscale_desktop::service_port",
-                            command = $op_name,
-                            target = %key,
-                            error = %err,
-                            "Cached XsServicePort session failed; retrying with fresh connection"
-                        );
-                    } else {
-                        result = Err(log_cmd_err($op_name, &format!("target={key}"), err));
-                        break;
-                    }
-                }
-            }
-        }
-        result
-    }};
 }
 
 #[tauri::command]
@@ -1061,454 +997,6 @@ async fn list_sales_snapshots(
         .map_err(|e| log_cmd_err("list_sales_snapshots", &ctx, e))
 }
 
-// --- Hito v0.3: XsServicePort (28822), MACHINE_PARAMETERS & LABEL_FORMATS ---
-
-#[tauri::command]
-async fn xs_service_read_weight(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-) -> Result<ServiceWeightReading, String> {
-    run_service_op!(state, "xs_service_read_weight", host, port, |c| c
-        .read_weight())
-}
-
-#[tauri::command]
-async fn xs_service_balance(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-) -> Result<String, String> {
-    run_service_op!(state, "xs_service_balance", host, port, |c| c
-        .balance_scale())
-}
-
-#[tauri::command]
-async fn xs_service_read_settings(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-) -> Result<ScaleSettings748, String> {
-    run_service_op!(state, "xs_service_read_settings", host, port, |c| c
-        .read_scale_settings())
-}
-
-#[tauri::command]
-async fn xs_service_write_settings(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-    settings: ScaleSettings748,
-) -> Result<String, String> {
-    run_service_op!(state, "xs_service_write_settings", host, port, |c| c
-        .write_scale_settings(&settings))
-}
-
-#[tauri::command]
-async fn xs_service_read_lcd(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-) -> Result<LcdFrame, String> {
-    run_service_op!(state, "xs_service_read_lcd", host, port, |c| c
-        .read_display_bitmap())
-}
-
-#[tauri::command]
-async fn xs_service_send_key(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-    scan_code: u8,
-    key_state: Option<u8>,
-) -> Result<String, String> {
-    match key_state {
-        Some(ks) => run_service_op!(state, "xs_service_send_key", host, port, |c| c
-            .write_keystroke(scan_code, ks)),
-        None => run_service_op!(state, "xs_service_send_key", host, port, |c| c
-            .tap_keystroke(scan_code)),
-    }
-}
-
-#[tauri::command]
-async fn xs_service_read_diag_log(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-    log_type: String,
-) -> Result<Vec<String>, String> {
-    run_service_op!(state, "xs_service_read_diag_log", host, port, |c| c
-        .read_diagnostic_log(&log_type, false))
-}
-
-#[tauri::command]
-async fn xs_service_action(
-    state: State<'_, DesktopState>,
-    host: String,
-    port: Option<u16>,
-    action: String,
-) -> Result<String, String> {
-    match action.as_str() {
-        "print_test" => run_service_op!(state, "xs_service_action:print_test", host, port, |c| c
-            .print_test_report()),
-        "cash_drawer" => run_service_op!(state, "xs_service_action:cash_drawer", host, port, |c| c
-            .activate_cash_drawer()),
-        "reboot" => run_service_op!(state, "xs_service_action:reboot", host, port, |c| c
-            .reboot()),
-        "memory_plu" => run_service_op!(state, "xs_service_action:memory_plu", host, port, |c| c
-            .read_memory_details("PLU")),
-        other => {
-            tracing::warn!(
-                target: "openscale_desktop::ipc",
-                command = "xs_service_action",
-                action = other,
-                "Unknown service action requested"
-            );
-            Err(format!("unknown service action: {other}"))
-        }
-    }
-}
-
-#[tauri::command]
-async fn xs_read_machine_params(
-    host: String,
-    port: Option<u16>,
-) -> Result<MachineParameters, String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_read_machine_params:connect", &ctx, e))?;
-    let res = driver
-        .read_machine_parameters()
-        .await
-        .map_err(|e| log_cmd_err("xs_read_machine_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_write_machine_params(
-    host: String,
-    port: Option<u16>,
-    params: MachineParameters,
-) -> Result<(), String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_write_machine_params:connect", &ctx, e))?;
-    let res = driver
-        .write_machine_parameters(&params)
-        .await
-        .map_err(|e| log_cmd_err("xs_write_machine_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_read_network_params(
-    host: String,
-    port: Option<u16>,
-) -> Result<NetworkParameters, String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_read_network_params:connect", &ctx, e))?;
-    let res = driver
-        .read_network_parameters()
-        .await
-        .map_err(|e| log_cmd_err("xs_read_network_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_write_network_params(
-    host: String,
-    port: Option<u16>,
-    params: NetworkParameters,
-) -> Result<(), String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_write_network_params:connect", &ctx, e))?;
-    let res = driver
-        .write_network_parameters(&params)
-        .await
-        .map_err(|e| log_cmd_err("xs_write_network_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-// --- XTi / XTRA (`XtraDataPort` TCP 3002) configuration & control commands ---
-
-async fn connect_xti_driver(
-    cmd: &str,
-    host: String,
-    port: Option<u16>,
-) -> Result<(XtiDriver, String), String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XtiDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XtiDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err(&format!("{cmd}:connect"), &ctx, e))?;
-    Ok((driver, ctx))
-}
-
-#[tauri::command]
-async fn xti_read_machine_params(
-    host: String,
-    port: Option<u16>,
-    machine_id: Option<String>,
-) -> Result<XtiMachineParams, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_read_machine_params", host, port).await?;
-    let res = driver
-        .read_machine_params(machine_id.as_deref())
-        .await
-        .map_err(|e| log_cmd_err("xti_read_machine_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_write_machine_params(
-    host: String,
-    port: Option<u16>,
-    machine_id: Option<String>,
-    patch: BTreeMap<String, String>,
-) -> Result<XtiMachineParams, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_write_machine_params", host, port).await?;
-    let res = driver
-        .write_machine_params(machine_id.as_deref(), &patch)
-        .await
-        .map_err(|e| log_cmd_err("xti_write_machine_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_read_network_params(
-    host: String,
-    port: Option<u16>,
-) -> Result<XtiNetworkParams, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_read_network_params", host, port).await?;
-    let res = driver
-        .read_network_params()
-        .await
-        .map_err(|e| log_cmd_err("xti_read_network_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_write_network_params(
-    host: String,
-    port: Option<u16>,
-    patch: BTreeMap<String, String>,
-) -> Result<XtiNetworkParams, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_write_network_params", host, port).await?;
-    let res = driver
-        .write_network_params(&patch)
-        .await
-        .map_err(|e| log_cmd_err("xti_write_network_params", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_list_local_printers(
-    host: String,
-    port: Option<u16>,
-) -> Result<Vec<XtiLocalPrinterConfig>, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_list_local_printers", host, port).await?;
-    let res = driver
-        .list_local_printers()
-        .await
-        .map_err(|e| log_cmd_err("xti_list_local_printers", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_write_local_printer(
-    host: String,
-    port: Option<u16>,
-    printer_id: u32,
-    patch: BTreeMap<String, String>,
-) -> Result<XtiLocalPrinterConfig, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_write_local_printer", host, port).await?;
-    let res = driver
-        .write_local_printer(printer_id, &patch)
-        .await
-        .map_err(|e| log_cmd_err("xti_write_local_printer", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_list_printers(
-    host: String,
-    port: Option<u16>,
-) -> Result<Vec<XtiPrinterRecord>, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_list_printers", host, port).await?;
-    let res = driver
-        .list_printers()
-        .await
-        .map_err(|e| log_cmd_err("xti_list_printers", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_read_asset_info(host: String, port: Option<u16>) -> Result<XtiAssetInfo, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_read_asset_info", host, port).await?;
-    let res = driver
-        .read_asset_info()
-        .await
-        .map_err(|e| log_cmd_err("xti_read_asset_info", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_read_diagnostics(host: String, port: Option<u16>) -> Result<XtiDiagnostics, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_read_diagnostics", host, port).await?;
-    let res = driver
-        .read_diagnostics()
-        .await
-        .map_err(|e| log_cmd_err("xti_read_diagnostics", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_reboot_scale(
-    host: String,
-    port: Option<u16>,
-    reboot_type: XtiRebootType,
-) -> Result<(), String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_reboot_scale", host, port).await?;
-    let res = driver
-        .reboot(reboot_type)
-        .await
-        .map_err(|e| log_cmd_err("xti_reboot_scale", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xti_list_operator_roles(
-    host: String,
-    port: Option<u16>,
-) -> Result<Vec<XtiOperatorRole>, String> {
-    let (mut driver, ctx) = connect_xti_driver("xti_list_operator_roles", host, port).await?;
-    let res = driver
-        .list_operator_roles()
-        .await
-        .map_err(|e| log_cmd_err("xti_list_operator_roles", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_list_label_formats(
-    host: String,
-    port: Option<u16>,
-) -> Result<Vec<LabelFormatRecord>, String> {
-    let ctx = format!("host={host} port={port:?}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_list_label_formats:connect", &ctx, e))?;
-    let res = driver
-        .list_label_format_records()
-        .await
-        .map_err(|e| log_cmd_err("xs_list_label_formats", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_read_label_format(
-    host: String,
-    port: Option<u16>,
-    pfid: u8,
-) -> Result<LabelFormatRecord, String> {
-    let ctx = format!("host={host} port={port:?} pfid={pfid}");
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_read_label_format:connect", &ctx, e))?;
-    let res = driver
-        .read_label_format(pfid)
-        .await
-        .map_err(|e| log_cmd_err("xs_read_label_format", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
-#[tauri::command]
-async fn xs_write_label_format(
-    host: String,
-    port: Option<u16>,
-    record: LabelFormatRecord,
-) -> Result<(), String> {
-    let ctx = format!("host={host} port={port:?} pfid={}", record.pfid);
-    let mut cfg = XsDriverConfig::new(host, DEFAULT_LOCAL_STORE_ID);
-    if let Some(p) = port {
-        cfg.port = p;
-    }
-    let mut driver = XsDriver::new(cfg);
-    driver
-        .connect()
-        .await
-        .map_err(|e| log_cmd_err("xs_write_label_format:connect", &ctx, e))?;
-    let res = driver
-        .write_label_format(&record)
-        .await
-        .map_err(|e| log_cmd_err("xs_write_label_format", &ctx, e));
-    let _ = driver.disconnect().await;
-    res
-}
-
 // --- Application Logging & Diagnostics ---
 
 #[tauri::command]
@@ -1847,7 +1335,6 @@ pub fn run() {
             app.manage(DesktopState {
                 app: core,
                 logger,
-                service_sessions: Arc::new(Mutex::new(HashMap::new())),
                 data_dir,
                 install_info,
             });
