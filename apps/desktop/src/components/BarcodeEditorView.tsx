@@ -9,6 +9,7 @@ import {
   type BarcodePreset,
   type BarcodeTemplateBlock,
   type Branch,
+  DEFAULT_STORE_ID,
   type Plu,
   type Scale,
   type ScaleFamily,
@@ -48,8 +49,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { XtiBarcodeEditorPanel } from "./XtiBarcodeEditorPanel.js";
-
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 const DEFAULT_OPERATOR_DEF: XsBarcodeFormatDef = {
   bmc: 0,

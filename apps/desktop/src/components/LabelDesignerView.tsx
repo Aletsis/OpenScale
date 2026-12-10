@@ -1,5 +1,6 @@
 import {
   ABML_FONTS,
+  DEFAULT_STORE_ID,
   type FieldAlignMode,
   type FieldDistributeAxis,
   type FieldSizeMatchMode,
@@ -98,7 +99,6 @@ import { useTranslation } from "react-i18next";
 import { XtiLabelFormatPanel } from "./XtiLabelFormatPanel.js";
 
 const PX_PER_MM = 5;
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const MANUAL_SCALE_ID = "__manual__";
 
 interface LabelDesignerViewProps {

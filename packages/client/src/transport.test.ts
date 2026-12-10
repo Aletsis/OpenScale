@@ -333,4 +333,172 @@ describe("HttpWsTransport", () => {
     expect(constructedUrl).toBe("wss://http-gateway.local/api/v1/ws");
     unsub2();
   });
+
+  it("handles 204 No Content and covers branches, settings, master tables, operators, sync, and hardware endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(mockJsonResponse([])) // listBranches
+      .mockResolvedValueOnce(new Response(null, { status: 204 })) // setAppSetting
+      .mockResolvedValueOnce(mockJsonResponse([])) // listBarcodeFormats(family)
+      .mockResolvedValueOnce(mockJsonResponse([])) // listBranchOperators
+      .mockResolvedValueOnce(mockJsonResponse([])) // syncScalesBatch
+      .mockResolvedValueOnce(mockJsonResponse({ updated_catalog: 1, scale_results: [] })) // applyPriceChanges
+      .mockResolvedValueOnce(
+        mockJsonResponse({ raw: "W+00.500", weight_display: "0.500 kg", status: "stable" }),
+      ) // xsServiceReadWeight
+      .mockResolvedValueOnce(new Response(null, { status: 204 })) // xtiRebootScale
+      .mockResolvedValueOnce(
+        mockJsonResponse({ file_name: "app.log", total_lines: 0, entries: [] }),
+      ); // readLogEntries
+    vi.stubGlobal("fetch", fetchMock);
+
+    const transport = new HttpWsTransport({ baseUrl: "http://localhost:8080" });
+
+    expect(await transport.listBranches()).toEqual([]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8080/api/v1/branches",
+      expect.any(Object),
+    );
+
+    await expect(transport.setAppSetting("theme", '"dark"')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8080/api/v1/settings/theme",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ value_json: '"dark"' }) }),
+    );
+
+    expect(await transport.listBarcodeFormats("avery_berkel_xs")).toEqual([]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://localhost:8080/api/v1/master-tables/barcode-formats?family=avery_berkel_xs",
+      expect.any(Object),
+    );
+
+    expect(await transport.listBranchOperators("branch-1")).toEqual([]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "http://localhost:8080/api/v1/branches/branch-1/operators",
+      expect.any(Object),
+    );
+
+    expect(await transport.syncScalesBatch(["scale-1"], "delta", true, { mode: "skip" })).toEqual(
+      [],
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "http://localhost:8080/api/v1/sync/batch",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          scale_ids: ["scale-1"],
+          mode: "delta",
+          include_deletes: true,
+          zero_dept_policy: { mode: "skip" },
+        }),
+      }),
+    );
+
+    await transport.applyPriceChanges(
+      [{ key: { did: 1, plu: 10 }, price_1: 500 }],
+      ["scale-1"],
+      true,
+      "branch-1",
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "http://localhost:8080/api/v1/catalog/price-changes",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    const weight = await transport.xsServiceReadWeight("192.168.1.50", 28822);
+    expect(weight.weight_display).toBe("0.500 kg");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "http://localhost:8080/api/v1/hardware/xs/service/weight?host=192.168.1.50&port=28822",
+      expect.any(Object),
+    );
+
+    await expect(transport.xtiRebootScale("192.168.1.60", "warm", 3002)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      8,
+      "http://localhost:8080/api/v1/hardware/xti/reboot",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ host: "192.168.1.60", port: 3002, reboot_type: "warm" }),
+      }),
+    );
+
+    await transport.readLogEntries("app.log", 200, "WARN");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      9,
+      "http://localhost:8080/api/v1/system/logs/entries?file_name=app.log&max_lines=200&level_filter=WARN",
+      expect.any(Object),
+    );
+  });
+
+  it("reconnects WebSocket with exponential backoff on close and cancels on unsubscribe", () => {
+    vi.useFakeTimers();
+    const sockets: FakeSocket[] = [];
+
+    class FakeSocket {
+      listeners: Record<string, Array<(ev?: unknown) => void>> = {};
+      closed = false;
+      constructor(public readonly url: string) {
+        sockets.push(this);
+      }
+      addEventListener(type: string, handler: (ev?: unknown) => void) {
+        this.listeners[type] ??= [];
+        this.listeners[type].push(handler);
+      }
+      emit(type: string, ev?: unknown) {
+        for (const fn of this.listeners[type] ?? []) {
+          fn(ev);
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+
+    vi.stubGlobal("WebSocket", FakeSocket);
+
+    const transport = new HttpWsTransport({
+      baseUrl: "http://localhost:8080",
+      wsReconnectBaseMs: 100,
+      wsReconnectMaxMs: 500,
+    });
+
+    const unsubscribe = transport.subscribe(() => {});
+    expect(sockets).toHaveLength(1);
+
+    // First unexpected disconnect -> reconnects after 100ms
+    sockets[0]?.emit("close");
+    vi.advanceTimersByTime(99);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(2);
+
+    // Second disconnect without opening -> backoff doubles to 200ms
+    sockets[1]?.emit("close");
+    vi.advanceTimersByTime(199);
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(3);
+
+    // Opening resets backoff to 100ms
+    sockets[2]?.emit("open");
+    sockets[2]?.emit("close");
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(4);
+
+    // Unsubscribing closes active socket and prevents further reconnects
+    unsubscribe();
+    expect(sockets[3]?.closed).toBe(true);
+    sockets[3]?.emit("close");
+    vi.advanceTimersByTime(10_000);
+    expect(sockets).toHaveLength(4);
+
+    vi.useRealTimers();
+  });
 });

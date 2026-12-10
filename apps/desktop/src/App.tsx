@@ -1,5 +1,6 @@
 import {
   type Branch,
+  DEFAULT_STORE_ID,
   type DepartmentTemplateScope,
   type DiscoveredScale,
   type DiscoveredScaleMatch,
@@ -115,7 +116,6 @@ interface SyncHistoryEntry {
   details: string;
 }
 
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const SYNC_HISTORY_STORAGE_KEY = "openscale.syncHistory";
 const DISMISSED_RELEASE_STORAGE_KEY = "openscale.dismissedReleaseVersion";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "openscale.sidebarCollapsed";

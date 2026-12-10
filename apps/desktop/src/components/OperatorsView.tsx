@@ -1,6 +1,7 @@
 import {
   type Branch,
   type BranchOperator,
+  DEFAULT_STORE_ID,
   type KeyboardDeployPayload,
   type KeyboardDeployTarget,
   type KeyboardDesignModel,
@@ -28,7 +29,6 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 const MAX_OPERATORS = 99;
 const MAX_SCALE_PAYROLL_LEN = 16;
 const MAX_SCALE_PIN_LEN = 7;
