@@ -8,6 +8,7 @@ authors.workspace = true
 description = "SQLx persistence layer (SQLite WAL, PostgreSQL-ready schema) for OpenScale."
 
 [dependencies]
+async-trait.workspace = true
 chrono.workspace = true
 openscale-domain = { path = "../openscale-domain" }
 serde.workspace = true

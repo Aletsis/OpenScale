@@ -5,7 +5,12 @@
 
 pub mod error;
 pub mod pool;
+pub mod ports;
 pub mod repos;
 
 pub use error::StorageError;
 pub use pool::{DEFAULT_LOCAL_BRANCH_ID, DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
+pub use ports::{
+    AuditPort, BranchPort, MasterTablesPort, OperatorPort, PluPort, SalesSnapshotPort, ScalePort,
+    ScaleSyncStatePort, SettingsPort, StoragePorts, SyncJobPort,
+};
