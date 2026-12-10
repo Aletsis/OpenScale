@@ -1,0 +1,148 @@
+mod config;
+mod scale_driver;
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use openscale_driver::DriverError;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use uuid::Uuid;
+
+use crate::protocol::{
+    ResponseBatch, XTI_DATA_PORT, XtiBanner, encode_instruction, read_response_batch,
+};
+
+#[derive(Debug, Clone)]
+pub struct XtiDriverConfig {
+    pub host: String,
+    pub port: u16,
+    pub io_timeout: Duration,
+    pub store_id: Uuid,
+}
+
+impl XtiDriverConfig {
+    pub fn new(host: impl Into<String>, store_id: Uuid) -> Self {
+        Self {
+            host: host.into(),
+            port: XTI_DATA_PORT,
+            io_timeout: Duration::from_secs(5),
+            store_id,
+        }
+    }
+}
+
+/// Persistent TCP driver for Avery Berkel XTi / XTRA scales (`XtraDataPort`).
+pub struct XtiDriver {
+    config: XtiDriverConfig,
+    stream: Option<TcpStream>,
+    banner: Option<XtiBanner>,
+}
+
+impl XtiDriver {
+    pub fn new(config: XtiDriverConfig) -> Self {
+        Self {
+            config,
+            stream: None,
+            banner: None,
+        }
+    }
+
+    pub fn banner(&self) -> Option<&XtiBanner> {
+        self.banner.as_ref()
+    }
+
+    pub(super) async fn send_instruction(
+        &mut self,
+        table_id: &str,
+        action_id: &str,
+        fields: &[(String, Vec<u8>)],
+    ) -> Result<ResponseBatch, DriverError> {
+        // Bulk table reads (e.g. PLU:READ with 700+ records) transfer the entire catalog
+        // in one response batch and need a wider read deadline than single-record ops.
+        let read_timeout = if action_id == "READ" {
+            self.config.io_timeout.max(Duration::from_secs(30))
+        } else {
+            self.config.io_timeout
+        };
+        self.send_instruction_with_timeout(table_id, action_id, fields, read_timeout)
+            .await
+    }
+
+    pub(super) async fn send_instruction_with_timeout(
+        &mut self,
+        table_id: &str,
+        action_id: &str,
+        fields: &[(String, Vec<u8>)],
+        read_timeout: Duration,
+    ) -> Result<ResponseBatch, DriverError> {
+        let payload = encode_instruction(table_id, action_id, fields);
+        let write_timeout = self.config.io_timeout;
+
+        let batch_res: Result<ResponseBatch, DriverError> = {
+            let stream = self.stream.as_mut().ok_or(DriverError::NotConnected)?;
+            async {
+                tokio::time::timeout(write_timeout, stream.write_all(&payload))
+                    .await
+                    .map_err(|_| DriverError::Timeout)??;
+                tokio::time::timeout(write_timeout, stream.flush())
+                    .await
+                    .map_err(|_| DriverError::Timeout)??;
+                let batch = tokio::time::timeout(read_timeout, read_response_batch(stream))
+                    .await
+                    .map_err(|_| DriverError::Timeout)??;
+                Ok(batch)
+            }
+            .await
+        };
+
+        let batch = match batch_res {
+            Ok(batch) => batch,
+            Err(err) => {
+                tracing::warn!(
+                    host = %self.config.host,
+                    port = self.config.port,
+                    table = table_id,
+                    action = action_id,
+                    error = %err,
+                    "XTi instruction failed"
+                );
+                if matches!(err, DriverError::Io(_) | DriverError::Timeout) {
+                    self.stream = None;
+                    self.banner = None;
+                }
+                return Err(err);
+            }
+        };
+
+        if !batch.is_ok() {
+            tracing::warn!(
+                host = %self.config.host,
+                table = table_id,
+                action = action_id,
+                status = %batch.status(),
+                message = ?batch.message(),
+                "XTi instruction returned non-OK status"
+            );
+            return Err(DriverError::Protocol {
+                code: batch.status().parse::<i32>().ok(),
+                message: batch.message().map(ToOwned::to_owned).unwrap_or_else(|| {
+                    format!(
+                        "{table_id}:{action_id} failed with STATUS={}",
+                        batch.status()
+                    )
+                }),
+            });
+        }
+
+        tracing::debug!(
+            host = %self.config.host,
+            table = table_id,
+            action = action_id,
+            records = batch.records.len(),
+            "XTi instruction completed"
+        );
+        Ok(batch)
+    }
+}
