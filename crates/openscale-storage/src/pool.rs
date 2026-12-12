@@ -67,16 +67,15 @@ pub fn apply_pending_restore(db_path: &Path) -> Result<bool, StorageError> {
     Ok(true)
 }
 
-/// Attempts and pause for [`rename_with_retry`]: about 5 s in total. Half a second was not enough
-/// on Windows, where other processes can keep a recently written database open.
-const RENAME_ATTEMPTS: u32 = 100;
-const RENAME_RETRY_DELAY: Duration = Duration::from_millis(50);
+/// Bounds the wait for every connection to be released when closing: about 2 s in total.
+const CLOSE_ATTEMPTS: u32 = 200;
+const CLOSE_RETRY_DELAY: Duration = Duration::from_millis(10);
 
-/// Retries `std::fs::rename` on transient Windows file-sharing locks
+/// Retries `std::fs::rename` briefly on transient Windows file-sharing locks
 /// (e.g. ERROR_SHARING_VIOLATION / os error 32 right after SQLite worker threads close).
 fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last_err = None;
-    for attempt in 0..RENAME_ATTEMPTS {
+    for attempt in 0..20 {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(err)
@@ -84,8 +83,8 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
                     || err.kind() == std::io::ErrorKind::PermissionDenied =>
             {
                 last_err = Some(err);
-                if attempt + 1 < RENAME_ATTEMPTS {
-                    std::thread::sleep(RENAME_RETRY_DELAY);
+                if attempt + 1 < 20 {
+                    std::thread::sleep(Duration::from_millis(25));
                 }
             }
             Err(err) => return Err(err),
@@ -336,7 +335,21 @@ impl Database {
         let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&self.pool)
             .await;
-        self.pool.close().await;
+
+        // `Pool::close` can return while a background task still holds a connection. The file then
+        // stays open, and Windows refuses to rename or delete it. Closing again after yielding
+        // lets that task finish and collects any connection it handed back.
+        for _ in 0..CLOSE_ATTEMPTS {
+            self.pool.close().await;
+            if self.pool.size() == 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(CLOSE_RETRY_DELAY).await;
+        }
+        tracing::warn!(
+            open_connections = self.pool.size(),
+            "SQLite pool closed with connections still open"
+        );
         Ok(())
     }
 
@@ -550,6 +563,25 @@ mod tests {
 
         assert_eq!(row.0, DEFAULT_LOCAL_STORE_ID.to_string());
         assert_eq!(row.1, "LOCAL");
+    }
+
+    #[tokio::test]
+    /// Comprueba que al cerrar no queda ninguna conexión abierta, ni siquiera las recién usadas.
+    async fn close_waits_until_every_connection_is_released() {
+        let dir = std::env::temp_dir().join(format!("openscale-close-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..40 {
+            let path = dir.join(format!("{i}.db"));
+            let db = Database::connect(&StorageConfig::new(&path)).await.unwrap();
+            let pool = db.pool().clone();
+            let (a, b) = tokio::join!(db.schema_version(), db.schema_version());
+            a.unwrap();
+            b.unwrap();
+
+            db.checkpoint_and_close().await.unwrap();
+            assert_eq!(pool.size(), 0, "connection left open on iteration {i}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
