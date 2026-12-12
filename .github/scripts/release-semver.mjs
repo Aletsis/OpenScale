@@ -77,6 +77,20 @@ function updateTomlSectionVersion(filePath, sectionHeader, version) {
   }
 }
 
+// Cargo.lock records the version of workspace/path crates (entries without a `source`).
+// Keep them in step with Cargo.toml so `cargo --locked` works on the release commit.
+function updateCargoLockVersions(filePath, version) {
+  if (!existsSync(filePath)) return;
+  const content = readFileSync(filePath, "utf8");
+  const updated = content.replace(
+    /(\[\[package\]\]\r?\nname = "openscale-[^"]+"\r?\nversion = ")[^"]+("\r?\n)(?!source = )/g,
+    `$1${version}$2`,
+  );
+  if (updated !== content) {
+    writeFileSync(filePath, updated, "utf8");
+  }
+}
+
 function applyVersion(version) {
   const jsonFiles = [
     "package.json",
@@ -91,6 +105,8 @@ function applyVersion(version) {
   }
   updateTomlSectionVersion("Cargo.toml", "[workspace.package]", version);
   updateTomlSectionVersion("apps/desktop/src-tauri/Cargo.toml", "[package]", version);
+  updateCargoLockVersions("Cargo.lock", version);
+  updateCargoLockVersions("apps/desktop/src-tauri/Cargo.lock", version);
 }
 
 function emitOutputs(outputs) {

@@ -173,7 +173,10 @@ pub async fn retry_scale_pending_sync(
 }
 
 #[tauri::command]
-pub async fn dismiss_sync_item(state: State<'_, DesktopState>, item_id: Uuid) -> Result<bool, String> {
+pub async fn dismiss_sync_item(
+    state: State<'_, DesktopState>,
+    item_id: Uuid,
+) -> Result<bool, String> {
     let ctx = format!("item_id={item_id}");
     state
         .app

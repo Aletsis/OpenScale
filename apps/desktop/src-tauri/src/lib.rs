@@ -18,8 +18,8 @@ use commands::system::*;
 use logging::{LogManager, format_error_chain};
 use openscale_app::{
     BACKUPS_DIR_NAME, DEFAULT_HEALTH_CHECK_INTERVAL, InstallCheckResult, OpenScaleApp,
-    default_system_data_dir, default_user_data_dir, inspect_installation_with_fallback,
-    record_installation_with_fallback,
+    default_system_data_dir, default_user_data_dir, forward_scale_events,
+    inspect_installation_with_fallback, record_installation_with_fallback,
 };
 use openscale_storage::{Database, StorageConfig, apply_pending_restore};
 use tauri::{Emitter, Manager};
@@ -316,19 +316,17 @@ pub fn run() {
             })?;
 
             // Forward real-time ScaleManager events to Tauri frontend
-            let mut rx = core.scales.subscribe();
+            let rx = core.scales.subscribe();
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                while let Ok(event) = rx.recv().await {
-                    if let Err(err) = handle.emit("openscale://event", &event) {
-                        tracing::warn!(
-                            target: "openscale_desktop::events",
-                            error = %err,
-                            "Failed to emit openscale://event to frontend"
-                        );
-                    }
+            tauri::async_runtime::spawn(forward_scale_events(rx, move |event| {
+                if let Err(err) = handle.emit("openscale://event", &event) {
+                    tracing::warn!(
+                        target: "openscale_desktop::events",
+                        error = %err,
+                        "Failed to emit openscale://event to frontend"
+                    );
                 }
-            });
+            }));
 
             // Start periodic background connectivity monitor for all registered scales
             let monitor_app = core.clone();
@@ -343,8 +341,7 @@ pub fn run() {
             let backups_dir = data_dir.join(BACKUPS_DIR_NAME);
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                let mut interval =
-                    tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
                 loop {
                     interval.tick().await;
                     match backup_app

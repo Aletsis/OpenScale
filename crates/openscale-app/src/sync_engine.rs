@@ -434,7 +434,10 @@ impl SyncEngine {
         let mut warnings: Vec<String> = Vec::new();
         let mut scale_unreachable_reason: Option<String> = None;
 
-        let active_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
+        let catalog_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
+        // Keys the catalog occupies on the scale itself, after any in-flight DID remap. Deletions
+        // must be computed from these, or a remapped PLU would look like an orphan and be removed.
+        let mut active_keys = catalog_keys.clone();
 
         for plu in &catalog {
             let mut outgoing = plu.clone();
@@ -454,7 +457,7 @@ impl SyncEngine {
                         let remapped_key = PluKey::new(safe_did, outgoing.key.plu)?;
                         // Warn about collisions but preserve the explicitly requested remap;
                         // operators can inspect the resulting warning in the sync report.
-                        if active_keys.contains(&remapped_key) {
+                        if catalog_keys.contains(&remapped_key) {
                             warnings.push(format!(
                                 "Colisión al remapear PLU 0:{} -> {}:{} en XTi: ya existe un PLU con esa llave en el catálogo",
                                 outgoing.key.plu, safe_did, outgoing.key.plu
@@ -465,6 +468,7 @@ impl SyncEngine {
                                 outgoing.key.plu, outgoing.description, safe_did, outgoing.key.plu
                             ));
                         }
+                        active_keys.insert(remapped_key);
                         outgoing.key = remapped_key;
                         remapped_zero_dept += 1;
                     }

@@ -6,6 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use openscale_app::{
     ImportCategory, ImportSelection, OpenScaleApp, ScaleImportApplyRequest, SyncMode,
+    ZeroDeptPolicy,
 };
 use openscale_domain::types::new_id;
 use openscale_domain::{
@@ -1919,4 +1920,73 @@ async fn per_branch_price_override_and_partial_send_visibility() {
     app.scales.unregister(scale_n1).await;
     app.scales.unregister(scale_n2).await;
     app.scales.unregister(scale_s1).await;
+}
+
+#[tokio::test]
+async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XTi".to_string(),
+            family: ScaleFamily::AveryBerkelXti,
+            ip_address: "192.168.9.120".to_string(),
+            data_port: 3002,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Unknown,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    let state = Arc::new(Mutex::new(InMemoryDriverState::default()));
+    app.scales
+        .register_driver(
+            scale_id,
+            Box::new(MockScaleDriver {
+                state: Arc::clone(&state),
+            }),
+        )
+        .await;
+
+    let mut zero_dept = sample_plu(100, "SIN DEPARTAMENTO", 1000);
+    zero_dept.key = PluKey::new(0, 100).unwrap();
+    app.upsert_plu(zero_dept).await.unwrap();
+    app.upsert_plu(sample_plu(7, "TEMPORAL", 500))
+        .await
+        .unwrap();
+
+    let remapped_key = PluKey::new(5, 100).unwrap();
+    let policy = ZeroDeptPolicy::Remap { target_did: 5 };
+    let first = app
+        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .await
+        .unwrap();
+    assert_eq!((first.sent_plus, first.deleted_plus), (2, 0));
+
+    let second = app
+        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .await
+        .unwrap();
+    assert_eq!((second.sent_plus, second.deleted_plus), (0, 0));
+    assert!(state.lock().unwrap().plus.contains_key(&remapped_key));
+
+    // Genuine removals must still propagate.
+    app.delete_plu(PluKey::new(1, 7).unwrap()).await.unwrap();
+    app.delete_plu(PluKey::new(0, 100).unwrap()).await.unwrap();
+    let third = app
+        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .await
+        .unwrap();
+    assert_eq!(third.deleted_plus, 2);
+    assert!(state.lock().unwrap().plus.is_empty());
 }

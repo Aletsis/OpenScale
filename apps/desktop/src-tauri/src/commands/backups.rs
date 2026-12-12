@@ -33,7 +33,9 @@ fn db_path_for(state: &DesktopState) -> PathBuf {
 }
 
 #[tauri::command]
-pub async fn get_backups_dir_info(state: State<'_, DesktopState>) -> Result<BackupsDirInfo, String> {
+pub async fn get_backups_dir_info(
+    state: State<'_, DesktopState>,
+) -> Result<BackupsDirInfo, String> {
     let dir = backups_dir_for(&state);
     if let Err(err) = std::fs::create_dir_all(&dir) {
         return Err(log_cmd_err(
@@ -282,8 +284,16 @@ fn base64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
-        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
         let n = (b0 << 16) | (b1 << 8) | b2;
 
         out.push(B64_ALPHABET[((n >> 18) & 0x3F) as usize] as char);
@@ -314,15 +324,12 @@ fn base64_val(byte: u8) -> Option<u8> {
 }
 
 fn base64_decode(input: &str) -> Result<Vec<u8>, &'static str> {
-    let cleaned: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if cleaned.len() % 4 != 0 {
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !cleaned.len().is_multiple_of(4) {
         return Err("invalid base64 length");
     }
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    for chunk in cleaned.chunks_exact(4) {
+    for chunk in cleaned.as_chunks::<4>().0 {
         let v0 = base64_val(chunk[0]).ok_or("invalid base64 character")?;
         let v1 = base64_val(chunk[1]).ok_or("invalid base64 character")?;
         out.push((v0 << 2) | (v1 >> 4));
