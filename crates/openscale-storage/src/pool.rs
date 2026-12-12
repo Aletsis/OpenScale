@@ -432,12 +432,11 @@ impl Database {
             .execute(&mut *conn)
             .await?;
         for table in tables {
-            let exists: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            )
-            .bind(table)
-            .fetch_optional(&mut *conn)
-            .await?;
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+                    .bind(table)
+                    .fetch_optional(&mut *conn)
+                    .await?;
             if exists.is_some() {
                 sqlx::query(&format!("DELETE FROM \"{table}\""))
                     .execute(&mut *conn)
@@ -454,12 +453,11 @@ impl Database {
     /// Counts rows across the main OpenScale tables for backup manifest summaries.
     pub async fn collect_table_counts(&self) -> Result<DatabaseTableCounts, StorageError> {
         let count_of = |table: &'static str| async move {
-            let exists: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            )
-            .bind(table)
-            .fetch_optional(&self.pool)
-            .await?;
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+                    .bind(table)
+                    .fetch_optional(&self.pool)
+                    .await?;
             if exists.is_none() {
                 return Ok::<usize, StorageError>(0);
             }
@@ -506,10 +504,7 @@ pub struct DatabaseTableCounts {
 }
 
 fn is_safe_sql_identifier(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]

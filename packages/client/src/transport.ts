@@ -6,8 +6,8 @@ import type { NetworkParametersWireDto } from "./scale-network-defaults.js";
 import type {
   BackupEntry,
   BackupPolicy,
-  BackupsDirInfo,
   BackupVerificationResult,
+  BackupsDirInfo,
   BarcodeDeployReport,
   BarcodeFormat,
   Branch,

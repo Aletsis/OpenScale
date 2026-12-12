@@ -1,8 +1,8 @@
 import type {
   BackupEntry,
   BackupPolicy,
-  BackupsDirInfo,
   BackupVerificationResult,
+  BackupsDirInfo,
   BarcodeDeployReport,
   BarcodeFormat,
   Branch,

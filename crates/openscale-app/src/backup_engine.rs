@@ -17,9 +17,7 @@ use openscale_domain::{
     StoredText, Tare, TaxRate,
 };
 use openscale_driver::{DriverError, ScaleSettings748};
-use openscale_storage::{
-    Database, DatabaseTableCounts, StorageConfig, pending_restore_path,
-};
+use openscale_storage::{Database, DatabaseTableCounts, StorageConfig, pending_restore_path};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -591,9 +589,8 @@ pub fn decode_osbak(bytes: &[u8]) -> Result<(BackupManifest, Vec<u8>), AppError>
         ));
     }
     let manifest: BackupManifest =
-        serde_json::from_slice(&bytes[BACKUP_MAGIC.len() + 4..payload_offset]).map_err(|e| {
-            AppError::Validation(format!("invalid backup manifest JSON: {e}"))
-        })?;
+        serde_json::from_slice(&bytes[BACKUP_MAGIC.len() + 4..payload_offset])
+            .map_err(|e| AppError::Validation(format!("invalid backup manifest JSON: {e}")))?;
     if manifest.format_version != BACKUP_FORMAT_VERSION {
         return Err(AppError::Validation(format!(
             "unsupported backup format version {} (expected {})",
@@ -669,7 +666,13 @@ fn build_backup_filename(
     id: &str,
 ) -> String {
     let ts = created_at.format("%Y%m%d-%H%M%S");
-    let short_id: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
+    // Use the trailing random segment of UUIDv7 (leading chars are timestamp bits and collide within ~65s).
+    let cleaned_id: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let short_id = if cleaned_id.len() > 8 {
+        &cleaned_id[cleaned_id.len() - 8..]
+    } else {
+        cleaned_id.as_str()
+    };
     format!(
         "{}-{}-{}-{}.{}",
         kind.file_prefix(),
@@ -810,7 +813,7 @@ impl OpenScaleApp {
                 file_size_bytes,
             });
         }
-        entries.sort_by(|a, b| b.manifest.created_at.cmp(&a.manifest.created_at));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.manifest.created_at));
         Ok(entries)
     }
 
@@ -866,9 +869,7 @@ impl OpenScaleApp {
         let created_at = Utc::now();
         let id = new_id().to_string();
         let payload_sha256 = sha256_hex(&payload);
-        let cleaned_note = note
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty());
+        let cleaned_note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
 
         let manifest = BackupManifest {
             format_version: BACKUP_FORMAT_VERSION,
@@ -1126,13 +1127,12 @@ impl OpenScaleApp {
             unsupported_sections,
         };
 
-        let payload = serde_json::to_vec(&snapshot)
-            .map_err(|e| AppError::Validation(format!("failed to serialize scale snapshot: {e}")))?;
+        let payload = serde_json::to_vec(&snapshot).map_err(|e| {
+            AppError::Validation(format!("failed to serialize scale snapshot: {e}"))
+        })?;
         let id = new_id().to_string();
         let payload_sha256 = sha256_hex(&payload);
-        let cleaned_note = note
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty());
+        let cleaned_note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
 
         let manifest = BackupManifest {
             format_version: BACKUP_FORMAT_VERSION,
@@ -1208,7 +1208,9 @@ impl OpenScaleApp {
 
         match manifest.payload_format {
             BackupPayloadFormat::Sqlite => {
-                if payload.len() < SQLITE_MAGIC.len() || &payload[..SQLITE_MAGIC.len()] != SQLITE_MAGIC {
+                if payload.len() < SQLITE_MAGIC.len()
+                    || &payload[..SQLITE_MAGIC.len()] != SQLITE_MAGIC
+                {
                     return Ok(BackupVerificationResult {
                         backup_id: backup_id.to_string(),
                         valid: false,
@@ -1315,9 +1317,10 @@ impl OpenScaleApp {
                     res?;
                 }
                 BackupPayloadFormat::ScaleSnapshotJson => {
-                    let _: ScaleSnapshotPayload = serde_json::from_slice(&payload).map_err(|e| {
-                        AppError::Validation(format!("invalid scale snapshot payload: {e}"))
-                    })?;
+                    let _: ScaleSnapshotPayload =
+                        serde_json::from_slice(&payload).map_err(|e| {
+                            AppError::Validation(format!("invalid scale snapshot payload: {e}"))
+                        })?;
                 }
             }
 
@@ -1360,17 +1363,18 @@ impl OpenScaleApp {
         // Case 2: Raw SQLite .db file fallback
         if bytes.len() >= SQLITE_MAGIC.len() && &bytes[..SQLITE_MAGIC.len()] == SQLITE_MAGIC {
             let tmp_db = temp_work_path(backups_dir, "import-raw", "db");
-            let inspect_res: Result<(Vec<u8>, DatabaseTableCounts, Option<i64>), AppError> = async {
-                fs::write(&tmp_db, bytes)?;
-                let db = Database::connect(&StorageConfig::new(&tmp_db)).await?;
-                db.integrity_check().await?;
-                let counts = db.collect_table_counts().await?;
-                let schema_version = db.schema_version().await?;
-                db.checkpoint_and_close().await?;
-                let normalized_bytes = fs::read(&tmp_db)?;
-                Ok((normalized_bytes, counts, schema_version))
-            }
-            .await;
+            let inspect_res: Result<(Vec<u8>, DatabaseTableCounts, Option<i64>), AppError> =
+                async {
+                    fs::write(&tmp_db, bytes)?;
+                    let db = Database::connect(&StorageConfig::new(&tmp_db)).await?;
+                    db.integrity_check().await?;
+                    let counts = db.collect_table_counts().await?;
+                    let schema_version = db.schema_version().await?;
+                    db.checkpoint_and_close().await?;
+                    let normalized_bytes = fs::read(&tmp_db)?;
+                    Ok((normalized_bytes, counts, schema_version))
+                }
+                .await;
             cleanup_sqlite_temp(&tmp_db);
 
             let (payload, counts, schema_version) = inspect_res?;
@@ -1832,8 +1836,8 @@ impl OpenScaleApp {
             .collect();
 
         // Already sorted newest first; drop oldest beyond retention cap.
-        auto_entries.sort_by(|a, b| b.manifest.created_at.cmp(&a.manifest.created_at));
-        pre_restore_entries.sort_by(|a, b| b.manifest.created_at.cmp(&a.manifest.created_at));
+        auto_entries.sort_by_key(|a| std::cmp::Reverse(a.manifest.created_at));
+        pre_restore_entries.sort_by_key(|a| std::cmp::Reverse(a.manifest.created_at));
 
         let mut result = PruneBackupsResult::default();
         for entry in auto_entries.into_iter().skip(policy.max_auto_backups) {
@@ -1937,10 +1941,7 @@ where
     }
 }
 
-fn single_section_result(
-    section: &str,
-    res: Result<(), AppError>,
-) -> ScaleRestoreSectionResult {
+fn single_section_result(section: &str, res: Result<(), AppError>) -> ScaleRestoreSectionResult {
     match res {
         Ok(()) => ScaleRestoreSectionResult {
             section: section.to_string(),
@@ -1984,7 +1985,7 @@ mod tests {
         dir
     }
 
-    fn sample_plu(store_id: Uuid, plu_num: u32, name: &str, price_cents: i64) -> Plu {
+    fn sample_plu(store_id: Uuid, plu_num: u64, name: &str, price_cents: i64) -> Plu {
         let mut plu = Plu {
             id: new_id(),
             key: PluKey::new(1, plu_num).unwrap(),
@@ -2050,7 +2051,13 @@ mod tests {
 
         assert_eq!(full_backup.manifest.kind, BackupKind::Database);
         assert_eq!(
-            full_backup.manifest.summary.db_counts.as_ref().unwrap().plus,
+            full_backup
+                .manifest
+                .summary
+                .db_counts
+                .as_ref()
+                .unwrap()
+                .plus,
             2
         );
 
@@ -2221,6 +2228,474 @@ mod tests {
 
         let remaining = app.list_backups(&backups_dir).await.unwrap();
         assert_eq!(remaining.len(), 4); // 2 manual + 1 auto + 1 pre_restore
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn policy_roundtrip_dir_info_and_scheduled_backup() {
+        let dir = temp_test_dir("policy");
+        let backups_dir = dir.join("backups");
+        let db_path = dir.join("openscale.db");
+        let db = Database::connect(&StorageConfig::new(&db_path))
+            .await
+            .unwrap();
+        let app = OpenScaleApp::new(db);
+
+        let default_policy = app.get_backup_policy().await.unwrap();
+        assert!(default_policy.auto_backup_enabled);
+        assert_eq!(default_policy.interval_hours, 24);
+
+        // Save policy with out-of-range values to verify clamping.
+        let saved = app
+            .save_backup_policy(BackupPolicy {
+                auto_backup_enabled: false,
+                interval_hours: 0,
+                max_auto_backups: 999,
+                max_pre_restore_backups: 0,
+                backup_on_startup_if_due: true,
+                pre_restore_safety_backup: true,
+                default_db_selection: DatabaseBackupSelection::all(),
+                last_auto_backup_at: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(saved.interval_hours, 1);
+        assert_eq!(saved.max_auto_backups, 100);
+        assert_eq!(saved.max_pre_restore_backups, 1);
+
+        // Disabled -> not executed unless forced.
+        let skipped = app
+            .run_scheduled_backup_if_due(&backups_dir, "0.27.0", false)
+            .await
+            .unwrap();
+        assert!(!skipped.executed);
+
+        // Enable auto backup -> due immediately because last_auto_backup_at is None.
+        let mut enabled = saved;
+        enabled.auto_backup_enabled = true;
+        enabled.interval_hours = 24;
+        app.save_backup_policy(enabled).await.unwrap();
+
+        let ran = app
+            .run_scheduled_backup_if_due(&backups_dir, "0.27.0", false)
+            .await
+            .unwrap();
+        assert!(ran.executed);
+        assert!(ran.backup.is_some());
+
+        // Immediately afterwards -> not due yet.
+        let not_due = app
+            .run_scheduled_backup_if_due(&backups_dir, "0.27.0", false)
+            .await
+            .unwrap();
+        assert!(!not_due.executed);
+
+        // Forced run executes even when not due.
+        let forced = app
+            .run_scheduled_backup_if_due(&backups_dir, "0.27.0", true)
+            .await
+            .unwrap();
+        assert!(forced.executed);
+
+        let all = app.list_backups(&backups_dir).await.unwrap();
+        assert_eq!(all.len(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn export_import_raw_sqlite_and_delete_backup() {
+        let dir = temp_test_dir("import-export");
+        let backups_dir = dir.join("backups");
+        let db_path = dir.join("openscale.db");
+        let db = Database::connect(&StorageConfig::new(&db_path))
+            .await
+            .unwrap();
+        let app = OpenScaleApp::new(db);
+
+        // Empty selection is rejected.
+        let empty = DatabaseBackupSelection {
+            catalog: false,
+            scales_and_branches: false,
+            operators: false,
+            settings_and_profiles: false,
+            history_and_reports: false,
+        };
+        assert!(
+            app.create_database_backup(&backups_dir, empty, BackupTrigger::Manual, None, "0.27.0")
+                .await
+                .is_err()
+        );
+
+        let created = app
+            .create_database_backup(
+                &backups_dir,
+                DatabaseBackupSelection::all(),
+                BackupTrigger::Manual,
+                Some("  initial note  ".to_string()),
+                "0.27.0",
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.manifest.note.as_deref(), Some("initial note"));
+
+        let (exported_name, exported_bytes) = app
+            .export_backup_bytes(&backups_dir, &created.manifest.id)
+            .await
+            .unwrap();
+        assert_eq!(exported_name, created.file_name);
+        assert!(!exported_bytes.is_empty());
+
+        // Delete original and re-import via .osbak bytes.
+        assert!(
+            app.delete_backup(&backups_dir, &created.manifest.id)
+                .await
+                .unwrap()
+        );
+        let reimported = app
+            .import_backup_bytes(&backups_dir, &exported_name, &exported_bytes, "0.27.0")
+            .await
+            .unwrap();
+        assert_eq!(reimported.manifest.kind, BackupKind::Database);
+
+        // Import raw SQLite .db bytes fallback.
+        let raw_db_bytes = fs::read(&db_path).unwrap();
+        let raw_imported = app
+            .import_backup_bytes(&backups_dir, "legacy.db", &raw_db_bytes, "0.27.0")
+            .await
+            .unwrap();
+        assert_eq!(raw_imported.manifest.kind, BackupKind::Database);
+        assert_eq!(raw_imported.manifest.trigger, BackupTrigger::Manual);
+
+        // Invalid bytes are rejected.
+        assert!(
+            app.import_backup_bytes(&backups_dir, "junk.bin", b"not a backup", "0.27.0")
+                .await
+                .is_err()
+        );
+
+        // decode_osbak error paths.
+        assert!(decode_osbak(b"short").is_err());
+        assert!(decode_osbak(b"BADMAGIC1234567890").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn scale_backup_verify_import_and_restore_roundtrip() {
+        use async_trait::async_trait;
+        use openscale_domain::{Scale, ScaleStatus};
+        use openscale_driver::{DriverCapabilities, ScaleDateTime, ScaleDriver, ScaleInfo};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct BackupMockState {
+            plus: Vec<Plu>,
+            departments: Vec<Department>,
+            tares: Vec<Tare>,
+            tax_rates: Vec<TaxRate>,
+            stored_texts: Vec<StoredText>,
+            barcode_formats: Vec<BarcodeFormat>,
+            label_formats: Vec<LabelFormat>,
+            operators: Vec<ScaleOperatorRecord>,
+        }
+
+        struct BackupMockDriver {
+            state: Arc<Mutex<BackupMockState>>,
+        }
+
+        #[async_trait]
+        impl ScaleDriver for BackupMockDriver {
+            fn capabilities(&self) -> DriverCapabilities {
+                DriverCapabilities::xs_default()
+            }
+            async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+                Ok(ScaleInfo {
+                    family: ScaleFamily::AveryBerkelXs,
+                    model: "XS200".to_string(),
+                    serial_number: Some("MOCK-BK".to_string()),
+                    firmware_version: "1.0".to_string(),
+                    protocol_version: Some("1.0".to_string()),
+                    mac_address: None,
+                    requires_auth: false,
+                })
+            }
+            async fn disconnect(&mut self) -> Result<(), DriverError> {
+                Ok(())
+            }
+            async fn ping(&mut self) -> Result<(), DriverError> {
+                Ok(())
+            }
+            async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+                self.connect().await
+            }
+            async fn get_datetime(&mut self) -> Result<ScaleDateTime, DriverError> {
+                Ok(ScaleDateTime {
+                    year: 2026,
+                    month: 12,
+                    day: 11,
+                    hour: 12,
+                    minute: 0,
+                    second: 0,
+                })
+            }
+            async fn set_datetime(&mut self, _dt: ScaleDateTime) -> Result<(), DriverError> {
+                Ok(())
+            }
+            async fn read_plu(&mut self, _key: PluKey) -> Result<Option<Plu>, DriverError> {
+                Ok(None)
+            }
+            async fn list_plus(
+                &mut self,
+                _from: Option<PluKey>,
+                _to: Option<PluKey>,
+            ) -> Result<Vec<Plu>, DriverError> {
+                Ok(self.state.lock().unwrap().plus.clone())
+            }
+            async fn count_plus(&mut self) -> Result<u64, DriverError> {
+                Ok(self.state.lock().unwrap().plus.len() as u64)
+            }
+            async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), DriverError> {
+                self.state.lock().unwrap().plus.push(plu.clone());
+                Ok(())
+            }
+            async fn delete_plu(&mut self, _key: PluKey) -> Result<(), DriverError> {
+                Ok(())
+            }
+            async fn change_price(
+                &mut self,
+                _key: PluKey,
+                _price_1: MoneyCents,
+                _price_2: Option<MoneyCents>,
+                _price_3: Option<MoneyCents>,
+            ) -> Result<(), DriverError> {
+                Ok(())
+            }
+            async fn list_departments(&mut self) -> Result<Vec<Department>, DriverError> {
+                Ok(self.state.lock().unwrap().departments.clone())
+            }
+            async fn upsert_department(&mut self, dept: &Department) -> Result<(), DriverError> {
+                self.state.lock().unwrap().departments.push(dept.clone());
+                Ok(())
+            }
+            async fn list_tares(&mut self) -> Result<Vec<Tare>, DriverError> {
+                Ok(self.state.lock().unwrap().tares.clone())
+            }
+            async fn upsert_tare(&mut self, tare: &Tare) -> Result<(), DriverError> {
+                self.state.lock().unwrap().tares.push(tare.clone());
+                Ok(())
+            }
+            async fn list_tax_rates(&mut self) -> Result<Vec<TaxRate>, DriverError> {
+                Ok(self.state.lock().unwrap().tax_rates.clone())
+            }
+            async fn upsert_tax_rate(&mut self, tax: &TaxRate) -> Result<(), DriverError> {
+                self.state.lock().unwrap().tax_rates.push(tax.clone());
+                Ok(())
+            }
+            async fn list_stored_texts(&mut self) -> Result<Vec<StoredText>, DriverError> {
+                Ok(self.state.lock().unwrap().stored_texts.clone())
+            }
+            async fn upsert_stored_text(
+                &mut self,
+                text: &StoredText,
+                _table: u8,
+            ) -> Result<(), DriverError> {
+                self.state.lock().unwrap().stored_texts.push(text.clone());
+                Ok(())
+            }
+            async fn list_barcode_formats(&mut self) -> Result<Vec<BarcodeFormat>, DriverError> {
+                Ok(self.state.lock().unwrap().barcode_formats.clone())
+            }
+            async fn upsert_barcode_format(
+                &mut self,
+                fmt: &BarcodeFormat,
+            ) -> Result<(), DriverError> {
+                self.state.lock().unwrap().barcode_formats.push(fmt.clone());
+                Ok(())
+            }
+            async fn list_label_formats(&mut self) -> Result<Vec<LabelFormat>, DriverError> {
+                Ok(self.state.lock().unwrap().label_formats.clone())
+            }
+            async fn upsert_label_format(&mut self, fmt: &LabelFormat) -> Result<(), DriverError> {
+                self.state.lock().unwrap().label_formats.push(fmt.clone());
+                Ok(())
+            }
+            async fn list_operators(&mut self) -> Result<Vec<ScaleOperatorRecord>, DriverError> {
+                Ok(self.state.lock().unwrap().operators.clone())
+            }
+            async fn upsert_operator(
+                &mut self,
+                op: &ScaleOperatorRecord,
+            ) -> Result<(), DriverError> {
+                self.state.lock().unwrap().operators.push(op.clone());
+                Ok(())
+            }
+        }
+
+        let dir = temp_test_dir("scale-backup");
+        let backups_dir = dir.join("backups");
+        let db = Database::connect_in_memory().await.unwrap();
+        let app = OpenScaleApp::new(db);
+        let meta = SyncMetadata::new(app.store_id);
+
+        let xs_scale = Scale {
+            id: new_id(),
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XS Carniceria".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            model: Some("XS200".to_string()),
+            ip_address: "10.0.5.10".to_string(),
+            data_port: 3001,
+            service_port: Some(1500),
+            serial_number: Some("MOCK-BK".to_string()),
+            protocol_version: None,
+            mac_address: None,
+            firmware_version: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: meta.clone(),
+        };
+        let xti_scale = Scale {
+            id: new_id(),
+            family: ScaleFamily::AveryBerkelXti,
+            name: "XTi Panaderia".to_string(),
+            ip_address: "10.0.5.11".to_string(),
+            data_port: 6123,
+            ..xs_scale.clone()
+        };
+        app.scale_repo().upsert(&xs_scale).await.unwrap();
+        app.scale_repo().upsert(&xti_scale).await.unwrap();
+
+        let state = Arc::new(Mutex::new(BackupMockState {
+            plus: vec![sample_plu(app.store_id, 10, "Arrachera", 25000)],
+            departments: vec![Department {
+                id: new_id(),
+                did: 1,
+                name: "Carnes".to_string(),
+                meta: meta.clone(),
+            }],
+            tares: vec![Tare {
+                id: new_id(),
+                cid: 1,
+                name: "Charola".to_string(),
+                weight_grams: 25,
+                meta: meta.clone(),
+            }],
+            tax_rates: vec![TaxRate {
+                id: new_id(),
+                tax_id: 1,
+                name: "IVA".to_string(),
+                rate_basis_points: 1600,
+                meta: meta.clone(),
+            }],
+            stored_texts: vec![StoredText {
+                id: new_id(),
+                category_id: 0,
+                text_id: 1,
+                title: "Nota".to_string(),
+                content: "Fresco".to_string(),
+                meta: meta.clone(),
+            }],
+            barcode_formats: vec![BarcodeFormat {
+                id: new_id(),
+                family: ScaleFamily::AveryBerkelXs,
+                bid: 1,
+                name: "EAN13".to_string(),
+                definition_json: "{}".to_string(),
+                meta: meta.clone(),
+            }],
+            label_formats: vec![LabelFormat {
+                id: new_id(),
+                family: ScaleFamily::AveryBerkelXs,
+                pfid: 1,
+                name: "Std".to_string(),
+                width_tenths_mm: 580,
+                height_tenths_mm: 400,
+                definition_json: "{}".to_string(),
+                raw_binary: None,
+                raw_xml: None,
+                meta: meta.clone(),
+            }],
+            operators: vec![ScaleOperatorRecord {
+                operator_id: 1,
+                scale_name: "Ana".to_string(),
+                pin: "1234".to_string(),
+                security_level: 1,
+                training_mode: false,
+                logged_on: false,
+            }],
+        }));
+        app.scales
+            .register_driver(
+                xs_scale.id,
+                Box::new(BackupMockDriver {
+                    state: Arc::clone(&state),
+                }),
+            )
+            .await;
+
+        let backup = app
+            .create_scale_backup(
+                &backups_dir,
+                xs_scale.id,
+                ScaleBackupSelection::default(),
+                BackupTrigger::Manual,
+                Some("Before maintenance".to_string()),
+                "0.27.0",
+            )
+            .await
+            .unwrap();
+        assert_eq!(backup.manifest.kind, BackupKind::Scale);
+
+        let verify = app
+            .verify_backup(&backups_dir, &backup.manifest.id)
+            .await
+            .unwrap();
+        assert!(verify.valid);
+
+        // Re-import the scale .osbak archive.
+        let (fname, bytes) = app
+            .export_backup_bytes(&backups_dir, &backup.manifest.id)
+            .await
+            .unwrap();
+        let imported = app
+            .import_backup_bytes(&backups_dir, &fname, &bytes, "0.27.0")
+            .await
+            .unwrap();
+        assert_eq!(imported.manifest.kind, BackupKind::Scale);
+
+        // Incompatible family scale is rejected.
+        assert!(
+            app.restore_scale_backup(
+                &backups_dir,
+                &backup.manifest.id,
+                xti_scale.id,
+                ScaleBackupSelection::default_for_restore(),
+                false,
+                "0.27.0",
+            )
+            .await
+            .is_err()
+        );
+
+        // Restore onto compatible XS scale with pre-restore safety backup.
+        let restore_res = app
+            .restore_scale_backup(
+                &backups_dir,
+                &backup.manifest.id,
+                xs_scale.id,
+                ScaleBackupSelection::default_for_restore(),
+                true,
+                "0.27.0",
+            )
+            .await
+            .unwrap();
+        assert!(restore_res.pre_restore_backup_id.is_some());
+        assert!(restore_res.total_succeeded >= 8);
+        assert_eq!(restore_res.total_failed, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

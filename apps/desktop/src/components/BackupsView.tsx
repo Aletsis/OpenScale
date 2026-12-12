@@ -1,8 +1,8 @@
 import type {
   BackupEntry,
   BackupPolicy,
-  BackupsDirInfo,
   BackupVerificationResult,
+  BackupsDirInfo,
   DatabaseBackupSelection,
   Scale,
   ScaleBackupSelection,
@@ -184,9 +184,10 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
   const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
-    if (!selectedScaleId && scales.length > 0) {
-      setSelectedScaleId(scales[0].id);
-      setScaleSelection(defaultScaleSelectionFor(scales[0]));
+    const firstScale = scales[0];
+    if (!selectedScaleId && firstScale) {
+      setSelectedScaleId(firstScale.id);
+      setScaleSelection(defaultScaleSelectionFor(firstScale));
     }
   }, [scales, selectedScaleId]);
 
@@ -464,8 +465,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
   const isRestoreDbFullStaged = useMemo(() => {
     if (restoreTarget?.manifest.kind !== "database") return false;
     const backupSelection = restoreTarget.manifest.summary.db_selection;
-    const backupIsFull =
-      !backupSelection || Object.values(backupSelection).every(Boolean);
+    const backupIsFull = !backupSelection || Object.values(backupSelection).every(Boolean);
     const selectedIsFull = Object.values(restoreDbSelection).every(Boolean);
     return backupIsFull && selectedIsFull;
   }, [restoreTarget, restoreDbSelection]);
@@ -525,11 +525,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </p>
             </div>
           </div>
-          <Button
-            size="sm"
-            variant="default"
-            onClick={() => void transport.restartApp?.()}
-          >
+          <Button size="sm" variant="default" onClick={() => void transport.restartApp?.()}>
             <RotateCcw className="h-3.5 w-3.5" />
             {t("backups.pendingRestoreBanner.restartNow")}
           </Button>
@@ -817,10 +813,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                 </div>
                 <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
                   {DB_SECTION_KEYS.map((key) => (
-                    <label
-                      key={key}
-                      className="flex cursor-pointer items-start gap-2.5 text-sm"
-                    >
+                    <label key={key} className="flex cursor-pointer items-start gap-2.5 text-sm">
                       <input
                         type="checkbox"
                         className="mt-1 h-4 w-4 rounded border-border accent-primary"
@@ -830,9 +823,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                         }
                       />
                       <span className="leading-tight">
-                        <span className="block font-medium">
-                          {t(`backups.dbSections.${key}`)}
-                        </span>
+                        <span className="block font-medium">{t(`backups.dbSections.${key}`)}</span>
                         <span className="text-xs text-muted-foreground">
                           {t(`backups.dbSections.${key}Desc`)}
                         </span>
@@ -843,10 +834,14 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-db-note"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.createDb.noteLabel")}
                 </label>
                 <input
+                  id="backup-db-note"
                   type="text"
                   className={INPUT_CLASS}
                   placeholder={t("backups.createDb.notePlaceholder")}
@@ -884,7 +879,10 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-source-scale"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.createScale.scaleLabel")}
                 </label>
                 {scales.length === 0 ? (
@@ -893,6 +891,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                   </p>
                 ) : (
                   <select
+                    id="backup-source-scale"
                     className={INPUT_CLASS}
                     value={selectedScaleId}
                     onChange={(e) => {
@@ -921,9 +920,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                   <button
                     type="button"
                     className="text-xs font-medium text-primary hover:underline"
-                    onClick={() =>
-                      setScaleSelection(defaultScaleSelectionFor(selectedSourceScale))
-                    }
+                    onClick={() => setScaleSelection(defaultScaleSelectionFor(selectedSourceScale))}
                   >
                     {t("backups.createScale.selectAll")}
                   </button>
@@ -959,10 +956,14 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-scale-note"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.createScale.noteLabel")}
                 </label>
                 <input
+                  id="backup-scale-note"
                   type="text"
                   className={INPUT_CLASS}
                   placeholder={t("backups.createScale.notePlaceholder")}
@@ -1015,10 +1016,14 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-policy-interval"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.policy.intervalLabel")}
                 </label>
                 <select
+                  id="backup-policy-interval"
                   className={INPUT_CLASS}
                   value={policy.interval_hours}
                   onChange={(e) =>
@@ -1036,10 +1041,14 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-policy-max-auto"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.policy.maxAutoLabel")}
                 </label>
                 <input
+                  id="backup-policy-max-auto"
                   type="number"
                   min={1}
                   max={100}
@@ -1054,10 +1063,14 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label
+                  htmlFor="backup-policy-max-pre-restore"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   {t("backups.policy.maxPreRestoreLabel")}
                 </label>
                 <input
+                  id="backup-policy-max-pre-restore"
                   type="number"
                   min={1}
                   max={50}
@@ -1172,18 +1185,13 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
         size="md"
         footer={
           <>
-            <Button
-              variant="outline"
-              disabled={restoring}
-              onClick={() => setRestoreTarget(null)}
-            >
+            <Button variant="outline" disabled={restoring} onClick={() => setRestoreTarget(null)}>
               {t("common.cancel")}
             </Button>
             <Button
               variant="default"
               disabled={
-                restoring ||
-                (restoreTarget?.manifest.kind === "scale" && !restoreTargetScaleId)
+                restoring || (restoreTarget?.manifest.kind === "scale" && !restoreTargetScaleId)
               }
               onClick={() => void handleConfirmRestore()}
             >
@@ -1221,9 +1229,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                       }
                     />
                     <span className="leading-tight">
-                      <span className="block font-medium">
-                        {t(`backups.dbSections.${key}`)}
-                      </span>
+                      <span className="block font-medium">{t(`backups.dbSections.${key}`)}</span>
                       <span className="text-xs text-muted-foreground">
                         {t(`backups.dbSections.${key}Desc`)}
                       </span>
@@ -1254,7 +1260,10 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
         {restoreTarget?.manifest.kind === "scale" && (
           <div className="space-y-4">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label
+                htmlFor="backup-restore-target-scale"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 {t("backups.restoreDialog.targetScaleLabel")}
               </label>
               {compatibleRestoreScales.length === 0 ? (
@@ -1265,6 +1274,7 @@ export function BackupsView({ scales, onStatus, onDatabaseRestored }: BackupsVie
                 </p>
               ) : (
                 <select
+                  id="backup-restore-target-scale"
                   className={INPUT_CLASS}
                   value={restoreTargetScaleId}
                   onChange={(e) => setRestoreTargetScaleId(e.target.value)}
