@@ -217,8 +217,11 @@ impl OpenScaleApp {
         a.meta.updated_at = now;
         b.meta.updated_at = now;
 
-        self.scale_repo().upsert(&a).await?;
-        self.scale_repo().upsert(&b).await?;
+        // Atomic: a half-applied swap would leave both scales pointing at the same address.
+        let mut unit = self.db.begin_unit_of_work().await?;
+        unit.upsert_scale(&a).await?;
+        unit.upsert_scale(&b).await?;
+        unit.commit().await?;
         self.scales.register_scale(&a).await;
         self.scales.register_scale(&b).await;
         self.record_audit(

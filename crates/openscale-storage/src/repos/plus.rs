@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use openscale_domain::{MoneyCents, Plu, PluExtended, PluKey, ProductType, SyncMetadata};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -21,6 +21,14 @@ impl PluRepository {
 
     /// Inserta o actualiza un PLU y sus datos extendidos serializados.
     pub async fn upsert(&self, plu: &Plu) -> Result<(), StorageError> {
+        Self::upsert_with(&self.pool, plu).await
+    }
+
+    /// Same as [`Self::upsert`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_with(
+        executor: impl SqliteExecutor<'_>,
+        plu: &Plu,
+    ) -> Result<(), StorageError> {
         let delta_hash = if plu.delta_hash.is_empty() {
             plu.compute_delta_hash()
         } else {
@@ -105,7 +113,7 @@ impl PluRepository {
         .bind(plu.meta.sync_version)
         .bind(updated_at)
         .bind(deleted_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
 
         Ok(())

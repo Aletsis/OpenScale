@@ -15,3 +15,4 @@ export * from "./scale-network-defaults.js";
 export * from "./scale-config-hierarchy.js";
 export * from "./scale-config-audit.js";
 export * from "./release-checker.js";
+export * from "./report-warnings.js";

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::persistence_issues::PersistenceIssues;
 use crate::scale_manager::ScaleManager;
 
 /// Selects whether synchronization sends only changed PLUs or the entire effective catalog.
@@ -163,14 +164,14 @@ impl SyncEngine {
             }
             Err(err) => return Err(err),
         };
-        let plu_repo = PluRepository::new(self.db.pool().clone());
 
         let now = Utc::now().to_rfc3339();
         let mut imported = 0usize;
 
+        let mut unit = self.db.begin_unit_of_work().await?;
         for plu in &remote_plus {
-            plu_repo.upsert(plu).await?;
-            self.record_checksum(
+            unit.upsert_plu(plu).await?;
+            unit.upsert_plu_checksum(
                 scale_id,
                 plu.key,
                 &plu.delta_hash,
@@ -180,6 +181,7 @@ impl SyncEngine {
             .await?;
             imported += 1;
         }
+        unit.commit().await?;
 
         Ok(imported)
     }
@@ -403,13 +405,21 @@ impl SyncEngine {
         let existing_checksums = self.load_checksums(scale_id).await?;
         let job_repo = self.job_repo();
 
+        // Reject an invalid remap target before the job exists and anything reaches the scale.
+        if let ZeroDeptPolicy::Remap { target_did } = zero_dept_policy
+            && is_xti
+            && let Some(plu) = catalog.iter().find(|p| p.key.did == 0)
+        {
+            PluKey::new(target_did.max(1), plu.key.plu)?;
+        }
+
         let job_id = new_id();
         let now = Utc::now().to_rfc3339();
         let mode_str = match mode {
             SyncMode::Delta => "delta",
             SyncMode::Full => "full",
         };
-        let _ = job_repo
+        job_repo
             .create_job(&SyncJobRecord {
                 id: job_id,
                 store_id,
@@ -422,7 +432,7 @@ impl SyncEngine {
                 finished_at: None,
                 created_at: now.clone(),
             })
-            .await;
+            .await?;
 
         let mut sent_plus = 0usize;
         let mut skipped_unchanged = 0usize;
@@ -432,6 +442,7 @@ impl SyncEngine {
         let mut deleted_plus = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
+        let mut issues = PersistenceIssues::new(scale_id);
         let mut scale_unreachable_reason: Option<String> = None;
 
         let catalog_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
@@ -507,22 +518,25 @@ impl SyncEngine {
                     error_kind: SyncErrorKind::Network,
                     retryable: true,
                 };
-                let _ = job_repo
-                    .record_item(&SyncJobItemRecord {
-                        id: new_id(),
-                        job_id,
-                        scale_id,
-                        entity_type: "plu".to_string(),
-                        entity_key,
-                        action: "upsert".to_string(),
-                        status: "failed_retryable".to_string(),
-                        error_message: Some(offline_reason.clone()),
-                        error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
-                        retryable: true,
-                        retry_count: 0,
-                        updated_at: Utc::now().to_rfc3339(),
-                    })
-                    .await;
+                issues.check_queued(
+                    &entity_key,
+                    job_repo
+                        .record_item(&SyncJobItemRecord {
+                            id: new_id(),
+                            job_id,
+                            scale_id,
+                            entity_type: "plu".to_string(),
+                            entity_key: entity_key.clone(),
+                            action: "upsert".to_string(),
+                            status: "failed_retryable".to_string(),
+                            error_message: Some(offline_reason.clone()),
+                            error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
+                            retryable: true,
+                            retry_count: 0,
+                            updated_at: Utc::now().to_rfc3339(),
+                        })
+                        .await,
+                );
                 failures.push(failure);
                 continue;
             }
@@ -547,17 +561,23 @@ impl SyncEngine {
 
             match upsert_res {
                 Ok(()) => {
-                    self.record_checksum(
-                        scale_id,
-                        outgoing.key,
-                        &outgoing.delta_hash,
-                        Some((outgoing.price_1, outgoing.price_2, outgoing.price_3)),
-                        &now,
-                    )
-                    .await?;
-                    let _ = job_repo
-                        .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
-                        .await;
+                    issues.check_recorded(
+                        &entity_key,
+                        self.record_checksum(
+                            scale_id,
+                            outgoing.key,
+                            &outgoing.delta_hash,
+                            Some((outgoing.price_1, outgoing.price_2, outgoing.price_3)),
+                            &now,
+                        )
+                        .await,
+                    );
+                    issues.check_recorded(
+                        &entity_key,
+                        job_repo
+                            .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
+                            .await,
+                    );
                     sent_plus += 1;
                 }
                 Err(err) => {
@@ -580,22 +600,25 @@ impl SyncEngine {
                     } else {
                         "rejected"
                     };
-                    let _ = job_repo
-                        .record_item(&SyncJobItemRecord {
-                            id: new_id(),
-                            job_id,
-                            scale_id,
-                            entity_type: "plu".to_string(),
-                            entity_key: entity_key.clone(),
-                            action: "upsert".to_string(),
-                            status: status.to_string(),
-                            error_message: Some(err_msg.clone()),
-                            error_kind: Some(error_kind.as_str().to_string()),
-                            retryable,
-                            retry_count: 0,
-                            updated_at: Utc::now().to_rfc3339(),
-                        })
-                        .await;
+                    issues.check_queued(
+                        &entity_key,
+                        job_repo
+                            .record_item(&SyncJobItemRecord {
+                                id: new_id(),
+                                job_id,
+                                scale_id,
+                                entity_type: "plu".to_string(),
+                                entity_key: entity_key.clone(),
+                                action: "upsert".to_string(),
+                                status: status.to_string(),
+                                error_message: Some(err_msg.clone()),
+                                error_kind: Some(error_kind.as_str().to_string()),
+                                retryable,
+                                retry_count: 0,
+                                updated_at: Utc::now().to_rfc3339(),
+                            })
+                            .await,
+                    );
                     failures.push(SyncItemFailure {
                         entity_type: "plu".to_string(),
                         entity_key,
@@ -622,22 +645,25 @@ impl SyncEngine {
 
                 if let Some(ref offline_reason) = scale_unreachable_reason {
                     failed_plus += 1;
-                    let _ = job_repo
-                        .record_item(&SyncJobItemRecord {
-                            id: new_id(),
-                            job_id,
-                            scale_id,
-                            entity_type: "plu".to_string(),
-                            entity_key: entity_key.clone(),
-                            action: "delete".to_string(),
-                            status: "failed_retryable".to_string(),
-                            error_message: Some(offline_reason.clone()),
-                            error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
-                            retryable: true,
-                            retry_count: 0,
-                            updated_at: Utc::now().to_rfc3339(),
-                        })
-                        .await;
+                    issues.check_queued(
+                        &entity_key,
+                        job_repo
+                            .record_item(&SyncJobItemRecord {
+                                id: new_id(),
+                                job_id,
+                                scale_id,
+                                entity_type: "plu".to_string(),
+                                entity_key: entity_key.clone(),
+                                action: "delete".to_string(),
+                                status: "failed_retryable".to_string(),
+                                error_message: Some(offline_reason.clone()),
+                                error_kind: Some(SyncErrorKind::Network.as_str().to_string()),
+                                retryable: true,
+                                retry_count: 0,
+                                updated_at: Utc::now().to_rfc3339(),
+                            })
+                            .await,
+                    );
                     failures.push(SyncItemFailure {
                         entity_type: "plu".to_string(),
                         entity_key,
@@ -669,10 +695,14 @@ impl SyncEngine {
 
                 match delete_res {
                     Ok(()) => {
-                        let _ = self.delete_checksum(scale_id, key).await;
-                        let _ = job_repo
-                            .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
-                            .await;
+                        issues
+                            .check_recorded(&entity_key, self.delete_checksum(scale_id, key).await);
+                        issues.check_recorded(
+                            &entity_key,
+                            job_repo
+                                .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
+                                .await,
+                        );
                         deleted_plus += 1;
                     }
                     Err(err) => {
@@ -695,22 +725,25 @@ impl SyncEngine {
                         } else {
                             "rejected"
                         };
-                        let _ = job_repo
-                            .record_item(&SyncJobItemRecord {
-                                id: new_id(),
-                                job_id,
-                                scale_id,
-                                entity_type: "plu".to_string(),
-                                entity_key: entity_key.clone(),
-                                action: "delete".to_string(),
-                                status: status.to_string(),
-                                error_message: Some(err_msg.clone()),
-                                error_kind: Some(error_kind.as_str().to_string()),
-                                retryable,
-                                retry_count: 0,
-                                updated_at: Utc::now().to_rfc3339(),
-                            })
-                            .await;
+                        issues.check_queued(
+                            &entity_key,
+                            job_repo
+                                .record_item(&SyncJobItemRecord {
+                                    id: new_id(),
+                                    job_id,
+                                    scale_id,
+                                    entity_type: "plu".to_string(),
+                                    entity_key: entity_key.clone(),
+                                    action: "delete".to_string(),
+                                    status: status.to_string(),
+                                    error_message: Some(err_msg.clone()),
+                                    error_kind: Some(error_kind.as_str().to_string()),
+                                    retryable,
+                                    retry_count: 0,
+                                    updated_at: Utc::now().to_rfc3339(),
+                                })
+                                .await,
+                        );
                         failures.push(SyncItemFailure {
                             entity_type: "plu".to_string(),
                             entity_key,
@@ -733,15 +766,20 @@ impl SyncEngine {
         } else {
             "failed"
         };
-        let _ = job_repo
-            .finish_job(
-                job_id,
-                final_status,
-                attempted as i64,
-                (sent_plus + deleted_plus) as i64,
-                failed_plus as i64,
-            )
-            .await;
+        issues.check_recorded(
+            "job",
+            job_repo
+                .finish_job(
+                    job_id,
+                    final_status,
+                    attempted as i64,
+                    (sent_plus + deleted_plus) as i64,
+                    failed_plus as i64,
+                )
+                .await,
+        );
+
+        issues.report_into(&mut warnings);
 
         Ok(SyncReport {
             scale_id,
@@ -798,7 +836,7 @@ impl SyncEngine {
         let now = Utc::now().to_rfc3339();
         let job_id = new_id();
 
-        let _ = job_repo
+        job_repo
             .create_job(&SyncJobRecord {
                 id: job_id,
                 store_id,
@@ -811,12 +849,13 @@ impl SyncEngine {
                 finished_at: None,
                 created_at: now.clone(),
             })
-            .await;
+            .await?;
 
         let mut sent_plus = 0usize;
         let mut deleted_plus = 0usize;
         let mut failed_plus = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
+        let mut issues = PersistenceIssues::new(scale_id);
         let mut scale_unreachable_reason: Option<String> = None;
 
         for item in &pending_items {
@@ -825,20 +864,23 @@ impl SyncEngine {
             }
 
             let Some(key) = parse_plu_key(&item.entity_key) else {
-                let _ = job_repo.dismiss_item(item.id).await;
+                issues.check_recorded(&item.entity_key, job_repo.dismiss_item(item.id).await);
                 continue;
             };
 
             if let Some(ref offline_reason) = scale_unreachable_reason {
-                let _ = job_repo
-                    .update_item_retry_result(
-                        item.id,
-                        "failed_retryable",
-                        Some(offline_reason),
-                        Some(SyncErrorKind::Network.as_str()),
-                        true,
-                    )
-                    .await;
+                issues.check_recorded(
+                    &item.entity_key,
+                    job_repo
+                        .update_item_retry_result(
+                            item.id,
+                            "failed_retryable",
+                            Some(offline_reason),
+                            Some(SyncErrorKind::Network.as_str()),
+                            true,
+                        )
+                        .await,
+                );
                 failures.push(SyncItemFailure {
                     entity_type: item.entity_type.clone(),
                     entity_key: item.entity_key.clone(),
@@ -866,10 +908,16 @@ impl SyncEngine {
 
                     match res {
                         Ok(()) => {
-                            let _ = self.delete_checksum(scale_id, key).await;
-                            let _ = job_repo
-                                .update_item_retry_result(item.id, "sent", None, None, false)
-                                .await;
+                            issues.check_recorded(
+                                &item.entity_key,
+                                self.delete_checksum(scale_id, key).await,
+                            );
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(item.id, "sent", None, None, false)
+                                    .await,
+                            );
                             deleted_plus += 1;
                         }
                         Err(err) => {
@@ -883,15 +931,18 @@ impl SyncEngine {
                             } else {
                                 "rejected"
                             };
-                            let _ = job_repo
-                                .update_item_retry_result(
-                                    item.id,
-                                    status,
-                                    Some(&err_msg),
-                                    Some(error_kind.as_str()),
-                                    retryable,
-                                )
-                                .await;
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(
+                                        item.id,
+                                        status,
+                                        Some(&err_msg),
+                                        Some(error_kind.as_str()),
+                                        retryable,
+                                    )
+                                    .await,
+                            );
                             failures.push(SyncItemFailure {
                                 entity_type: item.entity_type.clone(),
                                 entity_key: item.entity_key.clone(),
@@ -905,13 +956,29 @@ impl SyncEngine {
                     }
                 }
                 "price_change" => {
-                    let Some(plu) = self
-                        .effective_plu_for_scale(store_id, scale_id, key)
-                        .await?
-                    else {
-                        let _ = job_repo
-                            .update_item_retry_result(item.id, "sent", None, None, false)
-                            .await;
+                    let lookup = match self.effective_plu_for_scale(store_id, scale_id, key).await {
+                        Ok(lookup) => lookup,
+                        Err(err) => {
+                            // The item stays queued; a failed read must not abort the whole retry.
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err.to_string(),
+                                error_kind: SyncErrorKind::Other,
+                                retryable: item.retryable,
+                            });
+                            failed_plus += 1;
+                            continue;
+                        }
+                    };
+                    let Some(plu) = lookup else {
+                        issues.check_recorded(
+                            &item.entity_key,
+                            job_repo
+                                .update_item_retry_result(item.id, "sent", None, None, false)
+                                .await,
+                        );
                         continue;
                     };
 
@@ -944,18 +1011,23 @@ impl SyncEngine {
 
                     match res {
                         Ok(()) => {
-                            let _ = self
-                                .record_checksum(
+                            issues.check_recorded(
+                                &item.entity_key,
+                                self.record_checksum(
                                     scale_id,
                                     plu.key,
                                     &plu.delta_hash,
                                     Some((plu.price_1, plu.price_2, plu.price_3)),
                                     &now,
                                 )
-                                .await;
-                            let _ = job_repo
-                                .update_item_retry_result(item.id, "sent", None, None, false)
-                                .await;
+                                .await,
+                            );
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(item.id, "sent", None, None, false)
+                                    .await,
+                            );
                             sent_plus += 1;
                         }
                         Err(err) => {
@@ -969,15 +1041,18 @@ impl SyncEngine {
                             } else {
                                 "rejected"
                             };
-                            let _ = job_repo
-                                .update_item_retry_result(
-                                    item.id,
-                                    status,
-                                    Some(&err_msg),
-                                    Some(error_kind.as_str()),
-                                    retryable,
-                                )
-                                .await;
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(
+                                        item.id,
+                                        status,
+                                        Some(&err_msg),
+                                        Some(error_kind.as_str()),
+                                        retryable,
+                                    )
+                                    .await,
+                            );
                             failures.push(SyncItemFailure {
                                 entity_type: item.entity_type.clone(),
                                 entity_key: item.entity_key.clone(),
@@ -991,13 +1066,29 @@ impl SyncEngine {
                     }
                 }
                 _ => {
-                    let Some(plu) = self
-                        .effective_plu_for_scale(store_id, scale_id, key)
-                        .await?
-                    else {
-                        let _ = job_repo
-                            .update_item_retry_result(item.id, "sent", None, None, false)
-                            .await;
+                    let lookup = match self.effective_plu_for_scale(store_id, scale_id, key).await {
+                        Ok(lookup) => lookup,
+                        Err(err) => {
+                            // The item stays queued; a failed read must not abort the whole retry.
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err.to_string(),
+                                error_kind: SyncErrorKind::Other,
+                                retryable: item.retryable,
+                            });
+                            failed_plus += 1;
+                            continue;
+                        }
+                    };
+                    let Some(plu) = lookup else {
+                        issues.check_recorded(
+                            &item.entity_key,
+                            job_repo
+                                .update_item_retry_result(item.id, "sent", None, None, false)
+                                .await,
+                        );
                         continue;
                     };
 
@@ -1014,17 +1105,23 @@ impl SyncEngine {
 
                     match res {
                         Ok(()) => {
-                            self.record_checksum(
-                                scale_id,
-                                plu.key,
-                                &plu.delta_hash,
-                                Some((plu.price_1, plu.price_2, plu.price_3)),
-                                &now,
-                            )
-                            .await?;
-                            let _ = job_repo
-                                .update_item_retry_result(item.id, "sent", None, None, false)
-                                .await;
+                            issues.check_recorded(
+                                &item.entity_key,
+                                self.record_checksum(
+                                    scale_id,
+                                    plu.key,
+                                    &plu.delta_hash,
+                                    Some((plu.price_1, plu.price_2, plu.price_3)),
+                                    &now,
+                                )
+                                .await,
+                            );
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(item.id, "sent", None, None, false)
+                                    .await,
+                            );
                             sent_plus += 1;
                         }
                         Err(err) => {
@@ -1038,15 +1135,18 @@ impl SyncEngine {
                             } else {
                                 "rejected"
                             };
-                            let _ = job_repo
-                                .update_item_retry_result(
-                                    item.id,
-                                    status,
-                                    Some(&err_msg),
-                                    Some(error_kind.as_str()),
-                                    retryable,
-                                )
-                                .await;
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo
+                                    .update_item_retry_result(
+                                        item.id,
+                                        status,
+                                        Some(&err_msg),
+                                        Some(error_kind.as_str()),
+                                        retryable,
+                                    )
+                                    .await,
+                            );
                             failures.push(SyncItemFailure {
                                 entity_type: item.entity_type.clone(),
                                 entity_key: item.entity_key.clone(),
@@ -1069,15 +1169,21 @@ impl SyncEngine {
         } else {
             "failed"
         };
-        let _ = job_repo
-            .finish_job(
-                job_id,
-                final_status,
-                pending_items.len() as i64,
-                (sent_plus + deleted_plus) as i64,
-                failed_plus as i64,
-            )
-            .await;
+        issues.check_recorded(
+            "job",
+            job_repo
+                .finish_job(
+                    job_id,
+                    final_status,
+                    pending_items.len() as i64,
+                    (sent_plus + deleted_plus) as i64,
+                    failed_plus as i64,
+                )
+                .await,
+        );
+
+        let mut warnings = Vec::new();
+        issues.report_into(&mut warnings);
 
         Ok(SyncReport {
             scale_id,
@@ -1092,7 +1198,7 @@ impl SyncEngine {
             failures,
             skipped_zero_dept: 0,
             remapped_zero_dept: 0,
-            warnings: Vec::new(),
+            warnings,
         })
     }
 

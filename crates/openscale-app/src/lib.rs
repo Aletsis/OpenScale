@@ -12,6 +12,7 @@ pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
 pub mod install;
+mod persistence_issues;
 pub mod scale_manager;
 pub mod service;
 pub mod service_port;

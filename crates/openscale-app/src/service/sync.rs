@@ -163,8 +163,9 @@ impl OpenScaleApp {
 
         let mut indexed = Vec::new();
         while let Some(joined) = join_set.join_next().await {
-            if let Ok(pair) = joined {
-                indexed.push(pair);
+            match joined {
+                Ok(pair) => indexed.push(pair),
+                Err(err) => tracing::error!(error = %err, "scale sync task aborted"),
             }
         }
         indexed.sort_by_key(|(idx, _)| *idx);

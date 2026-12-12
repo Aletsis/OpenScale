@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
 
 import {
   applyBulkPriceAdjustment,
@@ -97,6 +98,20 @@ describe("catalog-io (CSV, XLSX, bulk price)", () => {
     expect(parsed[0]?.description).toBe("JAMÓN DE PAVO");
     expect(parsed[0]?.price_1).toBe(7000);
     expect(parsed[0]?.ean).toBe("2101001000000");
+  });
+
+  it("reads legacy Excel 97 (.xls) workbooks", () => {
+    const sheet = XLSX.utils.json_to_sheet([
+      { did: 1, plu: 100, description: "JAMÓN DE PAVO", price_1: 70.5 },
+    ]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, "PLUs");
+    const legacy = XLSX.write(workbook, { type: "array", bookType: "biff8" }) as ArrayBuffer;
+
+    const parsed = parsePlusFromXlsxBuffer(legacy, STORE_ID);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.description).toBe("JAMÓN DE PAVO");
+    expect(parsed[0]?.price_1).toBe(7050);
   });
 
   it("applies percentage and fixed-cents bulk price adjustments clamped at zero", () => {

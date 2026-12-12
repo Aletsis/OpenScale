@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use openscale_domain::{MoneyCents, PluKey, ScalePluSyncState};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -114,6 +114,26 @@ impl ScaleSyncStateRepository {
         synced_prices: Option<(MoneyCents, MoneyCents, MoneyCents)>,
         synced_at: &str,
     ) -> Result<(), StorageError> {
+        Self::upsert_plu_checksum_with(
+            &self.pool,
+            scale_id,
+            key,
+            delta_hash,
+            synced_prices,
+            synced_at,
+        )
+        .await
+    }
+
+    /// Same as [`Self::upsert_plu_checksum`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_plu_checksum_with(
+        executor: impl SqliteExecutor<'_>,
+        scale_id: Uuid,
+        key: PluKey,
+        delta_hash: &str,
+        synced_prices: Option<(MoneyCents, MoneyCents, MoneyCents)>,
+        synced_at: &str,
+    ) -> Result<(), StorageError> {
         let (p1, p2, p3) = match synced_prices {
             Some((a, b, c)) => (Some(a.0), Some(b.0), Some(c.0)),
             None => (None, None, None),
@@ -142,7 +162,7 @@ impl ScaleSyncStateRepository {
         .bind(p2)
         .bind(p3)
         .bind(synced_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }

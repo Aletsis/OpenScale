@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use openscale_domain::{
     Branch, BranchCatalogMode, BranchPluPrice, MoneyCents, PluKey, SyncMetadata,
 };
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -227,6 +227,14 @@ impl BranchRepository {
     /// Inserts or updates a per-branch PLU price override.
     /// Inserta o actualiza el precio de un PLU dentro de una sucursal.
     pub async fn upsert_plu_price(&self, price: &BranchPluPrice) -> Result<(), StorageError> {
+        Self::upsert_plu_price_with(&self.pool, price).await
+    }
+
+    /// Same as [`Self::upsert_plu_price`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_plu_price_with(
+        executor: impl SqliteExecutor<'_>,
+        price: &BranchPluPrice,
+    ) -> Result<(), StorageError> {
         let updated_at = price.updated_at.to_rfc3339();
         sqlx::query(
             r#"
@@ -247,7 +255,7 @@ impl BranchRepository {
         .bind(price.price_2.0)
         .bind(price.price_3.0)
         .bind(updated_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
 
         Ok(())

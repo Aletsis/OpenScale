@@ -6,7 +6,9 @@ import type {
   PriceChangeItem,
   Scale,
   ScalePluSyncState,
+  SyncReport,
 } from "@openscale/client";
+import { summarizeReportWarnings } from "@openscale/client";
 import { Badge, Button, useOpenScaleTransport } from "@openscale/ui";
 import {
   AlertTriangle,
@@ -467,7 +469,7 @@ export function PriceChangeView({
               total: report.scale_results.length,
               failDetails,
               partialNote,
-            })
+            }) + summarizeReportWarnings(report.scale_results)
           : t("priceChange.messages.savedOnly", {
               scope: scopeLabel,
               catalog: report.updated_catalog,
@@ -498,15 +500,17 @@ export function PriceChangeView({
             scales: reports.length,
             failedPart:
               failed > 0 ? t("priceChange.messages.driftedSyncFailedPart", { failed }) : "",
-          }),
+          }) + summarizeReportWarnings(reports),
         );
       } else {
         let sent = 0;
         let failed = 0;
+        const reports: SyncReport[] = [];
         for (const sid of scaleIds) {
           const r = await transport.syncScale(sid, "delta");
           sent += r.sent_plus;
           failed += r.failed_plus;
+          reports.push(r);
         }
         await loadBranchMeta();
         onUpdated(
@@ -515,7 +519,7 @@ export function PriceChangeView({
             scales: scaleIds.length,
             failedPart:
               failed > 0 ? t("priceChange.messages.driftedSyncFailedPart", { failed }) : "",
-          }),
+          }) + summarizeReportWarnings(reports),
         );
       }
     } catch (err) {
