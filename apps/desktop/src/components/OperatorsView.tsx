@@ -18,6 +18,7 @@ import {
   Check,
   Copy,
   Download,
+  Grid3X3,
   Keyboard,
   RotateCcw,
   Save,
@@ -28,6 +29,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+
+import { OperatorKeyPickerDialog } from "./OperatorKeyPickerDialog.js";
 
 const MAX_OPERATORS = 99;
 const MAX_SCALE_PAYROLL_LEN = 16;
@@ -86,11 +89,15 @@ interface DraftRow extends OperatorDraftFields {
 
 type FilterMode = "all" | "configured" | "dirty";
 
-const INPUT_CLASS =
-  "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const INPUT_BASE_CLASS =
+  "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
 
-const SELECT_COMPACT_CLASS =
-  "w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const INPUT_CLASS = `w-full ${INPUT_BASE_CLASS}`;
+
+const SELECT_COMPACT_BASE_CLASS =
+  "rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+
+const SELECT_COMPACT_CLASS = `w-full ${SELECT_COMPACT_BASE_CLASS}`;
 
 function isRowConfigured(row: OperatorDraftFields): boolean {
   return (
@@ -143,6 +150,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
   const [copySourceBranchId, setCopySourceBranchId] = useState<string>("");
   const [lastSyncReport, setLastSyncReport] = useState<OperatorSyncReport | null>(null);
   const [showApplyDesignDialog, setShowApplyDesignDialog] = useState(false);
+  const [keyPickerOperatorId, setKeyPickerOperatorId] = useState<number | null>(null);
   const [savedDesigns, setSavedDesigns] = useState<KeyboardDesignModel[]>([]);
   const [selectedDesignId, setSelectedDesignId] = useState<string>("");
   const [isApplyingDesign, setIsApplyingDesign] = useState(false);
@@ -590,7 +598,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
     return assignedKeyRows.filter((r) => r.key_keyboard_type === selectedDesignKty).length;
   }, [assignedKeyRows, selectedDesignKty]);
 
-  const openApplyDesignDialog = async () => {
+  const loadKeyboardDesigns = async (): Promise<KeyboardDesignModel[]> => {
     let designs = loadLocalKeyboardDesigns();
     try {
       const raw = (await transport.getAppSetting?.(KEYBOARD_DESIGNS_APP_SETTING_KEY)) ?? null;
@@ -604,6 +612,16 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       // Fallback to localStorage designs
     }
     setSavedDesigns(designs);
+    return designs;
+  };
+
+  const openKeyPicker = async (operatorId: number) => {
+    setKeyPickerOperatorId(operatorId);
+    await loadKeyboardDesigns();
+  };
+
+  const openApplyDesignDialog = async () => {
+    const designs = await loadKeyboardDesigns();
     const firstCompat = designs.find((d) => {
       const kty = d.keyboardType || getKeyboardCapabilityProfile(d.capabilityId).keyboardType;
       return kty === KTY_XS_STANDARD || kty === KTY_XS_TK;
@@ -941,7 +959,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
       {/* Operators 1-99 Table */}
       <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
         <div className="min-h-[340px] max-h-[calc(100vh-21rem)] overflow-auto">
-          <table className="w-full min-w-[1160px] border-collapse text-sm">
+          <table className="w-full min-w-[1220px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/80 backdrop-blur-sm">
               <tr className="text-left text-xs font-medium text-muted-foreground">
                 <th className="w-16 px-2.5 py-2.5">{t("operators.columns.opNumber")}</th>
@@ -967,7 +985,10 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                 <th className="w-40 px-2.5 py-2.5" title={t("operators.columns.sessionTooltip")}>
                   {t("operators.columns.session")}
                 </th>
-                <th className="w-44 px-2.5 py-2.5" title={t("operators.columns.keyTooltip")}>
+                <th
+                  className="w-56 min-w-[216px] px-2.5 py-2.5"
+                  title={t("operators.columns.keyTooltip")}
+                >
                   {t("operators.columns.key")}
                 </th>
                 <th className="w-28 px-2.5 py-2.5">{t("operators.columns.status")}</th>
@@ -1102,7 +1123,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                           <option value="off">{t("operators.table.sessionOff")}</option>
                         </select>
                       </td>
-                      <td className="px-2.5 py-1.5">
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <select
                             aria-label={`${t("operators.columns.key")} ${row.operator_id}`}
@@ -1127,7 +1148,7 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                                 });
                               }
                             }}
-                            className={`${SELECT_COMPACT_CLASS} w-[88px] shrink-0`}
+                            className={`${SELECT_COMPACT_BASE_CLASS} w-[84px] shrink-0`}
                           >
                             <option value="">{t("operators.table.keyNone")}</option>
                             <option value={KTY_XS_STANDARD}>{t("operators.table.keyXs58")}</option>
@@ -1154,19 +1175,29 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
                               placeholder={t("operators.table.keyPosPlaceholder", {
                                 max: maxKeyPos,
                               })}
-                              className={`${INPUT_CLASS} w-16 px-2 py-1 text-xs font-mono tabular-nums ${
+                              className={`${INPUT_BASE_CLASS} w-14 shrink-0 px-2 py-1 text-xs font-mono tabular-nums ${
                                 conflictOps.length > 0
                                   ? "border-amber-500 bg-amber-500/10 text-amber-800 dark:text-amber-300"
                                   : ""
                               }`}
                             />
                           )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 shrink-0 px-2"
+                            title={t("operators.table.openKeyPickerTitle")}
+                            aria-label={t("operators.table.openKeyPickerTitle")}
+                            onClick={() => void openKeyPicker(row.operator_id)}
+                          >
+                            <Grid3X3 className="h-3.5 w-3.5 text-primary" />
+                          </Button>
                           {conflictOps.length > 0 && (
                             <span
                               title={t("operators.table.keyDuplicateTooltip", {
                                 others: conflictOps.map((id) => `#${id}`).join(", "),
                               })}
-                              className="text-amber-600 dark:text-amber-400"
+                              className="shrink-0 text-amber-600 dark:text-amber-400"
                             >
                               <AlertTriangle className="h-3.5 w-3.5" />
                             </span>
@@ -1249,6 +1280,30 @@ export function OperatorsView({ branches, scales, onSuccess, onError }: Operator
           </table>
         </div>
       </div>
+
+      <OperatorKeyPickerDialog
+        open={keyPickerOperatorId !== null}
+        onClose={() => setKeyPickerOperatorId(null)}
+        targetOperator={
+          keyPickerOperatorId !== null
+            ? (rows.find((r) => r.operator_id === keyPickerOperatorId) ?? null)
+            : null
+        }
+        allOperators={rows}
+        savedDesigns={savedDesigns}
+        onAssign={(operatorId, keyboardType, keyPosition, unassignOperatorIds) => {
+          for (const otherId of unassignOperatorIds) {
+            updateDraft(otherId, { key_keyboard_type: null, key_position: null });
+          }
+          updateDraft(operatorId, {
+            key_keyboard_type: keyboardType,
+            key_position: keyPosition,
+          });
+        }}
+        onUnassign={(operatorId) => {
+          updateDraft(operatorId, { key_keyboard_type: null, key_position: null });
+        }}
+      />
 
       <Dialog
         open={showApplyDesignDialog}
