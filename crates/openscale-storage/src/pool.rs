@@ -67,11 +67,16 @@ pub fn apply_pending_restore(db_path: &Path) -> Result<bool, StorageError> {
     Ok(true)
 }
 
-/// Retries `std::fs::rename` briefly on transient Windows file-sharing locks
+/// Attempts and pause for [`rename_with_retry`]: about 5 s in total. Half a second was not enough
+/// on Windows, where other processes can keep a recently written database open.
+const RENAME_ATTEMPTS: u32 = 100;
+const RENAME_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Retries `std::fs::rename` on transient Windows file-sharing locks
 /// (e.g. ERROR_SHARING_VIOLATION / os error 32 right after SQLite worker threads close).
 fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last_err = None;
-    for attempt in 0..20 {
+    for attempt in 0..RENAME_ATTEMPTS {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(err)
@@ -79,8 +84,8 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
                     || err.kind() == std::io::ErrorKind::PermissionDenied =>
             {
                 last_err = Some(err);
-                if attempt + 1 < 20 {
-                    std::thread::sleep(Duration::from_millis(25));
+                if attempt + 1 < RENAME_ATTEMPTS {
+                    std::thread::sleep(RENAME_RETRY_DELAY);
                 }
             }
             Err(err) => return Err(err),
