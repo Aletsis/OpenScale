@@ -14,7 +14,10 @@ pub async fn list_branches(state: State<'_, DesktopState>) -> Result<Vec<Branch>
 }
 
 #[tauri::command]
-pub async fn upsert_branch(state: State<'_, DesktopState>, branch: Branch) -> Result<Branch, String> {
+pub async fn upsert_branch(
+    state: State<'_, DesktopState>,
+    branch: Branch,
+) -> Result<Branch, String> {
     let ctx = format!("branch_id={} code={}", branch.id, branch.code);
     state
         .app
@@ -24,7 +27,10 @@ pub async fn upsert_branch(state: State<'_, DesktopState>, branch: Branch) -> Re
 }
 
 #[tauri::command]
-pub async fn delete_branch(state: State<'_, DesktopState>, branch_id: Uuid) -> Result<bool, String> {
+pub async fn delete_branch(
+    state: State<'_, DesktopState>,
+    branch_id: Uuid,
+) -> Result<bool, String> {
     state
         .app
         .delete_branch(branch_id)

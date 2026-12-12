@@ -8,7 +8,9 @@ use crate::logging::{DEFAULT_LOG_TAIL_LINES, LogInfo, LogReadResult};
 use crate::{DesktopState, log_cmd_err};
 
 #[tauri::command]
-pub async fn get_install_info(state: State<'_, DesktopState>) -> Result<InstallCheckResult, String> {
+pub async fn get_install_info(
+    state: State<'_, DesktopState>,
+) -> Result<InstallCheckResult, String> {
     Ok(state.install_info.clone())
 }
 

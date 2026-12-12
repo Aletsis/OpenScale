@@ -809,24 +809,27 @@ impl ScaleManager {
         scale_id: Uuid,
         driver: Box<dyn ScaleDriver>,
     ) -> ScaleHandle {
-        // Release the prior connection before replacing the actor; some XS devices allow
-        // only one TCP client at a time.
-        if let Some(previous) = self.actors.write().await.remove(&scale_id) {
-            let _ = previous.disconnect().await;
-        }
-
         let capabilities = driver.capabilities();
         let (tx, rx) = mpsc::channel(64);
         let events = self.events.clone();
-
-        tokio::spawn(run_scale_actor(scale_id, driver, rx, events));
 
         let handle = ScaleHandle {
             scale_id,
             capabilities,
             tx,
         };
-        self.actors.write().await.insert(scale_id, handle.clone());
+        let previous = self.actors.write().await.insert(scale_id, handle.clone());
+
+        tokio::spawn(async move {
+            // Release the prior connection before the new actor touches the device; some XS
+            // devices allow only one TCP client at a time. Waiting here, rather than under the
+            // `actors` lock, keeps a busy scale from stalling every other scale.
+            if let Some(previous) = previous {
+                let _ = previous.disconnect().await;
+            }
+            run_scale_actor(scale_id, driver, rx, events).await;
+        });
+
         handle
     }
 
@@ -841,8 +844,32 @@ impl ScaleManager {
 
     pub async fn unregister(&self, scale_id: Uuid) {
         self.endpoints.write().await.retain(|_, id| *id != scale_id);
-        if let Some(handle) = self.actors.write().await.remove(&scale_id) {
+        // Bind first so the lock guard is dropped before waiting on the (possibly busy) scale.
+        let removed = self.actors.write().await.remove(&scale_id);
+        if let Some(handle) = removed {
             let _ = handle.disconnect().await;
+        }
+    }
+}
+
+/// Delivers scale events to `on_event` until every sender is dropped.
+///
+/// A slow consumer that falls behind the broadcast buffer loses the oldest events but keeps
+/// receiving new ones, instead of going silent for the rest of the session.
+pub async fn forward_scale_events(
+    mut events: broadcast::Receiver<ScaleEvent>,
+    mut on_event: impl FnMut(ScaleEvent),
+) {
+    loop {
+        match events.recv().await {
+            Ok(event) => on_event(event),
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                tracing::warn!(
+                    skipped,
+                    "Scale event consumer lagged; oldest events dropped"
+                );
+            }
+            Err(broadcast::error::RecvError::Closed) => break,
         }
     }
 }
@@ -1155,5 +1182,189 @@ async fn run_scale_actor(
                 let _ = reply.send(res);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tokio::sync::Notify;
+
+    use super::*;
+
+    /// Driver whose `ping` blocks until released, recording the order of device operations.
+    struct GatedDriver {
+        name: &'static str,
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl GatedDriver {
+        fn record(&self, op: &str) {
+            self.log.lock().unwrap().push(format!("{}:{op}", self.name));
+        }
+    }
+
+    #[async_trait]
+    impl ScaleDriver for GatedDriver {
+        fn capabilities(&self) -> DriverCapabilities {
+            DriverCapabilities::xs_default()
+        }
+        async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+            self.record("connect");
+            Err(DriverError::Timeout)
+        }
+        async fn disconnect(&mut self) -> Result<(), DriverError> {
+            self.record("disconnect");
+            Ok(())
+        }
+        async fn ping(&mut self) -> Result<(), DriverError> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(())
+        }
+        async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn get_datetime(&mut self) -> Result<ScaleDateTime, DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn set_datetime(&mut self, _dt: ScaleDateTime) -> Result<(), DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn read_plu(&mut self, _key: PluKey) -> Result<Option<Plu>, DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn list_plus(
+            &mut self,
+            _from: Option<PluKey>,
+            _to: Option<PluKey>,
+        ) -> Result<Vec<Plu>, DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn count_plus(&mut self) -> Result<u64, DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn upsert_plu(&mut self, _plu: &Plu) -> Result<(), DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn change_price(
+            &mut self,
+            _key: PluKey,
+            _price_1: MoneyCents,
+            _price_2: Option<MoneyCents>,
+            _price_3: Option<MoneyCents>,
+        ) -> Result<(), DriverError> {
+            Err(DriverError::NotConnected)
+        }
+        async fn delete_plu(&mut self, _key: PluKey) -> Result<(), DriverError> {
+            Err(DriverError::NotConnected)
+        }
+    }
+
+    const PROMPT: Duration = Duration::from_secs(2);
+
+    struct BusyScale {
+        manager: ScaleManager,
+        busy_id: Uuid,
+        other_id: Uuid,
+        release: Arc<Notify>,
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// Registers two scales and leaves the first one stuck in the middle of a device operation.
+    async fn busy_scale() -> BusyScale {
+        let manager = ScaleManager::new();
+        let (busy_id, other_id) = (Uuid::now_v7(), Uuid::now_v7());
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let driver = |name| {
+            Box::new(GatedDriver {
+                name,
+                started: started.clone(),
+                release: release.clone(),
+                log: log.clone(),
+            })
+        };
+        let busy = manager.register_driver(busy_id, driver("old")).await;
+        manager.register_driver(other_id, driver("other")).await;
+        tokio::spawn(async move { busy.ping().await });
+        started.notified().await;
+        BusyScale {
+            manager,
+            busy_id,
+            other_id,
+            release,
+            log,
+        }
+    }
+
+    #[tokio::test]
+    async fn unregistering_a_busy_scale_does_not_block_other_scales() {
+        let s = busy_scale().await;
+        let manager = s.manager.clone();
+        let mut unregister = tokio::spawn(async move { manager.unregister(s.busy_id).await });
+        // Still waiting for the busy scale to disconnect...
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut unregister)
+                .await
+                .is_err()
+        );
+        // ...yet the other scale stays reachable.
+        tokio::time::timeout(PROMPT, s.manager.get(s.other_id))
+            .await
+            .expect("other scale must not be blocked")
+            .unwrap();
+        s.release.notify_one();
+        unregister.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn replacing_a_busy_scale_does_not_block_and_disconnects_before_reconnecting() {
+        let s = busy_scale().await;
+        let replacement = Box::new(GatedDriver {
+            name: "new",
+            started: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+            log: s.log.clone(),
+        });
+        let handle =
+            tokio::time::timeout(PROMPT, s.manager.register_driver(s.busy_id, replacement))
+                .await
+                .expect("replacement must not wait for the busy scale");
+        tokio::time::timeout(PROMPT, s.manager.get(s.other_id))
+            .await
+            .expect("other scale must not be blocked")
+            .unwrap();
+
+        let connect = tokio::spawn(async move { handle.connect().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(s.log.lock().unwrap().is_empty());
+        s.release.notify_one();
+        let _ = connect.await.unwrap();
+        assert_eq!(*s.log.lock().unwrap(), ["old:disconnect", "new:connect"]);
+    }
+
+    #[tokio::test]
+    async fn event_forwarding_survives_a_lagging_consumer() {
+        let manager = ScaleManager::new();
+        let events = manager.subscribe();
+        for sent in 0..300 {
+            manager.emit_sync_retried(Uuid::nil(), sent, 0);
+        }
+        drop(manager);
+
+        let mut received = Vec::new();
+        forward_scale_events(events, |event| {
+            if let ScaleEvent::SyncRetried { sent, .. } = event {
+                received.push(sent);
+            }
+        })
+        .await;
+        assert_eq!(received.len(), 256);
+        assert_eq!(received.last(), Some(&299));
     }
 }

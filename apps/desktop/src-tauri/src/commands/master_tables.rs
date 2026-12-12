@@ -59,7 +59,10 @@ pub async fn list_tax_rates(state: State<'_, DesktopState>) -> Result<Vec<TaxRat
 }
 
 #[tauri::command]
-pub async fn upsert_tax_rate(state: State<'_, DesktopState>, tax: TaxRate) -> Result<TaxRate, String> {
+pub async fn upsert_tax_rate(
+    state: State<'_, DesktopState>,
+    tax: TaxRate,
+) -> Result<TaxRate, String> {
     let ctx = format!("tax_id={}", tax.id);
     state
         .app

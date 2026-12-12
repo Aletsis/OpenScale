@@ -9,7 +9,9 @@ use uuid::Uuid;
 use crate::{DesktopState, log_cmd_err};
 
 #[tauri::command]
-pub async fn discover_scales(state: State<'_, DesktopState>) -> Result<Vec<DiscoveredScale>, String> {
+pub async fn discover_scales(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<DiscoveredScale>, String> {
     state
         .app
         .discover_scales(Duration::from_secs(2))

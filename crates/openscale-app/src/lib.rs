@@ -43,7 +43,7 @@ pub use install::{
     inspect_installation, inspect_installation_with_fallback, read_manifest, record_installation,
     record_installation_with_fallback,
 };
-pub use scale_manager::{ScaleHandle, ScaleManager};
+pub use scale_manager::{ScaleHandle, ScaleManager, forward_scale_events};
 pub use service::{
     BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp, OperatorImportResult,
     OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
