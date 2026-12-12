@@ -5,6 +5,8 @@
 
 /// Describes the protocol features and data limits supported by a driver.
 pub mod capabilities;
+/// Shared multi-interface UDP discovery helpers (broadcast, directed broadcast, unicast, retries).
+pub mod discovery;
 /// Defines errors that can occur while communicating with a scale.
 pub mod error;
 /// Defines scale discovery results, state, metadata, measurements, and events.

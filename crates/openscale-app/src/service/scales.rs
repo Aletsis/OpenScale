@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use chrono::Utc;
-use openscale_domain::{Permission, Scale};
+use openscale_domain::{Permission, Scale, ScaleFamily};
 use openscale_driver::DiscoveredScale;
+use openscale_driver::discovery::{DEFAULT_XS_DISCOVERY_PORT, DEFAULT_XTI_DISCOVERY_PORT};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -15,6 +18,37 @@ use crate::health_monitor::{
 };
 use crate::identity::{DiscoveredScaleMatch, classify_discovered_scales};
 
+/// Builds deduplicated unicast UDP discovery targets from the registered scale inventory
+/// so scales on routed subnets (outside the local L2 broadcast domain) are still probed.
+fn registered_discovery_targets(registered: &[Scale]) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
+    let mut xs_targets = Vec::new();
+    let mut xti_targets = Vec::new();
+    let mut seen_xs = HashSet::new();
+    let mut seen_xti = HashSet::new();
+
+    for scale in registered {
+        let Ok(ip) = scale.ip_address.trim().parse::<IpAddr>() else {
+            continue;
+        };
+        match scale.family {
+            ScaleFamily::AveryBerkelXs => {
+                let target = SocketAddr::new(ip, DEFAULT_XS_DISCOVERY_PORT);
+                if seen_xs.insert(target) {
+                    xs_targets.push(target);
+                }
+            }
+            ScaleFamily::AveryBerkelXti => {
+                let target = SocketAddr::new(ip, DEFAULT_XTI_DISCOVERY_PORT);
+                if seen_xti.insert(target) {
+                    xti_targets.push(target);
+                }
+            }
+        }
+    }
+
+    (xs_targets, xti_targets)
+}
+
 impl OpenScaleApp {
     /// Discovers network-visible scales without comparing them to the registered inventory.
     pub async fn discover_scales(
@@ -22,10 +56,12 @@ impl OpenScaleApp {
         timeout: Duration,
     ) -> Result<Vec<DiscoveredScale>, AppError> {
         self.authorize(Permission::ViewScales)?;
+        let registered = self.list_scales().await?;
+        let (extra_xs, extra_xti) = registered_discovery_targets(&registered);
         Ok(self
             .scales
             .driver_factory()
-            .discover_scales(timeout, &[], &[])
+            .discover_scales(timeout, &extra_xs, &extra_xti)
             .await?)
     }
 
@@ -35,12 +71,13 @@ impl OpenScaleApp {
         timeout: Duration,
     ) -> Result<Vec<DiscoveredScaleMatch>, AppError> {
         self.authorize(Permission::ViewScales)?;
+        let registered = self.list_scales().await?;
+        let (extra_xs, extra_xti) = registered_discovery_targets(&registered);
         let found = self
             .scales
             .driver_factory()
-            .discover_scales(timeout, &[], &[])
+            .discover_scales(timeout, &extra_xs, &extra_xti)
             .await?;
-        let registered = self.list_scales().await?;
         Ok(classify_discovered_scales(&found, &registered))
     }
 
@@ -172,5 +209,63 @@ impl OpenScaleApp {
     /// Starts a periodic background task that checks connectivity for every registered scale.
     pub fn start_health_monitor(&self, interval: Duration) -> tokio::task::JoinHandle<()> {
         start_health_monitor_impl(self.clone(), interval)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    use openscale_domain::types::new_id;
+    use openscale_domain::{Scale, ScaleFamily, ScaleStatus, SyncMetadata};
+
+    use super::*;
+
+    fn make_scale(name: &str, ip: &str, family: ScaleFamily) -> Scale {
+        Scale {
+            id: new_id(),
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: name.to_string(),
+            family,
+            ip_address: ip.to_string(),
+            data_port: 3001,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(new_id()),
+        }
+    }
+
+    #[test]
+    fn builds_deduplicated_unicast_targets_per_family() {
+        let scales = vec![
+            make_scale("XS-1", "10.10.20.11", ScaleFamily::AveryBerkelXs),
+            make_scale("XS-dup", " 10.10.20.11 ", ScaleFamily::AveryBerkelXs),
+            make_scale("XTi-1", "10.10.30.25", ScaleFamily::AveryBerkelXti),
+            make_scale("Invalid", "not-an-ip", ScaleFamily::AveryBerkelXs),
+        ];
+
+        let (xs, xti) = registered_discovery_targets(&scales);
+        assert_eq!(
+            xs,
+            vec![SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(10, 10, 20, 11)),
+                DEFAULT_XS_DISCOVERY_PORT
+            )]
+        );
+        assert_eq!(
+            xti,
+            vec![SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(10, 10, 30, 25)),
+                DEFAULT_XTI_DISCOVERY_PORT
+            )]
+        );
     }
 }

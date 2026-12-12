@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use openscale_domain::ScaleFamily;
+use openscale_driver::discovery::discover_udp_scales;
 use openscale_driver::{DiscoveredScale, DriverError};
-use tokio::net::UdpSocket;
 
 use crate::protocol::{XS_DATA_PORT, XS_DISCOVERY_PORT, XS_SERVICE_PORT};
 
@@ -55,48 +54,29 @@ pub fn parse_discovery_response(text: &str, fallback_ip: IpAddr) -> Option<Disco
     })
 }
 
-/// Discovers XS / M-Series scales on the LAN via UDP port 23452 (broadcast + optional unicast targets).
+/// Discovers XS / M-Series scales on the LAN via UDP port 23452
+/// (per-interface limited + directed broadcast, retry wave, and optional unicast targets).
 pub async fn discover_xs_scales(
     timeout: Duration,
     extra_targets: &[SocketAddr],
 ) -> Result<Vec<DiscoveredScale>, DriverError> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    socket.set_broadcast(true)?;
-
-    let broadcast_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), XS_DISCOVERY_PORT);
-    let _ = socket.send_to(XS_ENQ_PAYLOAD, broadcast_addr).await;
-    for &target in extra_targets {
-        let _ = socket.send_to(XS_ENQ_PAYLOAD, target).await;
-    }
-
-    let mut found: HashMap<String, DiscoveredScale> = HashMap::new();
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut buf = [0u8; 512];
-
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await {
-            Ok(Ok((n, peer))) => {
-                let text = String::from_utf8_lossy(&buf[..n]);
-                if let Some(scale) = parse_discovery_response(&text, peer.ip()) {
-                    found.entry(scale.ip_address.clone()).or_insert(scale);
-                }
-            }
-            Ok(Err(err)) => return Err(DriverError::Io(err)),
-            Err(_) => break,
-        }
-    }
-
-    let mut list: Vec<DiscoveredScale> = found.into_values().collect();
-    list.sort_by(|a, b| a.ip_address.cmp(&b.ip_address));
-    Ok(list)
+    discover_udp_scales(
+        XS_DISCOVERY_PORT,
+        XS_ENQ_PAYLOAD,
+        timeout,
+        extra_targets,
+        |bytes, peer_ip| {
+            let text = String::from_utf8_lossy(bytes);
+            parse_discovery_response(&text, peer_ip)
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     #[test]
