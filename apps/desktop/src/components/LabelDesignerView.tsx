@@ -1163,7 +1163,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
       </div>
 
       {editorFamily === "avery_berkel_xti" ? (
-        <XtiLabelFormatPanel scales={scales} onStatus={onStatus} />
+        <XtiLabelFormatPanel scales={scales} plus={plus} onStatus={onStatus} />
       ) : (
         <>
           {/* Top Toolbar */}
