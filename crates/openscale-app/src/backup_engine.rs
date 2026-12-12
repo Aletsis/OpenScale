@@ -2120,8 +2120,10 @@ mod tests {
         assert!(full_res.restart_required);
         assert!(pending_restore_path(&db_path).exists());
 
-        // Close live DB and simulate next startup applying pending restore
+        // Close live DB and drop remaining app handles before simulating next startup
         app.db.checkpoint_and_close().await.unwrap();
+        drop(app.sync);
+        drop(app.scales);
         let applied = apply_pending_restore(&db_path).unwrap();
         assert!(applied);
         assert!(!pending_restore_path(&db_path).exists());

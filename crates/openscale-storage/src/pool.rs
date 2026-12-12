@@ -46,12 +46,12 @@ pub fn apply_pending_restore(db_path: &Path) -> Result<bool, StorageError> {
 
     let had_existing = db_path.exists();
     if had_existing {
-        std::fs::rename(db_path, &prev_path)?;
+        rename_with_retry(db_path, &prev_path)?;
     }
 
-    if let Err(err) = std::fs::rename(&pending, db_path) {
+    if let Err(err) = rename_with_retry(&pending, db_path) {
         if had_existing && prev_path.exists() {
-            let _ = std::fs::rename(&prev_path, db_path);
+            let _ = rename_with_retry(&prev_path, db_path);
         }
         return Err(StorageError::Io(err));
     }
@@ -65,6 +65,28 @@ pub fn apply_pending_restore(db_path: &Path) -> Result<bool, StorageError> {
         "Applied staged SQLite database restore on startup"
     );
     Ok(true)
+}
+
+/// Retries `std::fs::rename` briefly on transient Windows file-sharing locks
+/// (e.g. ERROR_SHARING_VIOLATION / os error 32 right after SQLite worker threads close).
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..20 {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if matches!(err.raw_os_error(), Some(5 | 32 | 33))
+                    || err.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                last_err = Some(err);
+                if attempt + 1 < 20 {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.expect("rename_with_retry loop always sets last_err on failure"))
 }
 
 fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
