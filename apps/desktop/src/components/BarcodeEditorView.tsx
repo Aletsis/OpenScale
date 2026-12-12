@@ -508,7 +508,12 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
       </div>
 
       {editorFamily === "avery_berkel_xti" ? (
-        <XtiBarcodeEditorPanel scales={scales} onStatus={onStatus} />
+        <XtiBarcodeEditorPanel
+          branches={branches}
+          scales={scales}
+          plus={plus}
+          onStatus={onStatus}
+        />
       ) : (
         <>
           {/* Top Toolbar */}
