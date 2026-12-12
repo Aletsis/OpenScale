@@ -143,6 +143,7 @@ export interface OpenScaleTransport {
   // Scales
   discoverScales(): Promise<DiscoveredScale[]>;
   discoverScalesWithIdentity?(): Promise<DiscoveredScaleMatch[]>;
+  probeScale?(ipAddress: string, dataPort: number): Promise<DiscoveredScale | null>;
   reassignScaleIp?(scaleId: string, newIp: string): Promise<Scale>;
   swapScaleIps?(scaleAId: string, scaleBId: string): Promise<[Scale, Scale]>;
   listScales(): Promise<Scale[]>;
@@ -687,6 +688,13 @@ export class HttpWsTransport implements OpenScaleTransport {
   discoverScalesWithIdentity(): Promise<DiscoveredScaleMatch[]> {
     return this.request<DiscoveredScaleMatch[]>("/api/v1/scales/discover-with-identity", {
       method: "POST",
+    });
+  }
+
+  probeScale(ipAddress: string, dataPort: number): Promise<DiscoveredScale | null> {
+    return this.request<DiscoveredScale | null>("/api/v1/scales/probe", {
+      method: "POST",
+      body: JSON.stringify({ ip_address: ipAddress, data_port: dataPort }),
     });
   }
 

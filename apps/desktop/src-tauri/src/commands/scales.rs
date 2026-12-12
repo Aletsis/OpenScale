@@ -29,6 +29,20 @@ pub async fn discover_scales_with_identity(
 }
 
 #[tauri::command]
+pub async fn probe_scale(
+    state: State<'_, DesktopState>,
+    ip_address: String,
+    data_port: u16,
+) -> Result<Option<DiscoveredScale>, String> {
+    let ctx = format!("ip={ip_address} port={data_port}");
+    state
+        .app
+        .probe_scale(&ip_address, data_port, Duration::from_secs(2))
+        .await
+        .map_err(|e| log_cmd_err("probe_scale", &ctx, e))
+}
+
+#[tauri::command]
 pub async fn reassign_scale_ip(
     state: State<'_, DesktopState>,
     scale_id: Uuid,

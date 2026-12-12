@@ -858,6 +858,15 @@ describe("HttpWsTransport", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
+    await transport.probeScale("192.168.1.50", 3001);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "http://localhost:8080/api/v1/scales/probe",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ ip_address: "192.168.1.50", data_port: 3001 }),
+      }),
+    );
+
     await transport.reassignScaleIp("sc-1", "192.168.1.99");
     expect(fetchMock).toHaveBeenLastCalledWith(
       "http://localhost:8080/api/v1/scales/sc-1/ip",

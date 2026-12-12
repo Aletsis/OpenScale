@@ -22,6 +22,7 @@
     "expandSidebar": "Expandir menú lateral"
   },
   "scales": {
+    "addScale": "Añadir báscula",
     "discover": "Descubrir Básculas",
     "discovering": "Escaneando red...",
     "checkStatus": "Verificar conexión",
@@ -40,7 +41,7 @@
     "deltaSync": "Delta Sync",
     "fullSync": "Full Sync",
     "syncing": "Sincronizando...",
-    "emptyHint": "Ejecuta Descubrir Básculas para buscar equipos Avery Berkel en tu red local.",
+    "emptyHint": "Haz clic en Añadir báscula para agregar una báscula por IP y puerto o descubrir equipos Avery Berkel en tu red local.",
     "deleteConfirmTitle": "¿Eliminar báscula {{name}}?",
     "deleteConfirmDescription": "Se eliminará \"{{name}}\" ({{ip}}) de las básculas registradas. Los PLUs de tu catálogo local no se verán afectados.",
     "stats": {
@@ -108,6 +109,21 @@
       "unknownSerial": "desconocido",
       "unregisteredScale": "(báscula no registrada)",
       "swapIps": "Intercambiar IPs"
+    },
+    "addDialog": {
+      "title": "Añadir báscula",
+      "description": "Ingresa la dirección IP y el puerto de la báscula. Se validará su existencia para obtener automáticamente su modelo, serie y firmware.",
+      "ipAddress": "Dirección IP",
+      "port": "Puerto",
+      "portHint": "Puertos predeterminados — XS / M-Series: 3001 · XTi / XTRA: 3002",
+      "add": "Agregar",
+      "validating": "Validando...",
+      "invalidIp": "Ingresa una dirección IP válida (por ejemplo, 192.168.1.100).",
+      "invalidPort": "Ingresa un puerto válido entre 1 y 65535.",
+      "alreadyRegistered": "Ya existe una báscula registrada con {{ip}}:{{port}}.",
+      "alreadyRegisteredIdentity": "La báscula encontrada en {{ip}}:{{port}} ya está registrada en el inventario.",
+      "notFound": "No existe ninguna báscula en {{ip}}:{{port}}. No se guardó ningún registro; verifica la dirección IP y el puerto ingresados.",
+      "probeUnavailable": "La validación de báscula por IP y puerto no está disponible en este transporte."
     },
     "editDialog": {
       "titleWithName": "Editar báscula — {{name}}",

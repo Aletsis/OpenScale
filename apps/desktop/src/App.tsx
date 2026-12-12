@@ -47,7 +47,6 @@ import {
   Pencil,
   Percent,
   Plus,
-  Radar,
   RefreshCw,
   Scale as ScaleIcon,
   Search,
@@ -75,6 +74,7 @@ import {
   saveSyncHistory,
   triggerBlobDownload,
 } from "./app-helpers.js";
+import { AddScaleDialog } from "./components/AddScaleDialog.js";
 import { AppSidebar } from "./components/AppSidebar.js";
 import { BackupsView } from "./components/BackupsView.js";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
@@ -133,6 +133,7 @@ export function App() {
   const [pendingDeleteScale, setPendingDeleteScale] = useState<Scale | null>(null);
   const [isDeletingScale, setIsDeletingScale] = useState(false);
   const [showBranchesDialog, setShowBranchesDialog] = useState(false);
+  const [showAddScaleDialog, setShowAddScaleDialog] = useState(false);
   const [editingScale, setEditingScale] = useState<Scale | null>(null);
   const [configuringScale, setConfiguringScale] = useState<Scale | null>(null);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>("all");
@@ -608,6 +609,9 @@ export function App() {
       const existingCount = matches.filter((m) => m.identity.kind === "matched").length;
       setDiscovered(newItems);
       setIdentityAlerts(alerts);
+      if (newItems.length > 0 || alerts.length > 0) {
+        setShowAddScaleDialog(false);
+      }
 
       let message: string;
       let variant: "success" | "info" | "warning" = "info";
@@ -1974,14 +1978,9 @@ export function App() {
                       ? t("scales.checkingStatus")
                       : t("scales.checkStatus")}
                   </Button>
-                  <Button
-                    onClick={() => discoverMutation.mutate()}
-                    disabled={discoverMutation.isPending}
-                  >
-                    <Radar
-                      className={discoverMutation.isPending ? "h-4 w-4 animate-spin" : "h-4 w-4"}
-                    />
-                    {discoverMutation.isPending ? t("scales.discovering") : t("scales.discover")}
+                  <Button onClick={() => setShowAddScaleDialog(true)}>
+                    <Plus className="h-4 w-4" />
+                    {t("scales.addScale")}
                   </Button>
                 </div>
               </div>
@@ -2473,6 +2472,23 @@ export function App() {
           }
           void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
         }}
+      />
+
+      <AddScaleDialog
+        open={showAddScaleDialog}
+        existingScales={scales}
+        isDiscovering={discoverMutation.isPending}
+        onClose={() => setShowAddScaleDialog(false)}
+        onProbe={async (ipAddress, dataPort) => {
+          if (!transport.probeScale) {
+            throw new Error(t("scales.addDialog.probeUnavailable"));
+          }
+          return transport.probeScale(ipAddress, dataPort);
+        }}
+        onAdd={async (item) => {
+          await registerDiscovered(item);
+        }}
+        onDiscover={() => discoverMutation.mutate()}
       />
 
       <BranchesDialog

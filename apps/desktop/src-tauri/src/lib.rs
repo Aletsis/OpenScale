@@ -383,6 +383,7 @@ pub fn run() {
             check_version_transition,
             discover_scales,
             discover_scales_with_identity,
+            probe_scale,
             reassign_scale_ip,
             swap_scale_ips,
             get_app_setting,

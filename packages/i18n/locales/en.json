@@ -22,6 +22,7 @@
     "expandSidebar": "Expand sidebar"
   },
   "scales": {
+    "addScale": "Add Scale",
     "discover": "Discover Scales",
     "discovering": "Scanning network...",
     "checkStatus": "Check Connection",
@@ -40,7 +41,7 @@
     "deltaSync": "Delta Sync",
     "fullSync": "Full Sync",
     "syncing": "Syncing...",
-    "emptyHint": "Run LAN Discovery to find Avery Berkel scales on your local network.",
+    "emptyHint": "Click Add Scale to register a scale by IP and port or discover Avery Berkel scales on your local network.",
     "deleteConfirmTitle": "Delete scale {{name}}?",
     "deleteConfirmDescription": "This will remove \"{{name}}\" ({{ip}}) from your registered scales. PLUs in your local catalog will not be affected.",
     "stats": {
@@ -108,6 +109,21 @@
       "unknownSerial": "unknown",
       "unregisteredScale": "(unregistered scale)",
       "swapIps": "Swap IPs"
+    },
+    "addDialog": {
+      "title": "Add Scale",
+      "description": "Enter the scale IP address and port. OpenScale will validate the connection and automatically fetch its model, serial number, and firmware.",
+      "ipAddress": "IP Address",
+      "port": "Port",
+      "portHint": "Default ports — XS / M-Series: 3001 · XTi / XTRA: 3002",
+      "add": "Add",
+      "validating": "Validating...",
+      "invalidIp": "Enter a valid IP address (for example, 192.168.1.100).",
+      "invalidPort": "Enter a valid port between 1 and 65535.",
+      "alreadyRegistered": "A scale is already registered at {{ip}}:{{port}}.",
+      "alreadyRegisteredIdentity": "The scale found at {{ip}}:{{port}} is already registered in your inventory.",
+      "notFound": "No scale exists at {{ip}}:{{port}}. Nothing was saved; please verify the IP address and port.",
+      "probeUnavailable": "Scale validation by IP and port is not available on this transport."
     },
     "editDialog": {
       "titleWithName": "Edit scale — {{name}}",

@@ -281,6 +281,10 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<DiscoveredScaleMatch[]>("discover_scales_with_identity");
   }
 
+  probeScale(ipAddress: string, dataPort: number): Promise<DiscoveredScale | null> {
+    return invoke<DiscoveredScale | null>("probe_scale", { ipAddress, dataPort });
+  }
+
   reassignScaleIp(scaleId: string, newIp: string): Promise<Scale> {
     return invoke<Scale>("reassign_scale_ip", { scaleId, newIp });
   }

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use openscale_domain::{Permission, Scale, ScaleFamily};
-use openscale_driver::DiscoveredScale;
 use openscale_driver::discovery::{DEFAULT_XS_DISCOVERY_PORT, DEFAULT_XTI_DISCOVERY_PORT};
+use openscale_driver::{DiscoveredScale, DriverError};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -17,6 +17,9 @@ use crate::health_monitor::{
     start_health_monitor as start_health_monitor_impl,
 };
 use crate::identity::{DiscoveredScaleMatch, classify_discovered_scales};
+
+const DEFAULT_XS_SERVICE_PORT: u16 = 28822;
+const DEFAULT_XTI_DATA_PORT: u16 = 3002;
 
 /// Builds deduplicated unicast UDP discovery targets from the registered scale inventory
 /// so scales on routed subnets (outside the local L2 broadcast domain) are still probed.
@@ -79,6 +82,88 @@ impl OpenScaleApp {
             .discover_scales(timeout, &extra_xs, &extra_xti)
             .await?;
         Ok(classify_discovered_scales(&found, &registered))
+    }
+
+    /// Probes a single `ip_address:data_port` endpoint to verify that an Avery Berkel scale
+    /// responds there and retrieves its full hardware metadata (family, model, serial, MAC, firmware).
+    ///
+    /// Returns `Ok(Some(discovered))` when a scale responds, `Ok(None)` when no scale could be
+    /// reached or identified at the given `IP:Port`, or `Err(AppError::Validation(..))` when the
+    /// supplied IP address or port is malformed.
+    pub async fn probe_scale(
+        &self,
+        ip_address: &str,
+        data_port: u16,
+        timeout: Duration,
+    ) -> Result<Option<DiscoveredScale>, AppError> {
+        self.authorize(Permission::ViewScales)?;
+        let trimmed_ip = ip_address.trim();
+        let parsed_ip = trimmed_ip
+            .parse::<IpAddr>()
+            .map_err(|_| AppError::Validation(format!("Invalid IP address: '{trimmed_ip}'")))?;
+        if data_port == 0 {
+            return Err(AppError::Validation(
+                "Port must be between 1 and 65535".to_string(),
+            ));
+        }
+
+        let ip_str = parsed_ip.to_string();
+        let families = if data_port == DEFAULT_XTI_DATA_PORT {
+            [ScaleFamily::AveryBerkelXti, ScaleFamily::AveryBerkelXs]
+        } else {
+            [ScaleFamily::AveryBerkelXs, ScaleFamily::AveryBerkelXti]
+        };
+
+        for family in families {
+            let mut driver = self.scales.driver_factory().create_driver_for_endpoint(
+                family,
+                &ip_str,
+                Some(data_port),
+                timeout,
+            );
+            match driver.connect().await {
+                Ok(info) => {
+                    let _ = driver.disconnect().await;
+                    let resolved_family = info.family;
+                    let service_port = match resolved_family {
+                        ScaleFamily::AveryBerkelXs => Some(DEFAULT_XS_SERVICE_PORT),
+                        ScaleFamily::AveryBerkelXti => None,
+                    };
+                    return Ok(Some(DiscoveredScale {
+                        family: resolved_family,
+                        ip_address: ip_str,
+                        data_port,
+                        service_port,
+                        model: (!info.model.trim().is_empty()).then_some(info.model),
+                        serial_number: info.serial_number.filter(|s| !s.trim().is_empty()),
+                        mac_address: info.mac_address.filter(|s| !s.trim().is_empty()),
+                        firmware_version: (!info.firmware_version.trim().is_empty())
+                            .then_some(info.firmware_version),
+                    }));
+                }
+                Err(DriverError::ConnectionFailed(reason)) => {
+                    tracing::debug!(
+                        ip = %ip_str,
+                        port = data_port,
+                        ?family,
+                        reason = %reason,
+                        "probe_scale TCP connection failed; aborting remaining protocol probes"
+                    );
+                    return Ok(None);
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        ip = %ip_str,
+                        port = data_port,
+                        ?family,
+                        error = %err,
+                        "probe_scale attempt failed"
+                    );
+                }
+            }
+        }
+
+        Ok(None)
     }
 
     /// Updates a scale's IP address (e.g. after DHCP change) while preserving its ID,

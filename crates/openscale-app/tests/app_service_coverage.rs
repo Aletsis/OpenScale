@@ -1100,3 +1100,113 @@ async fn service_batch_sync_outbox_and_price_change_errors() {
     let retry_rep = app.retry_scale_pending_sync(s_ok.id, true).await.unwrap();
     assert_eq!(retry_rep.sent_plus, 0);
 }
+
+#[tokio::test]
+async fn probe_scale_validates_inputs_and_retrieves_metadata() {
+    use std::net::SocketAddr;
+
+    use openscale_app::AppError;
+    use openscale_driver::{DiscoveredScale, ScaleDriverFactory};
+
+    struct ProbeMockFactory {
+        state: Arc<Mutex<FlexDriverState>>,
+        tried_families: Arc<Mutex<Vec<ScaleFamily>>>,
+    }
+
+    #[async_trait]
+    impl ScaleDriverFactory for ProbeMockFactory {
+        fn create_driver(&self, _scale: &Scale, _io_timeout: Duration) -> Box<dyn ScaleDriver> {
+            Box::new(FlexMockDriver::new(Arc::clone(&self.state)))
+        }
+
+        fn create_driver_for_endpoint(
+            &self,
+            family: ScaleFamily,
+            _host: &str,
+            _port: Option<u16>,
+            _io_timeout: Duration,
+        ) -> Box<dyn ScaleDriver> {
+            self.tried_families.lock().unwrap().push(family);
+            Box::new(FlexMockDriver::new(Arc::clone(&self.state)))
+        }
+
+        async fn discover_scales(
+            &self,
+            _timeout: Duration,
+            _extra_xs_targets: &[SocketAddr],
+            _extra_xti_targets: &[SocketAddr],
+        ) -> Result<Vec<DiscoveredScale>, DriverError> {
+            Ok(vec![])
+        }
+    }
+
+    let state = Arc::new(Mutex::new(FlexDriverState::default()));
+    let tried = Arc::new(Mutex::new(Vec::new()));
+    let factory = Arc::new(ProbeMockFactory {
+        state: Arc::clone(&state),
+        tried_families: Arc::clone(&tried),
+    });
+
+    let db = Database::connect_in_memory().await.unwrap();
+    let app = OpenScaleApp::with_driver_factory(db, factory);
+
+    // Invalid IP -> Validation error
+    let err = app
+        .probe_scale("not-an-ip", 3001, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::Validation(_)));
+
+    // Port 0 -> Validation error
+    let err = app
+        .probe_scale("192.168.1.50", 0, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::Validation(_)));
+
+    // Existing scale on 3001 -> returns full DiscoveredScale metadata
+    let found = app
+        .probe_scale(" 192.168.1.50 ", 3001, Duration::from_secs(1))
+        .await
+        .unwrap()
+        .expect("should find scale");
+    assert_eq!(found.family, ScaleFamily::AveryBerkelXs);
+    assert_eq!(found.ip_address, "192.168.1.50");
+    assert_eq!(found.data_port, 3001);
+    assert_eq!(found.service_port, Some(28822));
+    assert_eq!(found.model.as_deref(), Some("XS200"));
+    assert_eq!(found.serial_number.as_deref(), Some("FLEX-01"));
+    assert_eq!(found.mac_address.as_deref(), Some("00:11:22:33:44:55"));
+    assert_eq!(found.firmware_version.as_deref(), Some("4.1.7.0"));
+
+    // Connection refused -> short-circuits and returns Ok(None)
+    tried.lock().unwrap().clear();
+    state
+        .lock()
+        .unwrap()
+        .connect_outcomes
+        .push_back(Err(DriverError::ConnectionFailed("refused".to_string())));
+    let missing = app
+        .probe_scale("192.168.1.99", 3001, Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(missing.is_none());
+    assert_eq!(tried.lock().unwrap().len(), 1);
+
+    // Port 3002 probes XTi first, and falls back to XS on protocol error
+    tried.lock().unwrap().clear();
+    state
+        .lock()
+        .unwrap()
+        .connect_outcomes
+        .push_back(Err(DriverError::Timeout));
+    let fallback = app
+        .probe_scale("192.168.1.60", 3002, Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(fallback.is_some());
+    assert_eq!(
+        *tried.lock().unwrap(),
+        vec![ScaleFamily::AveryBerkelXti, ScaleFamily::AveryBerkelXs]
+    );
+}
