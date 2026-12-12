@@ -1680,7 +1680,8 @@ impl OpenScaleApp {
         if selection.stored_texts {
             sections.push(
                 restore_items("stored_texts", &snapshot.stored_texts, |item| async {
-                    handle.upsert_stored_text(item.clone(), 1).await
+                    let table = u8::try_from(item.category_id).unwrap_or(0);
+                    handle.upsert_stored_text(item.clone(), table).await
                 })
                 .await,
             );

@@ -19,14 +19,33 @@ pub struct XsBarcodeFormatDef {
     pub template: String,
 }
 
+pub const XS_DEPT_NAME_MAX_LEN: usize = 20;
+pub const XS_STORED_TEXT_MAX_LEN: usize = 200;
+pub const XS_MAX_TARE_GRAMS: u32 = 300_000;
+pub const XS_MAX_TAX_RATE_BPS: u32 = 99_999;
+
+fn encode_cp1252_cstr_truncated(input: &str, max_bytes: usize) -> Vec<u8> {
+    let mut encoded = encode_cp1252_cstr(input);
+    // `encode_cp1252_cstr` appends a trailing NUL.
+    if encoded.len() > max_bytes + 1 {
+        encoded.truncate(max_bytes);
+        encoded.push(0);
+    }
+    encoded
+}
+
 pub fn encode_department_write(dept: &Department) -> Result<Vec<u8>, DriverError> {
-    let did = u8::try_from(dept.did).map_err(|_| DriverError::Protocol {
-        code: None,
-        message: format!("XS department DID {} out of range (0..=99)", dept.did),
-    })?;
-    let mut out = Vec::with_capacity(2 + dept.name.len());
+    let did = u8::try_from(dept.did)
+        .ok()
+        .filter(|&d| d <= 99)
+        .ok_or_else(|| DriverError::Protocol {
+            code: None,
+            message: format!("XS department DID {} out of range (0..=99)", dept.did),
+        })?;
+    let name_bytes = encode_cp1252_cstr_truncated(&dept.name, XS_DEPT_NAME_MAX_LEN);
+    let mut out = Vec::with_capacity(1 + name_bytes.len());
     out.push(did);
-    out.extend_from_slice(&encode_cp1252_cstr(&dept.name));
+    out.extend_from_slice(&name_bytes);
     Ok(out)
 }
 
@@ -46,18 +65,33 @@ pub fn decode_department_read(payload: &[u8], store_id: Uuid) -> Result<Departme
 }
 
 pub fn encode_tare_read(cid: u16) -> Result<[u8; 5], DriverError> {
-    let cid_u8 = u8::try_from(cid).map_err(|_| DriverError::Protocol {
-        code: None,
-        message: format!("XS tare CID {cid} out of range (0..=39)"),
-    })?;
+    let cid_u8 = u8::try_from(cid)
+        .ok()
+        .filter(|&c| c <= 39)
+        .ok_or_else(|| DriverError::Protocol {
+            code: None,
+            message: format!("XS tare CID {cid} out of range (0..=39)"),
+        })?;
     Ok([0, 0, 0, 0, cid_u8])
 }
 
 pub fn encode_tare_write(tare: &Tare) -> Result<[u8; 5], DriverError> {
-    let cid_u8 = u8::try_from(tare.cid).map_err(|_| DriverError::Protocol {
-        code: None,
-        message: format!("XS tare CID {} out of range (0..=39)", tare.cid),
-    })?;
+    let cid_u8 = u8::try_from(tare.cid)
+        .ok()
+        .filter(|&c| c <= 39)
+        .ok_or_else(|| DriverError::Protocol {
+            code: None,
+            message: format!("XS tare CID {} out of range (0..=39)", tare.cid),
+        })?;
+    if tare.weight_grams > XS_MAX_TARE_GRAMS {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS tare weight {}g out of range (0..={XS_MAX_TARE_GRAMS})",
+                tare.weight_grams
+            ),
+        });
+    }
     let mut out = [0u8; 5];
     out[0..4].copy_from_slice(&tare.weight_grams.to_be_bytes());
     out[4] = cid_u8;
@@ -82,15 +116,36 @@ pub fn decode_tare_read(payload: &[u8], store_id: Uuid) -> Result<Tare, DriverEr
     })
 }
 
-pub fn encode_tax_read(tax_id: u8) -> [u8; 5] {
-    [0, 0, 0, 0, tax_id]
+pub fn encode_tax_read(tax_id: u8) -> Result<[u8; 5], DriverError> {
+    if tax_id > 9 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XS tax ID {tax_id} out of range (0..=9)"),
+        });
+    }
+    Ok([0, 0, 0, 0, tax_id])
 }
 
-pub fn encode_tax_write(tax: &TaxRate) -> [u8; 5] {
+pub fn encode_tax_write(tax: &TaxRate) -> Result<[u8; 5], DriverError> {
+    if tax.tax_id > 9 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XS tax ID {} out of range (0..=9)", tax.tax_id),
+        });
+    }
+    if tax.rate_basis_points > XS_MAX_TAX_RATE_BPS {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XS tax rate {} out of range (0..={XS_MAX_TAX_RATE_BPS})",
+                tax.rate_basis_points
+            ),
+        });
+    }
     let mut out = [0u8; 5];
     out[0..4].copy_from_slice(&tax.rate_basis_points.to_be_bytes());
     out[4] = tax.tax_id;
-    out
+    Ok(out)
 }
 
 pub fn decode_tax_read(payload: &[u8], store_id: Uuid) -> Result<TaxRate, DriverError> {
@@ -111,15 +166,19 @@ pub fn decode_tax_read(payload: &[u8], store_id: Uuid) -> Result<TaxRate, Driver
     })
 }
 
-pub fn encode_stored_text_write(text: &StoredText, table: u8) -> Result<Vec<u8>, DriverError> {
+/// Encodes `SALES_MESSAGE` (`CMD = 6`, `CVN = 11`) matching MXBusiness `MosSalesMessMcash1::Format`:
+/// `[id (u8)][CP1252 text truncated to 200 bytes][0x00]`.
+///
+/// Note: `CMD = 6` does NOT include a `table` byte on the wire (unlike XTi `MSG.STTID`).
+pub fn encode_stored_text_write(text: &StoredText, _table: u8) -> Result<Vec<u8>, DriverError> {
     let id = u8::try_from(text.text_id).map_err(|_| DriverError::Protocol {
         code: None,
-        message: format!("XS stored text ID {} out of range", text.text_id),
+        message: format!("XS stored text ID {} out of range (0..=255)", text.text_id),
     })?;
-    let mut out = Vec::with_capacity(3 + text.content.len());
+    let content_bytes = encode_cp1252_cstr_truncated(&text.content, XS_STORED_TEXT_MAX_LEN);
+    let mut out = Vec::with_capacity(1 + content_bytes.len());
     out.push(id);
-    out.push(table);
-    out.extend_from_slice(&encode_cp1252_cstr(&text.content));
+    out.extend_from_slice(&content_bytes);
     Ok(out)
 }
 
@@ -142,20 +201,28 @@ pub fn decode_stored_text_read(payload: &[u8], store_id: Uuid) -> Result<StoredT
 }
 
 pub fn encode_barcode_format_write(fmt: &BarcodeFormat) -> Result<Vec<u8>, DriverError> {
-    let bid = u8::try_from(fmt.bid).map_err(|_| DriverError::Protocol {
-        code: None,
-        message: format!("XS barcode BID {} out of range (1..=32)", fmt.bid),
-    })?;
+    let bid = u8::try_from(fmt.bid)
+        .ok()
+        .filter(|&b| (1..=32).contains(&b))
+        .ok_or_else(|| DriverError::Protocol {
+            code: None,
+            message: format!("XS barcode BID {} out of range (1..=32)", fmt.bid),
+        })?;
     let def: XsBarcodeFormatDef =
         serde_json::from_str(&fmt.definition_json).map_err(|e| DriverError::Protocol {
             code: None,
             message: format!("invalid barcode definition JSON: {e}"),
         })?;
+    // Match MXBusiness MosBarcodeFormatP5000::Format: BPD must be 1, 10, or 100 (default 1).
+    let bpd = match def.bpd {
+        10 | 100 => def.bpd,
+        _ => 1,
+    };
     let mut out = Vec::with_capacity(6 + def.template.len());
     out.push(bid);
     out.push(def.bmc);
     out.push(def.bt);
-    out.push(def.bpd);
+    out.push(bpd);
     out.push(if def.subtype == 0 { 0x03 } else { def.subtype });
     out.extend_from_slice(&encode_cp1252_cstr(&def.template));
     Ok(out)
@@ -196,18 +263,17 @@ pub fn decode_barcode_format_read(
 
 pub const XS_OPERATOR_RECORD_LEN: usize = 32;
 pub const XS_OPERATOR_NAME_MAX_LEN: usize = 16;
-pub const XS_OPERATOR_PIN_MAX_LEN: usize = 7;
+pub const XS_OPERATOR_PIN_MAX_LEN: usize = 8;
 pub const XS_OPERATOR_MAX_SECURITY_LEVEL: u8 = 9;
 pub const XS_MIN_OPERATOR_ID: u8 = 1;
 pub const XS_MAX_OPERATOR_ID: u8 = 99;
 
 /// Decodes `OPERATORS` (`CMD = 60`, `CVN = 11`, 32-byte fixed record).
 ///
-/// Layout validated live on XS200 (`APP. v4.1.7.0`, `PROTOCOL 8000`):
+/// Layout validated against MXBusiness `MosOperatorMcash1::Format` and live on XS200:
 /// - `byte[0]`: `OPID` (`1..=99`)
 /// - `bytes[1..18]`: CP1252 operator name (up to 16 chars + NUL padding)
-/// - `bytes[18..26]`: PIN (up to 7 ASCII digits, bit-reversed per byte + NUL padding)
-/// - `byte[26]`: reserved (`0x00`)
+/// - `bytes[18..27]`: PIN (up to 8 ASCII digits, bit-reversed per byte + NUL terminator at `byte[26]`)
 /// - `byte[27]`: training mode (`0x00` = Venta normal, `0x01` = Aprendizaje)
 /// - `byte[28]`: logged on (`0x01` = Entra en sistema, `0x00` = Abandona sistema)
 /// - `byte[29]`: security level (`0..=9`)
@@ -322,7 +388,7 @@ pub fn encode_operator_write(
         write_pos += 1;
     }
 
-    buf[18..26].fill(0);
+    buf[18..27].fill(0);
     for (idx, b) in trimmed_pin.bytes().enumerate() {
         buf[18 + idx] = b.reverse_bits();
     }
@@ -399,7 +465,7 @@ mod tests {
             rate_basis_points: 1600,
             meta: SyncMetadata::new(store_id),
         };
-        let tax_bytes = encode_tax_write(&tax);
+        let tax_bytes = encode_tax_write(&tax).unwrap();
         let tax_dec = decode_tax_read(&tax_bytes, store_id).unwrap();
         assert_eq!(tax_dec.tax_id, 1);
         assert_eq!(tax_dec.rate_basis_points, 1600);
@@ -436,7 +502,7 @@ mod tests {
 
         // Stored text & read helpers
         assert_eq!(encode_tare_read(5).unwrap(), [0, 0, 0, 0, 5]);
-        assert_eq!(encode_tax_read(2), [0, 0, 0, 0, 2]);
+        assert_eq!(encode_tax_read(2).unwrap(), [0, 0, 0, 0, 2]);
         let st = StoredText {
             id: new_id(),
             category_id: 1,
@@ -447,12 +513,28 @@ mod tests {
         };
         let st_bytes = encode_stored_text_write(&st, 0).unwrap();
         assert_eq!(st_bytes[0], 3);
-        assert_eq!(st_bytes[1], 0);
-        let mut st_read_payload = vec![3u8];
-        st_read_payload.extend_from_slice(&st_bytes[2..]);
-        let st_dec = decode_stored_text_read(&st_read_payload, store_id).unwrap();
+        assert_eq!(st_bytes[1], b'G'); // No spurious table byte before content!
+        let st_dec = decode_stored_text_read(&st_bytes, store_id).unwrap();
         assert_eq!(st_dec.text_id, 3);
         assert_eq!(st_dec.content, "GRACIAS POR SU COMPRA");
+
+        // Stored text truncated to 200 bytes + NUL
+        let long_st = StoredText {
+            content: "A".repeat(250),
+            ..st
+        };
+        let long_st_bytes = encode_stored_text_write(&long_st, 0).unwrap();
+        assert_eq!(long_st_bytes.len(), 1 + XS_STORED_TEXT_MAX_LEN + 1);
+        assert_eq!(*long_st_bytes.last().unwrap(), 0);
+
+        // Department name truncated to 20 bytes + NUL
+        let long_dept = Department {
+            name: "DEPARTAMENTO MUY LARGO PARA XS".to_string(),
+            ..dept
+        };
+        let long_dept_bytes = encode_department_write(&long_dept).unwrap();
+        assert_eq!(long_dept_bytes.len(), 1 + XS_DEPT_NAME_MAX_LEN + 1);
+        assert_eq!(*long_dept_bytes.last().unwrap(), 0);
 
         // Operator (CMD=60, CVN=11, 32-byte record with PIN bit-reversal, flags, security level)
         let mut raw_op = [0u8; XS_OPERATOR_RECORD_LEN];
@@ -492,9 +574,16 @@ mod tests {
         let op_roundtrip = decode_operator_read(&encoded_op).unwrap();
         assert_eq!(op_roundtrip, updated);
 
-        // Reject invalid PIN / security_level
+        // 8-digit PIN is valid (matches MXBusiness MosOperatorMcash1)
+        let mut pin8 = updated.clone();
+        pin8.pin = "12345678".to_string();
+        let encoded_pin8 = encode_operator_write(&pin8, None).unwrap();
+        assert_eq!(encoded_pin8[26], 0x00); // NUL terminator
+        assert_eq!(decode_operator_read(&encoded_pin8).unwrap().pin, "12345678");
+
+        // Reject invalid PIN (>8 digits or non-digit) / security_level
         let mut bad_pin = updated.clone();
-        bad_pin.pin = "12345678".to_string();
+        bad_pin.pin = "123456789".to_string();
         assert!(encode_operator_write(&bad_pin, None).is_err());
         bad_pin.pin = "12A4".to_string();
         assert!(encode_operator_write(&bad_pin, None).is_err());
@@ -507,7 +596,9 @@ mod tests {
     fn master_table_codecs_reject_invalid_inputs() {
         let store_id = new_id();
         assert!(decode_department_read(&[], store_id).is_err());
+        assert!(encode_tare_read(40).is_err());
         assert!(encode_tare_read(300).is_err());
+        assert!(encode_tax_read(10).is_err());
         assert!(decode_tare_read(&[0u8; 3], store_id).is_err());
         assert!(decode_tax_read(&[0u8; 3], store_id).is_err());
         assert!(decode_stored_text_read(&[], store_id).is_err());
@@ -516,11 +607,58 @@ mod tests {
 
         let bad_dept = Department {
             id: new_id(),
-            did: 999,
+            did: 100,
             name: "X".to_string(),
             meta: SyncMetadata::new(store_id),
         };
         assert!(encode_department_write(&bad_dept).is_err());
+
+        let bad_tare = Tare {
+            id: new_id(),
+            cid: 40,
+            name: "X".to_string(),
+            weight_grams: 10,
+            meta: SyncMetadata::new(store_id),
+        };
+        assert!(encode_tare_write(&bad_tare).is_err());
+        let heavy_tare = Tare {
+            cid: 1,
+            weight_grams: 300_001,
+            ..bad_tare
+        };
+        assert!(encode_tare_write(&heavy_tare).is_err());
+
+        let bad_tax = TaxRate {
+            id: new_id(),
+            tax_id: 10,
+            name: "X".to_string(),
+            rate_basis_points: 1600,
+            meta: SyncMetadata::new(store_id),
+        };
+        assert!(encode_tax_write(&bad_tax).is_err());
+        let huge_tax = TaxRate {
+            tax_id: 1,
+            rate_basis_points: 100_000,
+            ..bad_tax
+        };
+        assert!(encode_tax_write(&huge_tax).is_err());
+
+        let bad_bf_bid = BarcodeFormat {
+            id: new_id(),
+            family: openscale_domain::ScaleFamily::AveryBerkelXs,
+            bid: 0,
+            name: "Bad BID".to_string(),
+            definition_json: "{}".to_string(),
+            meta: SyncMetadata::new(store_id),
+        };
+        assert!(encode_barcode_format_write(&bad_bf_bid).is_err());
+        assert!(
+            encode_barcode_format_write(&BarcodeFormat {
+                bid: 33,
+                ..bad_bf_bid
+            })
+            .is_err()
+        );
 
         let bad_bf = BarcodeFormat {
             id: new_id(),

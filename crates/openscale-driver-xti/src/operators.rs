@@ -80,8 +80,16 @@ pub fn operator_to_xti_fields(
             message: format!("XTi OPR OPID must be in 1..=99, got {}", op.operator_id),
         });
     }
+    let trimmed_pin = op.pin.trim();
+    if trimmed_pin.len() > 8 || !trimmed_pin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: "XTi OPR OPIN must be 0..=8 ASCII digits".to_string(),
+        });
+    }
     let orid = security_level_to_orid(op.security_level);
-    let mut fields = vec![
+    // Always include `OPIN` (even when empty) so clearing a PIN overwrites any previous value.
+    let fields = vec![
         ("OPID".to_string(), op.operator_id.to_string().into_bytes()),
         ("ONM".to_string(), op.scale_name.as_bytes().to_vec()),
         ("ORID".to_string(), orid.to_string().into_bytes()),
@@ -95,10 +103,8 @@ pub fn operator_to_xti_fields(
                 .as_bytes()
                 .to_vec(),
         ),
+        ("OPIN".to_string(), trimmed_pin.as_bytes().to_vec()),
     ];
-    if !op.pin.is_empty() {
-        fields.push(("OPIN".to_string(), op.pin.as_bytes().to_vec()));
-    }
     Ok(fields)
 }
 

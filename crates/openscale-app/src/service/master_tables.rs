@@ -166,8 +166,8 @@ impl OpenScaleApp {
         Ok(fmt)
     }
 
-    /// Saves a barcode format locally and deploys it to one or more XS scales,
-    /// optionally updating `BIDLD` (default label barcode format in `MACHINE_PARAMETERS`).
+    /// Saves a barcode format locally and deploys it to one or more compatible scales (XS or XTi),
+    /// optionally updating `BIDLD` (default label barcode format in `MACHINE_PARAMETERS` / `MACH`).
     /// Device writes run concurrently and each target reports its own failure.
     pub async fn deploy_barcode_format(
         &self,
@@ -191,7 +191,10 @@ impl OpenScaleApp {
             let scales = self.scales.clone();
             let fmt = fmt.clone();
             join_set.spawn(async move {
-                if scale.family != ScaleFamily::AveryBerkelXs {
+                if !matches!(
+                    scale.family,
+                    ScaleFamily::AveryBerkelXs | ScaleFamily::AveryBerkelXti
+                ) {
                     return (
                         idx,
                         BarcodeScaleDeployResult {
@@ -200,9 +203,29 @@ impl OpenScaleApp {
                             format_written: false,
                             default_bid_updated: false,
                             error: Some(
-                                "Solo básculas serie XS soportan configuración remota de códigos de barras (BID)"
+                                "Solo básculas serie XS y XTi soportan configuración remota de códigos de barras (BID)"
                                     .to_string(),
                             ),
+                        },
+                    );
+                }
+
+                if scale.family != fmt.family {
+                    let fmt_label = match fmt.family {
+                        ScaleFamily::AveryBerkelXs => "XS",
+                        ScaleFamily::AveryBerkelXti => "XTi",
+                    };
+                    return (
+                        idx,
+                        BarcodeScaleDeployResult {
+                            scale_id: scale.id,
+                            scale_name: scale.name,
+                            format_written: false,
+                            default_bid_updated: false,
+                            error: Some(format!(
+                                "Formato de código de barras (BID {}) pertenece a serie {fmt_label}, incompatible con esta báscula",
+                                fmt.bid
+                            )),
                         },
                     );
                 }
@@ -387,36 +410,73 @@ impl OpenScaleApp {
 
     /// Pushes all active local master tables to a target scale.
     ///
+    /// Filters barcode formats by the target scale's family when known, preserves each
+    /// stored text's `category_id` (`STTID`), and logs any item-level write failures.
     /// The returned count includes successful writes only.
     pub async fn sync_master_tables(&self, scale_id: Uuid) -> Result<usize, AppError> {
         self.authorize(Permission::RunSync)?;
         let handle = self.scales.get(scale_id).await?;
-        let _ = handle.connect().await;
+        if handle.ping().await.is_err() {
+            handle.connect().await?;
+        }
+        let scale_family = self
+            .scale_repo()
+            .get_by_id(self.store_id, scale_id)
+            .await?
+            .map(|s| s.family);
+
         let mut sent = 0usize;
+        let mut failed = 0usize;
 
         for dept in self.list_departments().await? {
-            if handle.upsert_department(dept).await.is_ok() {
-                sent += 1;
+            let did = dept.did;
+            match handle.upsert_department(dept).await {
+                Ok(()) => sent += 1,
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(%scale_id, did, error = %err, "Failed to sync department");
+                }
             }
         }
         for tare in self.list_tares().await? {
-            if handle.upsert_tare(tare).await.is_ok() {
-                sent += 1;
+            let cid = tare.cid;
+            match handle.upsert_tare(tare).await {
+                Ok(()) => sent += 1,
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(%scale_id, cid, error = %err, "Failed to sync tare");
+                }
             }
         }
         for tax in self.list_tax_rates().await? {
-            if handle.upsert_tax_rate(tax).await.is_ok() {
-                sent += 1;
+            let tax_id = tax.tax_id;
+            match handle.upsert_tax_rate(tax).await {
+                Ok(()) => sent += 1,
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(%scale_id, tax_id, error = %err, "Failed to sync tax rate");
+                }
             }
         }
         for text in self.list_stored_texts().await? {
-            if handle.upsert_stored_text(text, 0).await.is_ok() {
-                sent += 1;
+            let text_id = text.text_id;
+            let table = u8::try_from(text.category_id).unwrap_or(0);
+            match handle.upsert_stored_text(text, table).await {
+                Ok(()) => sent += 1,
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(%scale_id, text_id, error = %err, "Failed to sync stored text");
+                }
             }
         }
-        for fmt in self.list_barcode_formats().await? {
-            if handle.upsert_barcode_format(fmt).await.is_ok() {
-                sent += 1;
+        for fmt in self.list_barcode_formats_by_family(scale_family).await? {
+            let bid = fmt.bid;
+            match handle.upsert_barcode_format(fmt).await {
+                Ok(()) => sent += 1,
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(%scale_id, bid, error = %err, "Failed to sync barcode format");
+                }
             }
         }
 
@@ -424,7 +484,7 @@ impl OpenScaleApp {
             "sync_master_tables",
             "scale",
             Some(scale_id.to_string()),
-            Some(json!({ "sent": sent })),
+            Some(json!({ "sent": sent, "failed": failed })),
         )
         .await;
         Ok(sent)

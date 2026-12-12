@@ -4,7 +4,7 @@
 //! - `TAX` (Tax Rates, `TXID` `1..=9`)
 //! - `MSG` (Stored Texts / Messages, `STTID` `1..=9999`, `STRID` `1..=999999`)
 //! - `BCODE` (Barcode Formats, `BID` `1..=32`, tagged JSON with `BFD` template)
-//! - `LFMT` (Label Formats, `PFID` `1..=120`, XML `<SCALE_LABEL>` via `CLOB` + `CLOBFILE`)
+//! - `LFMT` (Label Formats, `PFID` `1..=99`, XML `<SCALE_LABEL>` via `CLOB` + `CLOBFILE`)
 //! - `MEDIA` (Media Assets, `MEID`, `BLOB`)
 
 use std::collections::BTreeMap;
@@ -21,6 +21,26 @@ use uuid::Uuid;
 /// Family discriminator tag embedded in XTi `BCODE` and `LFMT` JSON definitions
 /// to prevent accidental cross-family writes between XS and XTi.
 pub const XTI_FORMAT_FAMILY_TAG: &str = "avery_berkel_xti";
+
+pub const XTI_DESC_MAX_BYTES: usize = 250;
+pub const XTI_MSG_MAX_BYTES: usize = 2500;
+pub const XTI_MAX_TARE_GRAMS: u32 = 300_000;
+pub const XTI_MAX_TAX_RATE_BPS: u32 = 99_999;
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &[u8] {
+    if s.len() <= max_bytes {
+        return s.as_bytes();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s.as_bytes()[..end]
+}
+
+fn default_xti_bmc() -> u8 {
+    3 // Label only (MXBusiness BMC=3)
+}
 
 fn get_str(rec: &BTreeMap<String, Vec<u8>>, key: &str) -> Option<String> {
     rec.get(key)
@@ -78,7 +98,10 @@ pub fn dept_to_xti_fields(dept: &Department) -> Result<Vec<(String, Vec<u8>)>, D
     }
     Ok(vec![
         ("DID".to_string(), dept.did.to_string().into_bytes()),
-        ("DESC".to_string(), dept.name.as_bytes().to_vec()),
+        (
+            "DESC".to_string(),
+            truncate_utf8_bytes(&dept.name, XTI_DESC_MAX_BYTES).to_vec(),
+        ),
     ])
 }
 
@@ -115,9 +138,21 @@ pub fn tare_to_xti_fields(tare: &Tare) -> Result<Vec<(String, Vec<u8>)>, DriverE
             message: format!("XTi CONT CID must be in 1..=39, got {}", tare.cid),
         });
     }
+    if tare.weight_grams > XTI_MAX_TARE_GRAMS {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XTi CONT CTV must be in 0..={XTI_MAX_TARE_GRAMS}, got {}",
+                tare.weight_grams
+            ),
+        });
+    }
     Ok(vec![
         ("CID".to_string(), tare.cid.to_string().into_bytes()),
-        ("DESC".to_string(), tare.name.as_bytes().to_vec()),
+        (
+            "DESC".to_string(),
+            truncate_utf8_bytes(&tare.name, XTI_DESC_MAX_BYTES).to_vec(),
+        ),
         (
             "CTV".to_string(),
             tare.weight_grams.to_string().into_bytes(),
@@ -158,9 +193,21 @@ pub fn tax_to_xti_fields(tax: &TaxRate) -> Result<Vec<(String, Vec<u8>)>, Driver
             message: format!("XTi TAX TXID must be in 1..=9, got {}", tax.tax_id),
         });
     }
+    if tax.rate_basis_points > XTI_MAX_TAX_RATE_BPS {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XTi TAX TR must be in 0..={XTI_MAX_TAX_RATE_BPS}, got {}",
+                tax.rate_basis_points
+            ),
+        });
+    }
     Ok(vec![
         ("TXID".to_string(), tax.tax_id.to_string().into_bytes()),
-        ("DESC".to_string(), tax.name.as_bytes().to_vec()),
+        (
+            "DESC".to_string(),
+            truncate_utf8_bytes(&tax.name, XTI_DESC_MAX_BYTES).to_vec(),
+        ),
         (
             "TR".to_string(),
             tax.rate_basis_points.to_string().into_bytes(),
@@ -210,23 +257,40 @@ pub fn stored_text_to_xti_fields(
             message: format!("XTi MSG STRID must be in 1..=999999, got {}", text.text_id),
         });
     }
-    let sttid = map_xti_text_table(table);
+    // Prefer the record's own `category_id` (`STTID` 1..=9999) when present; fall back to `table`.
+    let sttid = if text.category_id >= 1 {
+        text.category_id
+    } else {
+        map_xti_text_table(table)
+    };
+    if sttid == 0 || sttid > 9_999 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XTi MSG STTID must be in 1..=9999, got {sttid}"),
+        });
+    }
     Ok(vec![
         ("STTID".to_string(), sttid.to_string().into_bytes()),
         ("STRID".to_string(), text.text_id.to_string().into_bytes()),
-        ("ST1".to_string(), text.content.as_bytes().to_vec()),
+        (
+            "ST1".to_string(),
+            truncate_utf8_bytes(&text.content, XTI_MSG_MAX_BYTES).to_vec(),
+        ),
     ])
 }
 
 // ---------------------------------------------------------------------------
-// BCODE — Barcode Formats (`BID` 1..=32, `DESC`, `BT`, `BPD`, `BFD`)
+// BCODE — Barcode Formats (`BID` 1..=32, `DESC`, `BMC`, `BT`, `BPD`, `BFD`)
 // ---------------------------------------------------------------------------
 
 /// Tagged JSON envelope stored in `BarcodeFormat.definition_json` for XTi scales.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XtiBarcodeDefinition {
     pub family: String,
-    /// `BT` — Barcode Type (`0..=3`, `5..=18`).
+    /// `BMC` — Barcode Media Control (`1`=receipt, `2`=talon, `3`=label, `4`=promo voucher).
+    #[serde(default = "default_xti_bmc")]
+    pub bmc: u8,
+    /// `BT` — Barcode Type (`0..=3`, `5..=19`, matching MXBusiness `XMP5.3.0.0.DRI`).
     pub bt: u8,
     /// `BPD` — Barcode Price Divider (`1`, `10`, `100`).
     pub bpd: u16,
@@ -236,8 +300,13 @@ pub struct XtiBarcodeDefinition {
 
 impl XtiBarcodeDefinition {
     pub fn new(bt: u8, bpd: u16, bfd: impl Into<String>) -> Self {
+        Self::with_bmc(default_xti_bmc(), bt, bpd, bfd)
+    }
+
+    pub fn with_bmc(bmc: u8, bt: u8, bpd: u16, bfd: impl Into<String>) -> Self {
         Self {
             family: XTI_FORMAT_FAMILY_TAG.to_string(),
+            bmc,
             bt,
             bpd,
             bfd: bfd.into(),
@@ -257,10 +326,14 @@ pub fn barcode_from_xti_record(
         });
     }
     let name = get_str(rec, "DESC").unwrap_or_default();
+    let bmc = match get_u8(rec, "BMC") {
+        v @ 1..=4 => v,
+        _ => default_xti_bmc(),
+    };
     let bt = get_u8(rec, "BT");
     let bpd = get_u16(rec, "BPD").max(1);
     let bfd = get_str(rec, "BFD").unwrap_or_default();
-    let def = XtiBarcodeDefinition::new(bt, bpd, bfd);
+    let def = XtiBarcodeDefinition::with_bmc(bmc, bt, bpd, bfd);
     let definition_json = serde_json::to_string(&def).map_err(|e| DriverError::Protocol {
         code: None,
         message: format!("serialize XTi BCODE definition: {e}"),
@@ -300,6 +373,18 @@ pub fn barcode_to_xti_fields(fmt: &BarcodeFormat) -> Result<Vec<(String, Vec<u8>
             ),
         });
     }
+    if !(1..=4).contains(&def.bmc) {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XTi BCODE BMC must be in 1..=4, got {}", def.bmc),
+        });
+    }
+    if !matches!(def.bt, 0..=3 | 5..=19) {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XTi BCODE BT must be in 0..=3 or 5..=19, got {}", def.bt),
+        });
+    }
     if !matches!(def.bpd, 1 | 10 | 100) {
         return Err(DriverError::Protocol {
             code: None,
@@ -308,7 +393,11 @@ pub fn barcode_to_xti_fields(fmt: &BarcodeFormat) -> Result<Vec<(String, Vec<u8>
     }
     Ok(vec![
         ("BID".to_string(), fmt.bid.to_string().into_bytes()),
-        ("DESC".to_string(), fmt.name.as_bytes().to_vec()),
+        (
+            "DESC".to_string(),
+            truncate_utf8_bytes(&fmt.name, XTI_DESC_MAX_BYTES).to_vec(),
+        ),
+        ("BMC".to_string(), def.bmc.to_string().into_bytes()),
         ("BT".to_string(), def.bt.to_string().into_bytes()),
         ("BPD".to_string(), def.bpd.to_string().into_bytes()),
         ("BFD".to_string(), def.bfd.into_bytes()),
@@ -413,10 +502,10 @@ pub fn label_from_xti_record(
 }
 
 pub fn label_to_xti_fields(fmt: &LabelFormat) -> Result<Vec<(String, Vec<u8>)>, DriverError> {
-    if fmt.pfid == 0 || fmt.pfid > 120 {
+    if fmt.pfid == 0 || fmt.pfid > 99 {
         return Err(DriverError::Protocol {
             code: None,
-            message: format!("XTi LFMT PFID must be in 1..=120, got {}", fmt.pfid),
+            message: format!("XTi LFMT PFID must be in 1..=99, got {}", fmt.pfid),
         });
     }
     let trimmed = fmt.definition_json.trim();
@@ -442,6 +531,18 @@ pub fn label_to_xti_fields(fmt: &LabelFormat) -> Result<Vec<(String, Vec<u8>)>, 
         }
         parsed
     };
+    if def.ft2 > 999 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XTi LFMT FT2 must be in 0..=999, got {}", def.ft2),
+        });
+    }
+    if def.gap > 99_999 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!("XTi LFMT GAP must be in 0..=99999, got {}", def.gap),
+        });
+    }
     if def.xml.trim().is_empty() {
         return Err(DriverError::Protocol {
             code: None,
@@ -572,8 +673,54 @@ mod tests {
     }
 
     #[test]
-    fn msg_maps_table_zero_to_sttid_one() {
+    fn msg_maps_table_zero_to_sttid_one_and_preserves_category_id() {
         assert_eq!(map_xti_text_table(0), 1);
         assert_eq!(map_xti_text_table(3), 3);
+
+        let store_id = new_id();
+        let allergen = StoredText {
+            id: new_id(),
+            category_id: 36, // Allergens in MXBusiness XM Series
+            text_id: 7,
+            title: "Allergen".to_string(),
+            content: "Contiene gluten".to_string(),
+            meta: SyncMetadata::new(store_id),
+        };
+        let wire = stored_text_to_xti_fields(&allergen, 0).unwrap();
+        let rec: BTreeMap<String, Vec<u8>> = wire.into_iter().collect();
+        assert_eq!(rec.get("STTID").unwrap(), b"36");
+        assert_eq!(rec.get("STRID").unwrap(), b"7");
+    }
+
+    #[test]
+    fn bcode_includes_bmc_and_validates_bt_range() {
+        let store_id = new_id();
+        let def = XtiBarcodeDefinition::with_bmc(3, 19, 1, "02");
+        let fmt = BarcodeFormat {
+            id: new_id(),
+            family: ScaleFamily::AveryBerkelXti,
+            bid: 5,
+            name: "Data Matrix".to_string(),
+            definition_json: serde_json::to_string(&def).unwrap(),
+            meta: SyncMetadata::new(store_id),
+        };
+        let wire = barcode_to_xti_fields(&fmt).unwrap();
+        let rec: BTreeMap<String, Vec<u8>> = wire.into_iter().collect();
+        assert_eq!(rec.get("BMC").unwrap(), b"3");
+        assert_eq!(rec.get("BT").unwrap(), b"19");
+
+        // Invalid BT=4 and BMC=0 must be rejected
+        let bad_bt = BarcodeFormat {
+            definition_json: serde_json::to_string(&XtiBarcodeDefinition::new(4, 1, "02")).unwrap(),
+            ..fmt.clone()
+        };
+        assert!(barcode_to_xti_fields(&bad_bt).is_err());
+
+        let bad_bmc = BarcodeFormat {
+            definition_json: serde_json::to_string(&XtiBarcodeDefinition::with_bmc(0, 0, 1, "02"))
+                .unwrap(),
+            ..fmt
+        };
+        assert!(barcode_to_xti_fields(&bad_bmc).is_err());
     }
 }

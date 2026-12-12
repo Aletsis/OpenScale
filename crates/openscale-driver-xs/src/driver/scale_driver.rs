@@ -423,7 +423,7 @@ impl ScaleDriver for XsDriver {
     }
 
     async fn read_tax_rate(&mut self, tax_id: u8) -> Result<Option<TaxRate>, DriverError> {
-        let req = encode_tax_read(tax_id);
+        let req = encode_tax_read(tax_id)?;
         let (status, payload) = self
             .send_command(CMD_TAX_RATES, ACTION_REQUEST, CVN_TAX_RATES, &req)
             .await?;
@@ -435,7 +435,7 @@ impl ScaleDriver for XsDriver {
     }
 
     async fn upsert_tax_rate(&mut self, tax: &TaxRate) -> Result<(), DriverError> {
-        let payload = encode_tax_write(tax);
+        let payload = encode_tax_write(tax)?;
         let (status, _) = self
             .send_command(CMD_TAX_RATES, ACTION_UPDATE, CVN_TAX_RATES, &payload)
             .await?;
@@ -452,18 +452,19 @@ impl ScaleDriver for XsDriver {
     async fn read_stored_text(
         &mut self,
         text_id: u32,
-        table: u8,
+        _table: u8,
     ) -> Result<Option<StoredText>, DriverError> {
         let id_u8 = u8::try_from(text_id).map_err(|_| DriverError::Protocol {
             code: None,
             message: format!("XS stored text ID {text_id} out of range"),
         })?;
+        // MXBusiness MosSalesMessMcash1::Format sends [id, 0x00] for ACTION_REQUEST.
         let (status, payload) = self
             .send_command(
                 CMD_STORED_TEXT,
                 ACTION_REQUEST,
                 CVN_STORED_TEXT,
-                &[id_u8, table],
+                &[id_u8, 0],
             )
             .await?;
         if status == STATUS_SUCCESS {
