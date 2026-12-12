@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use openscale_app::{OpenScaleApp, PriceChangeItem, SyncMode};
+use openscale_app::{OpenScaleApp, PriceChangeItem, ScaleImportApplyRequest, SyncMode};
 use openscale_domain::types::new_id;
 use openscale_domain::{
     BarcodeFormat, Branch, BranchCatalogMode, BranchOperator, Department, DeptTotals, GrandTotals,
@@ -1208,5 +1208,274 @@ async fn probe_scale_validates_inputs_and_retrieves_metadata() {
     assert_eq!(
         *tried.lock().unwrap(),
         vec![ScaleFamily::AveryBerkelXti, ScaleFamily::AveryBerkelXs]
+    );
+}
+
+/// Makes SQLite reject an operation, to simulate a database failure in the middle of a flow.
+async fn fail_when(app: &OpenScaleApp, operation: &str, condition: &str) {
+    sqlx::raw_sql(&format!(
+        "CREATE TRIGGER injected_failure BEFORE {operation} WHEN {condition}
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;"
+    ))
+    .execute(app.db.pool())
+    .await
+    .unwrap();
+}
+
+async fn stop_failing(app: &OpenScaleApp) {
+    sqlx::raw_sql("DROP TRIGGER injected_failure;")
+        .execute(app.db.pool())
+        .await
+        .unwrap();
+}
+
+fn price(key: PluKey, cents: i64) -> PriceChangeItem {
+    PriceChangeItem {
+        key,
+        price_1: MoneyCents(cents),
+        price_2: None,
+        price_3: None,
+    }
+}
+
+async fn app_with_scale(
+    driver: FlexDriverState,
+) -> (OpenScaleApp, Scale, Arc<Mutex<FlexDriverState>>) {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let scale = make_scale("ATOMIC", "10.0.9.1", ScaleFamily::AveryBerkelXs, None);
+    app.scale_repo().upsert(&scale).await.unwrap();
+    let state = Arc::new(Mutex::new(driver));
+    app.scales
+        .register_driver(scale.id, Box::new(FlexMockDriver::new(Arc::clone(&state))))
+        .await;
+    (app, scale, state)
+}
+
+#[tokio::test]
+async fn failed_import_leaves_no_partial_catalog() {
+    let (app, scale, _) = app_with_scale(FlexDriverState::default()).await;
+    let request = ScaleImportApplyRequest {
+        scale_id: scale.id,
+        plus: vec![make_plu(1, 1, "A", 100), make_plu(1, 2, "B", 200)],
+        departments: vec![Department {
+            id: new_id(),
+            did: 7,
+            name: "FRUTAS".to_string(),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        }],
+        tares: vec![],
+        tax_rates: vec![],
+        stored_texts: vec![],
+        barcode_formats: vec![],
+        label_formats: vec![],
+        kept_local_conflicts: 0,
+        skipped_unchanged: 0,
+    };
+
+    fail_when(&app, "INSERT ON departments", "NEW.did = 7").await;
+    assert!(app.apply_scale_import(request.clone()).await.is_err());
+    assert!(app.list_plus().await.unwrap().is_empty());
+    assert!(app.list_scale_plu_sync_states().await.unwrap().is_empty());
+
+    stop_failing(&app).await;
+    app.apply_scale_import(request).await.unwrap();
+    assert_eq!(app.list_plus().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn failed_full_import_from_scale_leaves_no_partial_catalog() {
+    let mut driver = FlexDriverState::default();
+    for n in 1..=3 {
+        let plu = make_plu(1, n, "REMOTO", 100);
+        driver.plus.insert(plu.key, plu);
+    }
+    let (app, scale, _) = app_with_scale(driver).await;
+
+    fail_when(&app, "INSERT ON plus", "NEW.plu_number = 3").await;
+    assert!(app.sync.import_from_scale(scale.id).await.is_err());
+    assert!(app.list_plus().await.unwrap().is_empty());
+
+    stop_failing(&app).await;
+    assert_eq!(app.sync.import_from_scale(scale.id).await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn failed_price_batch_changes_nothing_and_sends_nothing() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let (a, b) = (make_plu(1, 1, "A", 100), make_plu(1, 2, "B", 200));
+    app.upsert_plu(a.clone()).await.unwrap();
+    app.upsert_plu(b.clone()).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Full).await.unwrap();
+
+    let items = vec![price(a.key, 150), price(b.key, 250)];
+    let current = || async {
+        let plus = app.list_plus().await.unwrap();
+        plus.iter().map(|p| p.price_1.0).collect::<Vec<_>>()
+    };
+
+    // The second price fails.
+    fail_when(&app, "UPDATE ON plus", "NEW.price_1_cents = 250").await;
+    let res = app
+        .apply_price_changes(items.clone(), vec![scale.id], true, None)
+        .await;
+    assert!(res.is_err());
+    assert_eq!(current().await, [100, 200]);
+    stop_failing(&app).await;
+
+    // Creating the delivery job fails: without it, failed sends could not be queued.
+    fail_when(&app, "INSERT ON sync_jobs", "NEW.mode = 'price_change'").await;
+    let res = app
+        .apply_price_changes(items.clone(), vec![scale.id], true, None)
+        .await;
+    assert!(res.is_err());
+    assert_eq!(current().await, [100, 200]);
+    assert_eq!(state.lock().unwrap().plus[&a.key].price_1, MoneyCents(100));
+    stop_failing(&app).await;
+
+    let report = app
+        .apply_price_changes(items, vec![scale.id], true, None)
+        .await
+        .unwrap();
+    assert_eq!(report.scale_results[0].updated, 2);
+    assert!(report.scale_results[0].warnings.is_empty());
+    assert_eq!(current().await, [150, 250]);
+}
+
+#[tokio::test]
+async fn repeated_plu_in_a_price_batch_keeps_the_earlier_secondary_price() {
+    let (app, _, _) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+
+    let first = PriceChangeItem {
+        price_2: Some(MoneyCents(90)),
+        ..price(plu.key, 110)
+    };
+    app.apply_price_changes(vec![first, price(plu.key, 120)], vec![], false, None)
+        .await
+        .unwrap();
+    let saved = app.get_plu(plu.key).await.unwrap().unwrap();
+    assert_eq!((saved.price_1.0, saved.price_2.0), (120, 90));
+}
+
+#[tokio::test]
+async fn failed_ip_swap_keeps_both_addresses() {
+    let (app, a, _) = app_with_scale(FlexDriverState::default()).await;
+    let b = make_scale("OTRA", "10.0.9.2", ScaleFamily::AveryBerkelXs, None);
+    app.scale_repo().upsert(&b).await.unwrap();
+
+    fail_when(&app, "UPDATE ON scales", "NEW.name = 'OTRA'").await;
+    assert!(app.swap_scale_ips(a.id, b.id).await.is_err());
+    let mut ips: Vec<_> = app
+        .list_scales()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.name, s.ip_address))
+        .collect();
+    ips.sort();
+    assert_eq!(ips[0], ("ATOMIC".to_string(), "10.0.9.1".to_string()));
+    assert_eq!(ips[1], ("OTRA".to_string(), "10.0.9.2".to_string()));
+}
+
+#[tokio::test]
+async fn price_failure_that_cannot_be_queued_is_reported() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    state
+        .lock()
+        .unwrap()
+        .change_price_outcomes
+        .push_back(Err(DriverError::Protocol {
+            code: Some(1),
+            message: "rejected".to_string(),
+        }));
+
+    fail_when(&app, "INSERT ON sync_job_items", "1").await;
+    let report = app
+        .apply_price_changes(vec![price(plu.key, 150)], vec![scale.id], true, None)
+        .await
+        .unwrap();
+    let result = &report.scale_results[0];
+    assert_eq!(result.failed, 1);
+    assert_eq!(result.warnings.len(), 1);
+    assert!(
+        result.warnings[0].contains("no quedaron en la cola de reintentos")
+            && result.warnings[0].contains("injected failure"),
+        "{}",
+        result.warnings[0]
+    );
+}
+
+#[tokio::test]
+async fn sync_continues_and_warns_when_local_state_cannot_be_saved() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    for n in 1..=3 {
+        app.upsert_plu(make_plu(1, n, "A", 100)).await.unwrap();
+    }
+
+    fail_when(&app, "INSERT ON scale_plu_checksums", "NEW.plu_number = 1").await;
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.failed_plus), (3, 0));
+    assert_eq!(state.lock().unwrap().plus.len(), 3);
+    assert!(report.warnings[0].contains("1 registro(s) de estado"));
+    let job = &app.list_sync_jobs(1).await.unwrap()[0];
+    assert_eq!(job.status, "completed");
+
+    // Once the database recovers, only the unrecorded PLU is sent again.
+    stop_failing(&app).await;
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 2));
+    assert!(report.warnings.is_empty());
+
+    // No job means nothing can be tracked, so nothing is sent.
+    fail_when(&app, "INSERT ON sync_jobs", "1").await;
+    assert!(app.sync_scale(scale.id, SyncMode::Full).await.is_err());
+}
+
+#[tokio::test]
+async fn retry_warns_when_the_queue_cannot_be_updated() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    state
+        .lock()
+        .unwrap()
+        .change_price_outcomes
+        .push_back(Err(DriverError::Protocol {
+            code: Some(1),
+            message: "rejected".to_string(),
+        }));
+    app.apply_price_changes(vec![price(plu.key, 150)], vec![scale.id], true, None)
+        .await
+        .unwrap();
+
+    fail_when(&app, "UPDATE ON sync_job_items", "1").await;
+    let report = app.retry_scale_pending_sync(scale.id, true).await.unwrap();
+    assert_eq!(report.sent_plus, 1);
+    assert!(report.warnings[0].contains("podrían reenviarse"));
+    stop_failing(&app).await;
+
+    // The item was not lost: it is still pending.
+    let pending = app.list_pending_sync_items(Some(scale.id)).await.unwrap();
+    assert_eq!(pending.len(), 1);
+
+    // A failed catalog read leaves the item queued and still closes the job.
+    sqlx::raw_sql(
+        "ALTER TABLE branch_plu_prices RENAME TO hidden; UPDATE plus SET product_type = 'x';",
+    )
+    .execute(app.db.pool())
+    .await
+    .unwrap();
+    let report = app.retry_scale_pending_sync(scale.id, true).await.unwrap();
+    assert_eq!((report.sent_plus, report.failed_plus), (0, 1));
+    assert_eq!(app.list_sync_jobs(1).await.unwrap()[0].status, "failed");
+    assert_eq!(
+        app.list_pending_sync_items(Some(scale.id))
+            .await
+            .unwrap()
+            .len(),
+        1
     );
 }

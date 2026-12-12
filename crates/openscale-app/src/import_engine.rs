@@ -8,7 +8,7 @@ use openscale_domain::{
 };
 use openscale_driver::DriverError;
 use openscale_storage::Database;
-use openscale_storage::repos::{MasterTablesRepository, PluRepository, ScaleSyncStateRepository};
+use openscale_storage::repos::{MasterTablesRepository, PluRepository};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -482,62 +482,62 @@ pub async fn apply_scale_import(
     db: &Database,
     req: ScaleImportApplyRequest,
 ) -> Result<ScaleImportResult, AppError> {
-    let plu_repo = PluRepository::new(db.pool().clone());
-    let sync_state_repo = ScaleSyncStateRepository::new(db.pool().clone());
-    let master_repo = MasterTablesRepository::new(db.pool().clone());
     let now = Utc::now().to_rfc3339();
+    // The whole import is one transaction, so a failure never leaves a half-imported catalog.
+    let mut unit = db.begin_unit_of_work().await?;
 
     let mut imported_plus = 0usize;
     for mut plu in req.plus {
         plu.delta_hash = plu.compute_delta_hash();
-        plu_repo.upsert(&plu).await?;
-        sync_state_repo
-            .upsert_plu_checksum(
-                req.scale_id,
-                plu.key,
-                &plu.delta_hash,
-                Some((plu.price_1, plu.price_2, plu.price_3)),
-                &now,
-            )
-            .await?;
+        unit.upsert_plu(&plu).await?;
+        unit.upsert_plu_checksum(
+            req.scale_id,
+            plu.key,
+            &plu.delta_hash,
+            Some((plu.price_1, plu.price_2, plu.price_3)),
+            &now,
+        )
+        .await?;
         imported_plus += 1;
     }
 
     let mut imported_departments = 0usize;
     for dept in &req.departments {
-        master_repo.upsert_department(dept).await?;
+        unit.upsert_department(dept).await?;
         imported_departments += 1;
     }
 
     let mut imported_tares = 0usize;
     for tare in &req.tares {
-        master_repo.upsert_tare(tare).await?;
+        unit.upsert_tare(tare).await?;
         imported_tares += 1;
     }
 
     let mut imported_tax_rates = 0usize;
     for tax in &req.tax_rates {
-        master_repo.upsert_tax_rate(tax).await?;
+        unit.upsert_tax_rate(tax).await?;
         imported_tax_rates += 1;
     }
 
     let mut imported_stored_texts = 0usize;
     for text in &req.stored_texts {
-        master_repo.upsert_stored_text(text).await?;
+        unit.upsert_stored_text(text).await?;
         imported_stored_texts += 1;
     }
 
     let mut imported_barcode_formats = 0usize;
     for fmt in &req.barcode_formats {
-        master_repo.upsert_barcode_format(fmt).await?;
+        unit.upsert_barcode_format(fmt).await?;
         imported_barcode_formats += 1;
     }
 
     let mut imported_label_formats = 0usize;
     for fmt in &req.label_formats {
-        master_repo.upsert_label_format(fmt).await?;
+        unit.upsert_label_format(fmt).await?;
         imported_label_formats += 1;
     }
+
+    unit.commit().await?;
 
     let total_imported = imported_plus
         + imported_departments

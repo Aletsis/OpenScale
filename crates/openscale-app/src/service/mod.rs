@@ -49,6 +49,8 @@ pub struct PriceChangeScaleResult {
     pub aborted_offline: bool,
     #[serde(default)]
     pub failures: Vec<SyncItemFailure>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// Catalog update summary and optional per-scale fast price writes.

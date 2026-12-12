@@ -7,6 +7,7 @@ pub mod error;
 pub mod pool;
 pub mod ports;
 pub mod repos;
+pub mod unit_of_work;
 
 pub use error::StorageError;
 pub use pool::{
@@ -17,3 +18,4 @@ pub use ports::{
     AuditPort, BranchPort, MasterTablesPort, OperatorPort, PluPort, SalesSnapshotPort, ScalePort,
     ScaleSyncStatePort, SettingsPort, StoragePorts, SyncJobPort,
 };
+pub use unit_of_work::UnitOfWork;

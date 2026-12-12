@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -56,6 +56,14 @@ impl SyncJobRepository {
 
     /// Registra la creación inicial de un trabajo de sincronización.
     pub async fn create_job(&self, job: &SyncJobRecord) -> Result<(), StorageError> {
+        Self::create_job_with(&self.pool, job).await
+    }
+
+    /// Same as [`Self::create_job`], on a caller-provided connection or transaction.
+    pub(crate) async fn create_job_with(
+        executor: impl SqliteExecutor<'_>,
+        job: &SyncJobRecord,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO sync_jobs (
@@ -74,7 +82,7 @@ impl SyncJobRepository {
         .bind(&job.started_at)
         .bind(&job.finished_at)
         .bind(&job.created_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -113,8 +121,10 @@ impl SyncJobRepository {
 
     /// Inserts a sync job item record. When recording a new unresolved failure for
     /// `(scale_id, entity_type, entity_key)`, supersedes any older unresolved entry for
-    /// the same target so the pending outbox never accumulates duplicates.
+    /// the same target so the pending outbox never accumulates duplicates. Both steps share one
+    /// transaction: a failed insert must not discard the older pending entry.
     pub async fn record_item(&self, item: &SyncJobItemRecord) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
         if item.status == "failed_retryable"
             || item.status == "rejected"
             || item.status == "pending"
@@ -133,7 +143,7 @@ impl SyncJobRepository {
             .bind(item.scale_id.to_string())
             .bind(&item.entity_type)
             .bind(&item.entity_key)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
 
@@ -157,8 +167,9 @@ impl SyncJobRepository {
         .bind(i64::from(item.retryable))
         .bind(item.retry_count)
         .bind(&item.updated_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -395,4 +406,69 @@ fn row_to_item(row: sqlx::sqlite::SqliteRow) -> Result<SyncJobItemRecord, Storag
 /// Valida y convierte una cadena UUID almacenada en la base de datos.
 fn parse_uuid(s: &str) -> Result<Uuid, StorageError> {
     Ok(Uuid::parse_str(s)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use openscale_domain::types::new_id;
+
+    use super::*;
+    use crate::{DEFAULT_LOCAL_STORE_ID, Database};
+
+    #[tokio::test]
+    /// Un fallo al registrar el nuevo error no debe descartar el pendiente anterior.
+    async fn failed_insert_keeps_the_older_pending_item() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let repo = SyncJobRepository::new(db.pool().clone());
+        let scale_id = new_id();
+        sqlx::query("INSERT INTO scales (id, store_id, name, family, ip_address, data_port, status, sync_version, updated_at) VALUES (?, ?, 'S', 'avery_berkel_xs', '10.0.0.1', 3001, 'online', 1, ?)")
+            .bind(scale_id.to_string())
+            .bind(DEFAULT_LOCAL_STORE_ID.to_string())
+            .bind(Utc::now().to_rfc3339())
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let now = Utc::now().to_rfc3339();
+        let job = SyncJobRecord {
+            id: new_id(),
+            store_id: DEFAULT_LOCAL_STORE_ID,
+            mode: "delta".to_string(),
+            status: "running".to_string(),
+            total_items: 0,
+            processed_items: 0,
+            failed_items: 0,
+            started_at: None,
+            finished_at: None,
+            created_at: now.clone(),
+        };
+        repo.create_job(&job).await.unwrap();
+        let first = SyncJobItemRecord {
+            id: new_id(),
+            job_id: job.id,
+            scale_id,
+            entity_type: "plu".to_string(),
+            entity_key: "1:1".to_string(),
+            action: "upsert".to_string(),
+            status: "failed_retryable".to_string(),
+            error_message: None,
+            error_kind: None,
+            retryable: true,
+            retry_count: 0,
+            updated_at: now,
+        };
+        repo.record_item(&first).await.unwrap();
+
+        // Unknown job: the foreign key rejects the insert after the older entry was superseded.
+        let orphan = SyncJobItemRecord {
+            id: new_id(),
+            job_id: new_id(),
+            ..first.clone()
+        };
+        assert!(repo.record_item(&orphan).await.is_err());
+        let pending = repo
+            .list_retryable_items_for_scale(scale_id, false)
+            .await
+            .unwrap();
+        assert_eq!(pending, [first]);
+    }
 }

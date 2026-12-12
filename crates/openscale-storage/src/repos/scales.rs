@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use openscale_domain::{Scale, ScaleFamily, ScaleStatus, SyncMetadata};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -21,6 +21,14 @@ impl ScaleRepository {
 
     /// Inserta o actualiza una báscula y sus parámetros de ubicación y red.
     pub async fn upsert(&self, scale: &Scale) -> Result<(), StorageError> {
+        Self::upsert_with(&self.pool, scale).await
+    }
+
+    /// Same as [`Self::upsert`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_with(
+        executor: impl SqliteExecutor<'_>,
+        scale: &Scale,
+    ) -> Result<(), StorageError> {
         let family = family_to_str(scale.family);
         let status = status_to_str(scale.status);
         let last_seen = scale.last_seen_at.map(|dt| dt.to_rfc3339());
@@ -75,7 +83,7 @@ impl ScaleRepository {
         .bind(scale.meta.sync_version)
         .bind(updated_at)
         .bind(deleted_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
 
         Ok(())

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::{OpenScaleApp, PriceChangeItem, PriceChangeReport, PriceChangeScaleResult};
 use crate::error::AppError;
+use crate::persistence_issues::PersistenceIssues;
 use crate::sync_engine::{
     SyncErrorKind, SyncItemFailure, classify_sync_error, is_transient_network_error,
 };
@@ -83,6 +84,9 @@ impl OpenScaleApp {
         let branch_repo = self.branch_repo();
         let now = Utc::now();
         let mut updated_records: Vec<(Plu, String)> = Vec::new();
+        let mut branch_overrides: Vec<BranchPluPrice> = Vec::new();
+        let mut global_plus: HashMap<PluKey, Plu> = HashMap::new();
+        let mut audits: Vec<(&str, String, serde_json::Value)> = Vec::new();
 
         let existing_branch_overrides: HashMap<PluKey, BranchPluPrice> = match branch_id {
             Some(bid) => branch_repo
@@ -95,7 +99,12 @@ impl OpenScaleApp {
         };
 
         for item in &items {
-            let Some(mut plu) = plu_repo.get_by_key(self.store_id, item.key).await? else {
+            // A repeated key builds on the change planned earlier in this same batch.
+            let current = match global_plus.get(&item.key) {
+                Some(planned) => Some(planned.clone()),
+                None => plu_repo.get_by_key(self.store_id, item.key).await?,
+            };
+            let Some(mut plu) = current else {
                 continue;
             };
 
@@ -114,36 +123,32 @@ impl OpenScaleApp {
                 let new_p2 = item.price_2.unwrap_or(prev_effective.price_2);
                 let new_p3 = item.price_3.unwrap_or(prev_effective.price_3);
 
-                branch_repo
-                    .upsert_plu_price(&BranchPluPrice {
-                        branch_id: bid,
-                        key: item.key,
-                        price_1: new_p1,
-                        price_2: new_p2,
-                        price_3: new_p3,
-                        updated_at: now,
-                    })
-                    .await?;
+                branch_overrides.push(BranchPluPrice {
+                    branch_id: bid,
+                    key: item.key,
+                    price_1: new_p1,
+                    price_2: new_p2,
+                    price_3: new_p3,
+                    updated_at: now,
+                });
 
                 plu.price_1 = new_p1;
                 plu.price_2 = new_p2;
                 plu.price_3 = new_p3;
                 plu.delta_hash = plu.compute_delta_hash();
 
-                self.record_audit(
-                    "price_change",
+                audits.push((
                     "branch_plu",
-                    Some(format!("{}:{}:{}", bid, plu.key.did, plu.key.plu)),
-                    Some(json!({
+                    format!("{}:{}:{}", bid, plu.key.did, plu.key.plu),
+                    json!({
                         "scope": "branch",
                         "branch_id": bid.to_string(),
                         "previous_price_1": prev_p1,
                         "new_price_1": plu.price_1.0,
                         "new_price_2": plu.price_2.0,
                         "new_price_3": plu.price_3.0,
-                    })),
-                )
-                .await;
+                    }),
+                ));
 
                 updated_records.push((plu, prev_hash));
             } else {
@@ -160,46 +165,62 @@ impl OpenScaleApp {
                 plu.delta_hash = plu.compute_delta_hash();
                 plu.meta.sync_version += 1;
                 plu.meta.updated_at = now;
-                plu_repo.upsert(&plu).await?;
+                global_plus.insert(plu.key, plu.clone());
 
-                self.record_audit(
-                    "price_change",
+                audits.push((
                     "plu",
-                    Some(format!("{}:{}", plu.key.did, plu.key.plu)),
-                    Some(json!({
+                    format!("{}:{}", plu.key.did, plu.key.plu),
+                    json!({
                         "scope": "global",
                         "previous_price_1": prev_p1,
                         "new_price_1": plu.price_1.0,
                         "new_price_2": plu.price_2.0,
                         "new_price_3": plu.price_3.0,
-                    })),
-                )
-                .await;
+                    }),
+                ));
 
                 updated_records.push((plu, prev_hash));
             }
         }
 
-        let mut scale_results = Vec::new();
-        if send_immediately && !updated_records.is_empty() && !target_scale_ids.is_empty() {
-            let job_id = new_id();
-            let job_repo = self.sync_job_repo();
+        // Every price and the job that tracks their delivery persist together, before any scale
+        // is contacted: a failure here leaves the catalog untouched and nothing sent.
+        let job_id =
+            (send_immediately && !updated_records.is_empty() && !target_scale_ids.is_empty())
+                .then(new_id);
+        let mut unit = self.db.begin_unit_of_work().await?;
+        for price in &branch_overrides {
+            unit.upsert_branch_plu_price(price).await?;
+        }
+        for plu in global_plus.values() {
+            unit.upsert_plu(plu).await?;
+        }
+        if let Some(id) = job_id {
             let started_str = now.to_rfc3339();
-            let _ = job_repo
-                .create_job(&SyncJobRecord {
-                    id: job_id,
-                    store_id: self.store_id,
-                    mode: "price_change".to_string(),
-                    status: "running".to_string(),
-                    total_items: 0,
-                    processed_items: 0,
-                    failed_items: 0,
-                    started_at: Some(started_str.clone()),
-                    finished_at: None,
-                    created_at: started_str,
-                })
-                .await;
+            unit.create_sync_job(&SyncJobRecord {
+                id,
+                store_id: self.store_id,
+                mode: "price_change".to_string(),
+                status: "running".to_string(),
+                total_items: 0,
+                processed_items: 0,
+                failed_items: 0,
+                started_at: Some(started_str.clone()),
+                finished_at: None,
+                created_at: started_str,
+            })
+            .await?;
+        }
+        unit.commit().await?;
 
+        for (target_type, target_id, details) in audits {
+            self.record_audit("price_change", target_type, Some(target_id), Some(details))
+                .await;
+        }
+
+        let mut scale_results = Vec::new();
+        if let Some(job_id) = job_id {
+            let job_repo = self.sync_job_repo();
             let shared_records = std::sync::Arc::new(updated_records.clone());
             let mut join_set = JoinSet::new();
 
@@ -208,14 +229,29 @@ impl OpenScaleApp {
                 let records = std::sync::Arc::clone(&shared_records);
                 join_set.spawn(async move {
                     let job_repo = app.sync_job_repo();
-                    let effective_map: HashMap<PluKey, Plu> = app
+                    let mut issues = PersistenceIssues::new(scale_id);
+                    let effective_map: HashMap<PluKey, Plu> = match app
                         .sync
                         .effective_catalog_for_scale(app.store_id, scale_id)
                         .await
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|p| (p.key, p))
-                        .collect();
+                    {
+                        Ok(plus) => plus.into_iter().map(|p| (p.key, p)).collect(),
+                        Err(err) => {
+                            tracing::error!(%scale_id, error = %err, "could not resolve the scale catalog; prices not sent");
+                            return (
+                                idx,
+                                PriceChangeScaleResult {
+                                    scale_id,
+                                    updated: 0,
+                                    failed: records.len(),
+                                    error: Some(err.to_string()),
+                                    aborted_offline: false,
+                                    failures: Vec::new(),
+                                    warnings: Vec::new(),
+                                },
+                            );
+                        }
+                    };
 
                     let handle = match app.scales.get(scale_id).await {
                         Ok(h) => h,
@@ -233,7 +269,7 @@ impl OpenScaleApp {
                                 } else {
                                     "rejected"
                                 };
-                                let _ = job_repo
+                                issues.check_queued(&entity_key, job_repo
                                     .record_item(&SyncJobItemRecord {
                                         id: new_id(),
                                         job_id,
@@ -248,7 +284,7 @@ impl OpenScaleApp {
                                         retry_count: 0,
                                         updated_at: Utc::now().to_rfc3339(),
                                     })
-                                    .await;
+                                    .await);
                                 failures.push(SyncItemFailure {
                                     entity_type: "plu".to_string(),
                                     entity_key,
@@ -259,6 +295,8 @@ impl OpenScaleApp {
                                 });
                             }
                             let failed = failures.len();
+                            let mut warnings = Vec::new();
+                            issues.report_into(&mut warnings);
                             return (
                                 idx,
                                 PriceChangeScaleResult {
@@ -268,6 +306,7 @@ impl OpenScaleApp {
                                     error: Some(err_msg),
                                     aborted_offline: retryable,
                                     failures,
+                                    warnings,
                                 },
                             );
                         }
@@ -286,7 +325,7 @@ impl OpenScaleApp {
                         let entity_key = format!("{}:{}", eff_plu.key.did, eff_plu.key.plu);
 
                         if let Some(ref offline_reason) = scale_unreachable_reason {
-                            let _ = job_repo
+                            issues.check_queued(&entity_key, job_repo
                                 .record_item(&SyncJobItemRecord {
                                     id: new_id(),
                                     job_id,
@@ -301,7 +340,7 @@ impl OpenScaleApp {
                                     retry_count: 0,
                                     updated_at: Utc::now().to_rfc3339(),
                                 })
-                                .await;
+                                .await);
                             failures.push(SyncItemFailure {
                                 entity_type: "plu".to_string(),
                                 entity_key,
@@ -344,19 +383,16 @@ impl OpenScaleApp {
 
                         match res {
                             Ok(()) => {
-                                let _ = app
-                                    .sync
-                                    .record_plu_checksum_if_synced(
+                                issues.check_recorded(&entity_key, app.sync.record_plu_checksum_if_synced(
                                         scale_id,
                                         eff_plu.key,
                                         prev_hash,
                                         &eff_plu.delta_hash,
                                         (eff_plu.price_1, eff_plu.price_2, eff_plu.price_3),
-                                    )
-                                    .await;
-                                let _ = job_repo
+                                    ).await);
+                                issues.check_recorded(&entity_key, job_repo
                                     .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
-                                    .await;
+                                    .await);
                                 updated += 1;
                             }
                             Err(e) => {
@@ -370,7 +406,7 @@ impl OpenScaleApp {
                                 } else {
                                     "rejected"
                                 };
-                                let _ = job_repo
+                                issues.check_queued(&entity_key, job_repo
                                     .record_item(&SyncJobItemRecord {
                                         id: new_id(),
                                         job_id,
@@ -385,7 +421,7 @@ impl OpenScaleApp {
                                         retry_count: 0,
                                         updated_at: Utc::now().to_rfc3339(),
                                     })
-                                    .await;
+                                    .await);
                                 failures.push(SyncItemFailure {
                                     entity_type: "plu".to_string(),
                                     entity_key,
@@ -400,6 +436,8 @@ impl OpenScaleApp {
                         }
                     }
 
+                    let mut warnings = Vec::new();
+                    issues.report_into(&mut warnings);
                     (
                         idx,
                         PriceChangeScaleResult {
@@ -409,6 +447,7 @@ impl OpenScaleApp {
                             error: last_err,
                             aborted_offline: scale_unreachable_reason.is_some(),
                             failures,
+                            warnings,
                         },
                     )
                 });
@@ -416,8 +455,9 @@ impl OpenScaleApp {
 
             let mut indexed = Vec::new();
             while let Some(joined) = join_set.join_next().await {
-                if let Ok(pair) = joined {
-                    indexed.push(pair);
+                match joined {
+                    Ok(pair) => indexed.push(pair),
+                    Err(err) => tracing::error!(error = %err, "price change task aborted"),
                 }
             }
             indexed.sort_by_key(|(idx, _)| *idx);
@@ -432,7 +472,7 @@ impl OpenScaleApp {
             } else {
                 "failed"
             };
-            let _ = job_repo
+            if let Err(err) = job_repo
                 .finish_job(
                     job_id,
                     final_status,
@@ -440,7 +480,15 @@ impl OpenScaleApp {
                     total_ok as i64,
                     total_fail as i64,
                 )
-                .await;
+                .await
+            {
+                tracing::error!(%job_id, error = %err, "price change job could not be closed");
+                if let Some(first) = scale_results.first_mut() {
+                    first.warnings.push(format!(
+                        "No se pudo cerrar el registro del envío en la base de datos local ({err})"
+                    ));
+                }
+            }
         }
 
         Ok(PriceChangeReport {

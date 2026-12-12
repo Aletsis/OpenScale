@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, ScaleFamily, StoredText, SyncMetadata, Tare, TaxRate,
 };
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -43,6 +43,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza un departamento maestro.
     pub async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError> {
+        Self::upsert_department_with(&self.pool, dept).await
+    }
+
+    /// Same as [`Self::upsert_department`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_department_with(
+        executor: impl SqliteExecutor<'_>,
+        dept: &Department,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO departments (id, store_id, did, name, sync_version, updated_at, deleted_at)
@@ -61,7 +69,7 @@ impl MasterTablesRepository {
         .bind(dept.meta.sync_version)
         .bind(dept.meta.updated_at.to_rfc3339())
         .bind(dept.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -89,6 +97,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza una tara maestra.
     pub async fn upsert_tare(&self, tare: &Tare) -> Result<(), StorageError> {
+        Self::upsert_tare_with(&self.pool, tare).await
+    }
+
+    /// Same as [`Self::upsert_tare`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_tare_with(
+        executor: impl SqliteExecutor<'_>,
+        tare: &Tare,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO tares (id, store_id, cid, name, weight_grams, sync_version, updated_at, deleted_at)
@@ -109,7 +125,7 @@ impl MasterTablesRepository {
         .bind(tare.meta.sync_version)
         .bind(tare.meta.updated_at.to_rfc3339())
         .bind(tare.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -138,6 +154,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza una tasa impositiva maestra.
     pub async fn upsert_tax_rate(&self, tax: &TaxRate) -> Result<(), StorageError> {
+        Self::upsert_tax_rate_with(&self.pool, tax).await
+    }
+
+    /// Same as [`Self::upsert_tax_rate`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_tax_rate_with(
+        executor: impl SqliteExecutor<'_>,
+        tax: &TaxRate,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO tax_rates (id, store_id, tax_id, name, rate_basis_points, sync_version, updated_at, deleted_at)
@@ -158,7 +182,7 @@ impl MasterTablesRepository {
         .bind(tax.meta.sync_version)
         .bind(tax.meta.updated_at.to_rfc3339())
         .bind(tax.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -187,6 +211,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza un texto almacenado por categoría e identificador.
     pub async fn upsert_stored_text(&self, text: &StoredText) -> Result<(), StorageError> {
+        Self::upsert_stored_text_with(&self.pool, text).await
+    }
+
+    /// Same as [`Self::upsert_stored_text`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_stored_text_with(
+        executor: impl SqliteExecutor<'_>,
+        text: &StoredText,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO stored_texts (id, store_id, category_id, text_id, title, content, sync_version, updated_at, deleted_at)
@@ -209,7 +241,7 @@ impl MasterTablesRepository {
         .bind(text.meta.sync_version)
         .bind(text.meta.updated_at.to_rfc3339())
         .bind(text.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -239,6 +271,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza un formato de código de barras.
     pub async fn upsert_barcode_format(&self, fmt: &BarcodeFormat) -> Result<(), StorageError> {
+        Self::upsert_barcode_format_with(&self.pool, fmt).await
+    }
+
+    /// Same as [`Self::upsert_barcode_format`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_barcode_format_with(
+        executor: impl SqliteExecutor<'_>,
+        fmt: &BarcodeFormat,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO barcode_formats (id, store_id, family, bid, name, definition_json, sync_version, updated_at, deleted_at)
@@ -260,7 +300,7 @@ impl MasterTablesRepository {
         .bind(fmt.meta.sync_version)
         .bind(fmt.meta.updated_at.to_rfc3339())
         .bind(fmt.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }
@@ -313,6 +353,14 @@ impl MasterTablesRepository {
 
     /// Inserta o actualiza un formato de etiqueta.
     pub async fn upsert_label_format(&self, fmt: &LabelFormat) -> Result<(), StorageError> {
+        Self::upsert_label_format_with(&self.pool, fmt).await
+    }
+
+    /// Same as [`Self::upsert_label_format`], on a caller-provided connection or transaction.
+    pub(crate) async fn upsert_label_format_with(
+        executor: impl SqliteExecutor<'_>,
+        fmt: &LabelFormat,
+    ) -> Result<(), StorageError> {
         sqlx::query(
             r#"
             INSERT INTO label_formats (id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at)
@@ -342,7 +390,7 @@ impl MasterTablesRepository {
         .bind(fmt.meta.sync_version)
         .bind(fmt.meta.updated_at.to_rfc3339())
         .bind(fmt.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }

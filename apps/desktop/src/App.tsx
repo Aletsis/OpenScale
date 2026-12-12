@@ -19,6 +19,7 @@ import {
   parsePlusFromXlsxBuffer,
   resolveScaleConfig,
   serializePlusToCsv,
+  summarizeReportWarnings,
 } from "@openscale/client";
 import {
   Badge,
@@ -693,13 +694,14 @@ export function App() {
       const failureHint = firstFailure
         ? ` · ${firstFailure.entity_key}: ${firstFailure.error}${report.aborted_offline ? t("notifications.syncOfflineHint") : ""}`
         : "";
+      const warningHint = summarizeReportWarnings([report]);
       const message = `${t("notifications.syncComplete", {
         mode: report.mode,
         sent: report.sent_plus,
         skipped: report.skipped_unchanged,
         failed: report.failed_plus,
-      })}${failureHint}`;
-      const status = report.failed_plus > 0 ? "warning" : "success";
+      })}${failureHint}${warningHint}`;
+      const status = report.failed_plus > 0 || warningHint ? "warning" : "success";
       toast({ variant: status, message });
       appendHistory({
         operation: variables.mode,
@@ -736,12 +738,14 @@ export function App() {
     },
     onSuccess: (report, variables) => {
       const delivered = report.sent_plus + (report.deleted_plus ?? 0);
-      const msg = `Reintento en ${getScaleLabel(variables.scaleId)}: ${delivered} enviado(s), ${report.failed_plus} fallido(s).`;
-      toast({ variant: report.failed_plus > 0 ? "warning" : "success", message: msg });
+      const warningHint = summarizeReportWarnings([report]);
+      const msg = `Reintento en ${getScaleLabel(variables.scaleId)}: ${delivered} enviado(s), ${report.failed_plus} fallido(s).${warningHint}`;
+      const status = report.failed_plus > 0 || warningHint ? "warning" : "success";
+      toast({ variant: status, message: msg });
       appendHistory({
         operation: "delta",
         target: getScaleLabel(variables.scaleId),
-        status: report.failed_plus > 0 ? "warning" : "success",
+        status,
         details: msg,
       });
       void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
@@ -2451,23 +2455,28 @@ export function App() {
                 ? t("notifications.deltaBatchOfflinePart", { count: offlineCount })
                 : "",
           });
-          toast({ variant: totalFail > 0 ? "warning" : "success", message: msg });
+          const warningHint = summarizeReportWarnings(reports.map((r) => r.report));
+          toast({
+            variant: totalFail > 0 || warningHint ? "warning" : "success",
+            message: `${msg}${warningHint}`,
+          });
           for (const { scale, report } of reports) {
             const firstErr = report.failures?.[0];
             const errSummary = firstErr
               ? ` · ${firstErr.entity_key}: ${firstErr.error}${report.aborted_offline ? t("notifications.offlineQueuedTag") : ""}`
               : "";
+            const scaleWarning = summarizeReportWarnings([report]);
             appendHistory({
               operation: "delta",
               target: `${scale.name} (${scale.ip_address})`,
-              status: report.failed_plus > 0 ? "warning" : "success",
-              details: t("notifications.deltaScaleHistoryDetails", {
+              status: report.failed_plus > 0 || scaleWarning ? "warning" : "success",
+              details: `${t("notifications.deltaScaleHistoryDetails", {
                 sent: report.sent_plus,
                 skipped: report.skipped_unchanged,
                 deleted: report.deleted_plus ?? 0,
                 failed: report.failed_plus,
                 errSummary,
-              }),
+              })}${scaleWarning}`,
             });
           }
           void queryClient.invalidateQueries({ queryKey: ["pending_sync_items"] });
