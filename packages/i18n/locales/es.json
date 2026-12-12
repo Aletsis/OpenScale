@@ -17,6 +17,7 @@
     "labels": "Formatos de Etiquetas",
     "keyboards": "Diseñador de Teclado",
     "settings": "Configuración",
+    "backups": "Respaldos",
     "collapseSidebar": "Contraer menú lateral",
     "expandSidebar": "Expandir menú lateral"
   },
@@ -2791,6 +2792,150 @@
           }
         }
       }
+    }
+  },
+  "backups": {
+    "title": "Respaldos y Restauración",
+    "subtitle": "Crea, verifica, exporta y restaura respaldos selectivos de tu base de datos local de OpenScale y de tus básculas físicas.",
+    "openFolder": "Abrir carpeta",
+    "importFile": "Importar respaldo",
+    "importing": "Importando...",
+    "refresh": "Actualizar",
+    "pendingRestoreBanner": {
+      "title": "Restauración completa de base de datos pendiente",
+      "description": "Un respaldo validado está listo para aplicarse al iniciar. Reinicia OpenScale para completar la restauración.",
+      "restartNow": "Reiniciar ahora"
+    },
+    "tabs": {
+      "library": "Biblioteca de Respaldos",
+      "create": "Crear Respaldo",
+      "policy": "Política Automática"
+    },
+    "filters": {
+      "all": "Todos",
+      "database": "Base de datos",
+      "scale": "Básculas",
+      "manual": "Manual",
+      "auto": "Automático",
+      "preRestore": "Pre-restauración"
+    },
+    "kind": {
+      "database": "Base de datos",
+      "scale": "Báscula"
+    },
+    "trigger": {
+      "manual": "Manual",
+      "auto": "Automático",
+      "pre_restore": "Pre-restauración"
+    },
+    "dbSections": {
+      "title": "Secciones de la base de datos a incluir",
+      "catalog": "Catálogo y Tablas Maestras",
+      "catalogDesc": "PLUs, departamentos, taras, impuestos, textos, etiquetas y códigos de barras",
+      "scales_and_branches": "Básculas y Sucursales",
+      "scales_and_branchesDesc": "Básculas registradas, sucursales, asignaciones de PLU y precios por sucursal",
+      "operators": "Operadores por Sucursal",
+      "operatorsDesc": "Operadores (1–99) y ajustes de seguridad y teclas por sucursal",
+      "settings_and_profiles": "Ajustes y Perfiles de Báscula",
+      "settings_and_profilesDesc": "Preferencias de la app y plantillas globales, por sucursal y por báscula",
+      "history_and_reports": "Historial y Reportes de Ventas",
+      "history_and_reportsDesc": "Snapshots de ventas, historial de sincronización, outbox y auditoría"
+    },
+    "scaleSections": {
+      "title": "Secciones de la báscula a incluir",
+      "plus": "PLUs",
+      "departments": "Departamentos",
+      "tares": "Taras",
+      "tax_rates": "Tasas de Impuesto",
+      "stored_texts": "Textos Almacenados",
+      "barcode_formats": "Formatos de Códigos de Barras",
+      "label_formats": "Formatos de Etiquetas",
+      "operators": "Operadores",
+      "settings_748": "Bancos de Báscula (#748)",
+      "machine_params": "Parámetros de Máquina",
+      "network_params": "Parámetros de Red",
+      "local_printers": "Impresoras Locales (XTi)"
+    },
+    "createDb": {
+      "title": "Respaldo de Base de Datos Local",
+      "description": "Genera una copia consistente de SQLite (VACUUM INTO) empaquetada en formato nativo .osbak con verificación SHA-256.",
+      "noteLabel": "Nota (opcional)",
+      "notePlaceholder": "Ej. Antes de actualización de precios",
+      "selectAll": "Seleccionar todo",
+      "button": "Crear Respaldo de Base de Datos",
+      "creating": "Creando respaldo de base de datos...",
+      "success": "Respaldo de base de datos creado correctamente."
+    },
+    "createScale": {
+      "title": "Respaldo de Báscula Física",
+      "description": "Lee las tablas y configuraciones seleccionadas directamente desde una báscula Avery Berkel para restaurar o clonar después.",
+      "scaleLabel": "Báscula origen",
+      "noScales": "No hay básculas registradas disponibles.",
+      "noteLabel": "Nota (opcional)",
+      "notePlaceholder": "Ej. Configuración base carnicería",
+      "selectAll": "Seleccionar todo",
+      "button": "Crear Respaldo de Báscula",
+      "creating": "Leyendo respaldo de báscula...",
+      "success": "Respaldo de la báscula {{name}} creado correctamente."
+    },
+    "list": {
+      "empty": "Aún no hay respaldos. Crea un respaldo de base de datos o de báscula, o importa un archivo .osbak / .db existente.",
+      "selectAtLeastOne": "Selecciona al menos una sección.",
+      "verifiedOk": "Verificado (SHA-256 e integridad OK)",
+      "verifiedFail": "Error de verificación de integridad",
+      "schemaVersion": "Esquema v{{version}}",
+      "verify": "Verificar",
+      "verifying": "Verificando...",
+      "export": "Exportar",
+      "restore": "Restaurar",
+      "delete": "Eliminar",
+      "deleteTitle": "¿Eliminar respaldo?",
+      "deleteConfirm": "¿Eliminar permanentemente \"{{file}}\"? Esta acción no se puede deshacer.",
+      "deleted": "Respaldo eliminado.",
+      "exported": "Respaldo exportado: {{file}}",
+      "imported": "Respaldo importado y verificado: {{file}}",
+      "unsupportedSections": "Secciones no soportadas omitidas: {{sections}}"
+    },
+    "restoreDialog": {
+      "dbTitle": "Restaurar Respaldo de Base de Datos",
+      "scaleTitle": "Restaurar Respaldo de Báscula",
+      "dbFullNotice": "Se seleccionaron todas las secciones de un respaldo completo: OpenScale preparará la base de datos validada y reiniciará para aplicarla de forma segura.",
+      "dbSelectiveNotice": "Restauración selectiva: solo se reemplazarán las tablas seleccionadas en caliente sin necesidad de reiniciar.",
+      "targetScaleLabel": "Báscula destino",
+      "noCompatibleScales": "No hay básculas {{family}} compatibles registradas.",
+      "networkWarning": "Los parámetros de red están desmarcados por defecto para evitar conflictos de IP al clonar hacia otra báscula.",
+      "safetyBackupLabel": "Crear respaldo de seguridad automático antes de restaurar",
+      "confirmButton": "Restaurar ahora",
+      "restoring": "Restaurando...",
+      "dbStagedSuccess": "Restauración completa preparada. Reinicia OpenScale para aplicarla.",
+      "dbLiveSuccess": "Restauración selectiva completada ({{rows}} registros restaurados).",
+      "scaleSuccess": "Restauración en {{name}} completada ({{ok}} correctos, {{failed}} fallidos)."
+    },
+    "policy": {
+      "title": "Respaldos Automáticos Locales y Retención",
+      "description": "Configura respaldos periódicos locales de la base de datos y límites de retención. Los respaldos manuales nunca se eliminan automáticamente.",
+      "enabled": "Activar respaldos automáticos locales",
+      "intervalLabel": "Frecuencia de respaldo",
+      "intervals": {
+        "6": "Cada 6 horas",
+        "12": "Cada 12 horas",
+        "24": "Diario (24 horas)",
+        "72": "Cada 3 días",
+        "168": "Semanal (7 días)"
+      },
+      "maxAutoLabel": "Conservar últimos respaldos automáticos",
+      "maxPreRestoreLabel": "Conservar últimos respaldos de seguridad pre-restauración",
+      "preRestoreSafety": "Crear siempre un respaldo de seguridad antes de restaurar por defecto",
+      "onStartup": "Verificar al iniciar si corresponde ejecutar respaldo automático",
+      "defaultSectionsLabel": "Secciones incluidas en respaldos automáticos",
+      "lastAutoLabel": "Último respaldo automático",
+      "never": "Nunca",
+      "save": "Guardar Política",
+      "saving": "Guardando...",
+      "saved": "Política de respaldos guardada.",
+      "runNow": "Ejecutar Respaldo Automático Ahora",
+      "runningNow": "Ejecutando respaldo automático...",
+      "runNowDone": "Respaldo automático completado."
     }
   }
 }

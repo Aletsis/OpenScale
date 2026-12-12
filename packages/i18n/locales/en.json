@@ -17,6 +17,7 @@
     "labels": "Label Formats",
     "keyboards": "Keyboard Designer",
     "settings": "Settings",
+    "backups": "Backups",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar"
   },
@@ -2791,6 +2792,150 @@
           }
         }
       }
+    }
+  },
+  "backups": {
+    "title": "Backups & Restore",
+    "subtitle": "Create, verify, export, and restore selective backups of your local OpenScale database and physical scales.",
+    "openFolder": "Open folder",
+    "importFile": "Import backup",
+    "importing": "Importing...",
+    "refresh": "Refresh",
+    "pendingRestoreBanner": {
+      "title": "Full database restore staged",
+      "description": "A validated database backup is ready to be applied on startup. Restart OpenScale to complete the restore.",
+      "restartNow": "Restart now"
+    },
+    "tabs": {
+      "library": "Backups Library",
+      "create": "Create Backup",
+      "policy": "Automatic Policy"
+    },
+    "filters": {
+      "all": "All",
+      "database": "Database",
+      "scale": "Scales",
+      "manual": "Manual",
+      "auto": "Automatic",
+      "preRestore": "Pre-restore"
+    },
+    "kind": {
+      "database": "Database",
+      "scale": "Scale"
+    },
+    "trigger": {
+      "manual": "Manual",
+      "auto": "Auto",
+      "pre_restore": "Pre-restore"
+    },
+    "dbSections": {
+      "title": "Database sections to include",
+      "catalog": "Catalog & Master Tables",
+      "catalogDesc": "PLUs, departments, tares, tax rates, stored texts, labels & barcode formats",
+      "scales_and_branches": "Scales & Branches",
+      "scales_and_branchesDesc": "Registered scales, branches, branch PLU assignments & branch prices",
+      "operators": "Branch Operators",
+      "operatorsDesc": "Operators (1–99) and security/key settings per branch",
+      "settings_and_profiles": "Settings & Scale Profiles",
+      "settings_and_profilesDesc": "Application preferences and global/branch/scale config templates",
+      "history_and_reports": "History & Sales Reports",
+      "history_and_reportsDesc": "Sales snapshots, sync history, outbox & audit trail"
+    },
+    "scaleSections": {
+      "title": "Scale sections to include",
+      "plus": "PLUs",
+      "departments": "Departments",
+      "tares": "Tares",
+      "tax_rates": "Tax Rates",
+      "stored_texts": "Stored Texts",
+      "barcode_formats": "Barcode Formats",
+      "label_formats": "Label Formats",
+      "operators": "Operators",
+      "settings_748": "Scale Banks (#748)",
+      "machine_params": "Machine Parameters",
+      "network_params": "Network Parameters",
+      "local_printers": "Local Printers (XTi)"
+    },
+    "createDb": {
+      "title": "Local Database Backup",
+      "description": "Generates a consistent SQLite snapshot (VACUUM INTO) wrapped in a native .osbak archive with SHA-256 verification.",
+      "noteLabel": "Note (optional)",
+      "notePlaceholder": "e.g. Before holiday price update",
+      "selectAll": "Select all",
+      "button": "Create Database Backup",
+      "creating": "Creating database backup...",
+      "success": "Database backup created successfully."
+    },
+    "createScale": {
+      "title": "Physical Scale Backup",
+      "description": "Reads selected tables and configuration directly from an Avery Berkel scale to restore or clone later.",
+      "scaleLabel": "Source scale",
+      "noScales": "No registered scales available.",
+      "noteLabel": "Note (optional)",
+      "notePlaceholder": "e.g. Deli scale golden config",
+      "selectAll": "Select all",
+      "button": "Create Scale Backup",
+      "creating": "Reading scale backup...",
+      "success": "Scale backup for {{name}} created successfully."
+    },
+    "list": {
+      "empty": "No backups found yet. Create a database or scale backup, or import an existing .osbak / .db file.",
+      "selectAtLeastOne": "Select at least one section.",
+      "verifiedOk": "Verified (SHA-256 + integrity OK)",
+      "verifiedFail": "Integrity check failed",
+      "schemaVersion": "Schema v{{version}}",
+      "verify": "Verify",
+      "verifying": "Verifying...",
+      "export": "Export",
+      "restore": "Restore",
+      "delete": "Delete",
+      "deleteTitle": "Delete backup?",
+      "deleteConfirm": "Permanently delete \"{{file}}\"? This action cannot be undone.",
+      "deleted": "Backup deleted.",
+      "exported": "Backup exported: {{file}}",
+      "imported": "Backup imported and verified: {{file}}",
+      "unsupportedSections": "Skipped unsupported sections: {{sections}}"
+    },
+    "restoreDialog": {
+      "dbTitle": "Restore Database Backup",
+      "scaleTitle": "Restore Scale Backup",
+      "dbFullNotice": "All sections are selected from a full backup: OpenScale will stage the validated database and restart to apply it cleanly.",
+      "dbSelectiveNotice": "Selective restore: only the selected table groups will be replaced live in-place without restarting.",
+      "targetScaleLabel": "Target scale",
+      "noCompatibleScales": "No compatible {{family}} scales registered.",
+      "networkWarning": "Network parameters are unchecked by default to avoid IP conflicts when cloning to another scale.",
+      "safetyBackupLabel": "Create automatic pre-restore safety backup before applying",
+      "confirmButton": "Restore Now",
+      "restoring": "Restoring...",
+      "dbStagedSuccess": "Full database restore staged. Restart OpenScale to apply.",
+      "dbLiveSuccess": "Selective database restore completed ({{rows}} rows restored).",
+      "scaleSuccess": "Scale restore to {{name}} completed ({{ok}} succeeded, {{failed}} failed)."
+    },
+    "policy": {
+      "title": "Automatic Local Backups & Retention",
+      "description": "Configure periodic local database backups and retention limits. Manual backups are never deleted automatically.",
+      "enabled": "Enable automatic local backups",
+      "intervalLabel": "Backup interval",
+      "intervals": {
+        "6": "Every 6 hours",
+        "12": "Every 12 hours",
+        "24": "Daily (24 hours)",
+        "72": "Every 3 days",
+        "168": "Weekly (7 days)"
+      },
+      "maxAutoLabel": "Keep latest automatic backups",
+      "maxPreRestoreLabel": "Keep latest pre-restore safety backups",
+      "preRestoreSafety": "Always create safety backup before restoring by default",
+      "onStartup": "Run check on startup if a backup is due",
+      "defaultSectionsLabel": "Sections included in automatic backups",
+      "lastAutoLabel": "Last automatic backup",
+      "never": "Never",
+      "save": "Save Policy",
+      "saving": "Saving...",
+      "saved": "Backup policy saved.",
+      "runNow": "Run Automatic Backup Now",
+      "runningNow": "Running automatic backup...",
+      "runNowDone": "Automatic backup completed."
     }
   }
 }

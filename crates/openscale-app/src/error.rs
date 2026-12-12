@@ -32,4 +32,8 @@ pub enum AppError {
     /// Application-level validation failed.
     #[error("validation error: {0}")]
     Validation(String),
+
+    /// Filesystem I/O error (e.g. reading or writing backup files).
+    #[error("filesystem error: {0}")]
+    Io(#[from] std::io::Error),
 }

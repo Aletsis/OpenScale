@@ -31,4 +31,12 @@ pub enum StorageError {
     /// Valor desconocido encontrado en una columna de enumeración.
     #[error("invalid enum value '{value}' for column '{column}'")]
     InvalidEnumValue { column: &'static str, value: String },
+
+    /// Error de entrada/salida en el sistema de archivos.
+    #[error("filesystem I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// Error de integridad en la base de datos o en un respaldo.
+    #[error("database integrity error: {0}")]
+    Integrity(String),
 }

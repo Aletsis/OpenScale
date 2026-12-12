@@ -4,15 +4,22 @@ import type { ScaleConfigProfile } from "./scale-config-hierarchy.js";
 import type { MachineParametersWireDto } from "./scale-machine-defaults.js";
 import type { NetworkParametersWireDto } from "./scale-network-defaults.js";
 import type {
+  BackupEntry,
+  BackupPolicy,
+  BackupsDirInfo,
+  BackupVerificationResult,
   BarcodeDeployReport,
   BarcodeFormat,
   Branch,
   BranchOperator,
   BranchPluPrice,
+  DatabaseBackupSelection,
+  DatabaseRestoreResult,
   DeltaSyncPreview,
   Department,
   DiscoveredScale,
   DiscoveredScaleMatch,
+  ExportedBackupPayload,
   ImportSelection,
   InstallCheckResult,
   KeyboardDeployPayload,
@@ -30,6 +37,7 @@ import type {
   PriceChangeReport,
   SalesSnapshot,
   Scale,
+  ScaleBackupSelection,
   ScaleEvent,
   ScaleFamily,
   ScaleHealthCheckResult,
@@ -38,7 +46,9 @@ import type {
   ScaleImportResult,
   ScalePluAuditReport,
   ScalePluSyncState,
+  ScaleRestoreResult,
   ScaleSalesReport,
+  ScheduledBackupResult,
   ServiceWeightReading,
   StoredText,
   SyncJobItemRecord,
@@ -257,6 +267,39 @@ export interface OpenScaleTransport {
     levelFilter?: string | null,
   ): Promise<LogReadResultDto>;
   openLogsDir?(): Promise<void>;
+
+  // Native Backups & Restores
+  getBackupsDirInfo?(): Promise<BackupsDirInfo>;
+  openBackupsDir?(): Promise<void>;
+  getBackupPolicy?(): Promise<BackupPolicy>;
+  saveBackupPolicy?(policy: BackupPolicy): Promise<BackupPolicy>;
+  listBackups?(): Promise<BackupEntry[]>;
+  createDatabaseBackup?(
+    selection: DatabaseBackupSelection,
+    note?: string | null,
+  ): Promise<BackupEntry>;
+  createScaleBackup?(
+    scaleId: string,
+    selection: ScaleBackupSelection,
+    note?: string | null,
+  ): Promise<BackupEntry>;
+  verifyBackup?(backupId: string): Promise<BackupVerificationResult>;
+  deleteBackup?(backupId: string): Promise<boolean>;
+  exportBackup?(backupId: string): Promise<ExportedBackupPayload>;
+  importBackup?(fileName: string, base64Data: string): Promise<BackupEntry>;
+  restoreDatabaseBackup?(
+    backupId: string,
+    selection: DatabaseBackupSelection,
+    createSafetyBackup: boolean,
+  ): Promise<DatabaseRestoreResult>;
+  restoreScaleBackup?(
+    backupId: string,
+    targetScaleId: string,
+    selection: ScaleBackupSelection,
+    createSafetyBackup: boolean,
+  ): Promise<ScaleRestoreResult>;
+  runScheduledBackupCheck?(force: boolean): Promise<ScheduledBackupResult>;
+  restartApp?(): Promise<void>;
 
   // Real-time events
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe;

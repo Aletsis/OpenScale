@@ -805,3 +805,170 @@ export interface LogReadResultDto {
   returned_lines: number;
   content: string;
 }
+
+// --- Native Backups & Restores ---
+
+export type BackupKind = "database" | "scale";
+export type BackupTrigger = "manual" | "auto" | "pre_restore";
+export type BackupPayloadFormat = "sqlite" | "scale_snapshot_json";
+export type DatabaseRestoreMode = "full_staged" | "selective_live";
+
+export interface DatabaseBackupSelection {
+  catalog: boolean;
+  scales_and_branches: boolean;
+  operators: boolean;
+  settings_and_profiles: boolean;
+  history_and_reports: boolean;
+}
+
+export interface ScaleBackupSelection {
+  plus: boolean;
+  departments: boolean;
+  tares: boolean;
+  tax_rates: boolean;
+  stored_texts: boolean;
+  barcode_formats: boolean;
+  label_formats: boolean;
+  operators: boolean;
+  settings_748: boolean;
+  machine_params: boolean;
+  network_params: boolean;
+  local_printers: boolean;
+}
+
+export interface BackupPolicy {
+  auto_backup_enabled: boolean;
+  interval_hours: number;
+  max_auto_backups: number;
+  max_pre_restore_backups: number;
+  pre_restore_safety_backup: boolean;
+  backup_on_startup_if_due: boolean;
+  last_auto_backup_at: string | null;
+  default_db_selection: DatabaseBackupSelection;
+}
+
+export interface DatabaseTableCounts {
+  plus: number;
+  departments: number;
+  tares: number;
+  tax_rates: number;
+  stored_texts: number;
+  barcode_formats: number;
+  label_formats: number;
+  scales: number;
+  branches: number;
+  operators: number;
+  config_profiles: number;
+  sales_snapshots: number;
+  sync_jobs: number;
+}
+
+export interface ScaleSnapshotSummary {
+  scale_id: string;
+  scale_name: string;
+  scale_ip: string;
+  scale_family: ScaleFamily;
+  scale_serial: string | null;
+  plus: number;
+  departments: number;
+  tares: number;
+  tax_rates: number;
+  stored_texts: number;
+  barcode_formats: number;
+  label_formats: number;
+  operators: number;
+  has_settings_748: boolean;
+  has_machine_params: boolean;
+  has_network_params: boolean;
+  local_printers: number;
+  unsupported_sections: string[];
+}
+
+export interface BackupSummary {
+  included_sections: string[];
+  db_counts: DatabaseTableCounts | null;
+  db_selection: DatabaseBackupSelection | null;
+  scale: ScaleSnapshotSummary | null;
+}
+
+export interface BackupManifest {
+  format_version: number;
+  id: string;
+  kind: BackupKind;
+  trigger: BackupTrigger;
+  created_at: string;
+  app_version: string;
+  schema_version: number | null;
+  note: string | null;
+  payload_format: BackupPayloadFormat;
+  payload_size_bytes: number;
+  payload_sha256: string;
+  summary: BackupSummary;
+}
+
+export interface BackupEntry {
+  manifest: BackupManifest;
+  file_name: string;
+  file_path: string;
+  file_size_bytes: number;
+}
+
+export interface BackupVerificationResult {
+  backup_id: string;
+  valid: boolean;
+  checksum_ok: boolean;
+  payload_ok: boolean;
+  schema_version: number | null;
+  error: string | null;
+}
+
+export interface DatabaseRestoreResult {
+  backup_id: string;
+  mode: DatabaseRestoreMode;
+  restored_sections: string[];
+  restored_rows: number | null;
+  pre_restore_backup_id: string | null;
+  restart_required: boolean;
+}
+
+export interface ScaleRestoreSectionResult {
+  section: string;
+  attempted: number;
+  succeeded: number;
+  failed: number;
+  skipped: boolean;
+  error: string | null;
+}
+
+export interface ScaleRestoreResult {
+  backup_id: string;
+  target_scale_id: string;
+  target_scale_name: string;
+  pre_restore_backup_id: string | null;
+  sections: ScaleRestoreSectionResult[];
+  total_succeeded: number;
+  total_failed: number;
+}
+
+export interface PruneBackupsResult {
+  deleted_auto: number;
+  deleted_pre_restore: number;
+  deleted_files: string[];
+}
+
+export interface ScheduledBackupResult {
+  executed: boolean;
+  reason: string;
+  backup: BackupEntry | null;
+  pruned: PruneBackupsResult | null;
+}
+
+export interface BackupsDirInfo {
+  path: string;
+  pending_restore: boolean;
+}
+
+export interface ExportedBackupPayload {
+  file_name: string;
+  base64_data: string;
+}

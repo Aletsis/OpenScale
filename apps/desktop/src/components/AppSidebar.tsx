@@ -1,6 +1,7 @@
 import type { ReleaseCheckResult } from "@openscale/client";
 import { Button } from "@openscale/ui";
 import {
+  Archive,
   ArrowUpCircle,
   BarChart3,
   Barcode,
@@ -297,6 +298,16 @@ export function AppSidebar({
         >
           <Settings className="h-4 w-4 shrink-0" />
           {!sidebarCollapsed && <span className="truncate">{t("nav.settings")}</span>}
+        </Button>
+        <Button
+          variant={activeTab === "backups" ? "default" : "ghost"}
+          className={sidebarCollapsed ? "justify-center px-0" : "justify-start"}
+          onClick={() => onSelectTab("backups")}
+          title={sidebarCollapsed ? t("nav.backups") : undefined}
+          aria-label={t("nav.backups")}
+        >
+          <Archive className="h-4 w-4 shrink-0" />
+          {!sidebarCollapsed && <span className="truncate">{t("nav.backups")}</span>}
         </Button>
       </nav>
 

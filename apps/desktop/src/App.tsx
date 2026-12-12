@@ -76,6 +76,7 @@ import {
   triggerBlobDownload,
 } from "./app-helpers.js";
 import { AppSidebar } from "./components/AppSidebar.js";
+import { BackupsView } from "./components/BackupsView.js";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
@@ -1908,6 +1909,16 @@ export function App() {
                 }}
               />
             </>
+          )}
+
+          {activeTab === "backups" && (
+            <BackupsView
+              scales={scales}
+              onStatus={(message, variant) => toast({ variant: variant ?? "info", message })}
+              onDatabaseRestored={async () => {
+                await queryClient.invalidateQueries();
+              }}
+            />
           )}
 
           {activeTab === "scales" && (

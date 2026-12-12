@@ -6,6 +6,7 @@ use std::error::Error as StdError;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use commands::backups::*;
 use commands::branches::*;
 use commands::catalog::*;
 use commands::hardware::*;
@@ -16,10 +17,11 @@ use commands::sync::*;
 use commands::system::*;
 use logging::{LogManager, format_error_chain};
 use openscale_app::{
-    DEFAULT_HEALTH_CHECK_INTERVAL, InstallCheckResult, OpenScaleApp, default_system_data_dir,
-    default_user_data_dir, inspect_installation_with_fallback, record_installation_with_fallback,
+    BACKUPS_DIR_NAME, DEFAULT_HEALTH_CHECK_INTERVAL, InstallCheckResult, OpenScaleApp,
+    default_system_data_dir, default_user_data_dir, inspect_installation_with_fallback,
+    record_installation_with_fallback,
 };
-use openscale_storage::{Database, StorageConfig};
+use openscale_storage::{Database, StorageConfig, apply_pending_restore};
 use tauri::{Emitter, Manager};
 
 pub(crate) struct DesktopState {
@@ -231,6 +233,24 @@ pub fn run() {
             };
 
             let db_path = data_dir.join("openscale.db");
+            match apply_pending_restore(&db_path) {
+                Ok(true) => {
+                    tracing::info!(
+                        target: "openscale_desktop::backup",
+                        db_path = %db_path.display(),
+                        "Applied staged full database restore before opening SQLite"
+                    );
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::error!(
+                        target: "openscale_desktop::backup",
+                        db_path = %db_path.display(),
+                        error = %err,
+                        "Failed to apply staged database restore on startup"
+                    );
+                }
+            }
             tracing::info!(
                 target: "openscale_desktop::startup",
                 version = env!("CARGO_PKG_VERSION"),
@@ -316,6 +336,38 @@ pub fn run() {
                 let _ = monitor_app
                     .start_health_monitor(DEFAULT_HEALTH_CHECK_INTERVAL)
                     .await;
+            });
+
+            // Start background automatic local backup scheduler (checks on startup + every 30 min)
+            let backup_app = core.clone();
+            let backups_dir = data_dir.join(BACKUPS_DIR_NAME);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let mut interval =
+                    tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+                loop {
+                    interval.tick().await;
+                    match backup_app
+                        .run_scheduled_backup_if_due(&backups_dir, env!("CARGO_PKG_VERSION"), false)
+                        .await
+                    {
+                        Ok(res) if res.executed => {
+                            tracing::info!(
+                                target: "openscale_desktop::backup",
+                                backup_id = ?res.backup.as_ref().map(|b| &b.manifest.id),
+                                "Scheduled automatic database backup completed"
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::warn!(
+                                target: "openscale_desktop::backup",
+                                error = %err,
+                                "Scheduled automatic database backup check failed"
+                            );
+                        }
+                    }
+                }
             });
 
             app.manage(DesktopState {
@@ -429,6 +481,21 @@ pub fn run() {
             read_log_entries,
             open_logs_dir,
             open_external_url,
+            get_backups_dir_info,
+            open_backups_dir,
+            get_backup_policy,
+            save_backup_policy,
+            list_backups,
+            create_database_backup,
+            create_scale_backup,
+            verify_backup,
+            delete_backup,
+            export_backup,
+            import_backup,
+            restore_database_backup,
+            restore_scale_backup,
+            run_scheduled_backup_check,
+            restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenScale desktop application");

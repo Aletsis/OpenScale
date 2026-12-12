@@ -15,6 +15,7 @@ openscale-driver = { path = "../openscale-driver" }
 openscale-storage = { path = "../openscale-storage" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

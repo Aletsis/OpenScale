@@ -12,6 +12,7 @@ export type Tab =
   | "keyboards"
   | "barcodes"
   | "settings"
+  | "backups"
   | "sync";
 
 export interface SyncHistoryEntry {

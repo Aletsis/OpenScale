@@ -1,13 +1,20 @@
 import type {
+  BackupEntry,
+  BackupPolicy,
+  BackupsDirInfo,
+  BackupVerificationResult,
   BarcodeDeployReport,
   BarcodeFormat,
   Branch,
   BranchOperator,
   BranchPluPrice,
+  DatabaseBackupSelection,
+  DatabaseRestoreResult,
   DeltaSyncPreview,
   Department,
   DiscoveredScale,
   DiscoveredScaleMatch,
+  ExportedBackupPayload,
   ImportSelection,
   InstallCheckResult,
   KeyboardDeployPayload,
@@ -29,6 +36,7 @@ import type {
   PriceChangeReport,
   SalesSnapshot,
   Scale,
+  ScaleBackupSelection,
   ScaleConfigProfile,
   ScaleEvent,
   ScaleFamily,
@@ -38,8 +46,10 @@ import type {
   ScaleImportResult,
   ScalePluAuditReport,
   ScalePluSyncState,
+  ScaleRestoreResult,
   ScaleSalesReport,
   ScaleSettings748,
+  ScheduledBackupResult,
   ServiceWeightReading,
   StoredText,
   SyncJobItemRecord,
@@ -614,6 +624,99 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   openLogsDir(): Promise<void> {
     return invoke<void>("open_logs_dir");
+  }
+
+  // Native Backups & Restores
+  getBackupsDirInfo(): Promise<BackupsDirInfo> {
+    return invoke<BackupsDirInfo>("get_backups_dir_info");
+  }
+
+  openBackupsDir(): Promise<void> {
+    return invoke<void>("open_backups_dir");
+  }
+
+  getBackupPolicy(): Promise<BackupPolicy> {
+    return invoke<BackupPolicy>("get_backup_policy");
+  }
+
+  saveBackupPolicy(policy: BackupPolicy): Promise<BackupPolicy> {
+    return invoke<BackupPolicy>("save_backup_policy", { policy });
+  }
+
+  listBackups(): Promise<BackupEntry[]> {
+    return invoke<BackupEntry[]>("list_backups");
+  }
+
+  createDatabaseBackup(
+    selection: DatabaseBackupSelection,
+    note?: string | null,
+  ): Promise<BackupEntry> {
+    return invoke<BackupEntry>("create_database_backup", {
+      selection,
+      note: note ?? null,
+    });
+  }
+
+  createScaleBackup(
+    scaleId: string,
+    selection: ScaleBackupSelection,
+    note?: string | null,
+  ): Promise<BackupEntry> {
+    return invoke<BackupEntry>("create_scale_backup", {
+      scaleId,
+      selection,
+      note: note ?? null,
+    });
+  }
+
+  verifyBackup(backupId: string): Promise<BackupVerificationResult> {
+    return invoke<BackupVerificationResult>("verify_backup", { backupId });
+  }
+
+  deleteBackup(backupId: string): Promise<boolean> {
+    return invoke<boolean>("delete_backup", { backupId });
+  }
+
+  exportBackup(backupId: string): Promise<ExportedBackupPayload> {
+    return invoke<ExportedBackupPayload>("export_backup", { backupId });
+  }
+
+  importBackup(fileName: string, base64Data: string): Promise<BackupEntry> {
+    return invoke<BackupEntry>("import_backup", { fileName, base64Data });
+  }
+
+  restoreDatabaseBackup(
+    backupId: string,
+    selection: DatabaseBackupSelection,
+    createSafetyBackup: boolean,
+  ): Promise<DatabaseRestoreResult> {
+    return invoke<DatabaseRestoreResult>("restore_database_backup", {
+      backupId,
+      selection,
+      createSafetyBackup,
+    });
+  }
+
+  restoreScaleBackup(
+    backupId: string,
+    targetScaleId: string,
+    selection: ScaleBackupSelection,
+    createSafetyBackup: boolean,
+  ): Promise<ScaleRestoreResult> {
+    return invoke<ScaleRestoreResult>("restore_scale_backup", {
+      backupId,
+      targetScaleId,
+      selection,
+      createSafetyBackup,
+    });
+  }
+
+  runScheduledBackupCheck(force: boolean): Promise<ScheduledBackupResult> {
+    return invoke<ScheduledBackupResult>("run_scheduled_backup_check", { force });
+  }
+
+  restartApp(): Promise<void> {
+    return invoke<void>("restart_app");
   }
 
   subscribe(listener: (event: ScaleEvent) => void): Unsubscribe {

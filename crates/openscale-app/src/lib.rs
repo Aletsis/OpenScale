@@ -4,6 +4,7 @@
 //! depending on a particular user interface or HTTP framework.
 
 pub mod audit_engine;
+pub mod backup_engine;
 pub mod context;
 pub mod error;
 pub mod hardware;
@@ -18,6 +19,14 @@ pub mod sync_engine;
 
 pub use audit_engine::{
     PluAuditDiff, PluAuditSummary, ScalePluAuditReport, compare_plu_catalogs, diff_plu_for_audit,
+};
+pub use backup_engine::{
+    BACKUP_FILE_EXTENSION, BACKUP_FORMAT_VERSION, BACKUP_MAGIC, BACKUP_POLICY_SETTING_KEY,
+    BACKUPS_DIR_NAME, BackupEntry, BackupKind, BackupManifest, BackupPayloadFormat, BackupPolicy,
+    BackupSummary, BackupTrigger, BackupVerificationResult, DatabaseBackupSelection,
+    DatabaseRestoreMode, DatabaseRestoreResult, PruneBackupsResult, ScaleBackupSelection,
+    ScaleRestoreResult, ScaleRestoreSectionResult, ScaleSnapshotPayload, ScaleSnapshotSummary,
+    ScheduledBackupResult, decode_osbak, encode_osbak, read_osbak_manifest, sha256_hex,
 };
 pub use context::ExecutionContext;
 pub use error::AppError;

@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -8,6 +9,69 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 use uuid::Uuid;
 
 use crate::error::StorageError;
+
+/// Suffix used for a validated SQLite database staged to replace the live database on next startup.
+pub const PENDING_RESTORE_SUFFIX: &str = ".pending_restore";
+
+/// Returns the staged pending-restore file path for a given SQLite database path.
+pub fn pending_restore_path(db_path: &Path) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(PENDING_RESTORE_SUFFIX);
+    PathBuf::from(os)
+}
+
+/// Applies a staged pending database restore before the SQLite pool is opened.
+///
+/// Removes stale `-wal` and `-shm` sidecar files and atomically swaps the staged
+/// file into `db_path`, rolling back if the swap fails.
+pub fn apply_pending_restore(db_path: &Path) -> Result<bool, StorageError> {
+    let pending = pending_restore_path(db_path);
+    if !pending.exists() {
+        return Ok(false);
+    }
+
+    let wal_path = sidecar_path(db_path, "-wal");
+    let shm_path = sidecar_path(db_path, "-shm");
+    let prev_path = sidecar_path(db_path, ".prev_restore");
+
+    if wal_path.exists() {
+        let _ = std::fs::remove_file(&wal_path);
+    }
+    if shm_path.exists() {
+        let _ = std::fs::remove_file(&shm_path);
+    }
+    if prev_path.exists() {
+        let _ = std::fs::remove_file(&prev_path);
+    }
+
+    let had_existing = db_path.exists();
+    if had_existing {
+        std::fs::rename(db_path, &prev_path)?;
+    }
+
+    if let Err(err) = std::fs::rename(&pending, db_path) {
+        if had_existing && prev_path.exists() {
+            let _ = std::fs::rename(&prev_path, db_path);
+        }
+        return Err(StorageError::Io(err));
+    }
+
+    if prev_path.exists() {
+        let _ = std::fs::remove_file(&prev_path);
+    }
+
+    tracing::info!(
+        db_path = %db_path.display(),
+        "Applied staged SQLite database restore on startup"
+    );
+    Ok(true)
+}
+
+fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -186,6 +250,266 @@ impl Database {
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
+
+    /// Creates a consistent, compacted, single-file SQLite snapshot using `VACUUM INTO`.
+    pub async fn vacuum_into(&self, target_path: &Path) -> Result<(), StorageError> {
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if target_path.exists() {
+            std::fs::remove_file(target_path)?;
+        }
+        let target_str = target_path.to_str().ok_or_else(|| {
+            StorageError::Integrity(format!(
+                "backup target path is not valid UTF-8: {}",
+                target_path.display()
+            ))
+        })?;
+        sqlx::query("VACUUM INTO ?")
+            .bind(target_str)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Runs `PRAGMA integrity_check` and verifies that SQLite reports `"ok"`.
+    pub async fn integrity_check(&self) -> Result<(), StorageError> {
+        let rows: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&self.pool)
+            .await?;
+        if rows.len() == 1 && rows[0].eq_ignore_ascii_case("ok") {
+            Ok(())
+        } else {
+            Err(StorageError::Integrity(format!(
+                "SQLite integrity check failed: {}",
+                rows.join("; ")
+            )))
+        }
+    }
+
+    /// Returns the highest successfully applied SQLx migration version, if any.
+    pub async fn schema_version(&self) -> Result<Option<i64>, StorageError> {
+        let has_table: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if has_table.is_none() {
+            return Ok(None);
+        }
+        let version: Option<i64> =
+            sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(version)
+    }
+
+    /// Flushes WAL changes into the main database file and closes the pool cleanly.
+    pub async fn checkpoint_and_close(self) -> Result<(), StorageError> {
+        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.pool)
+            .await;
+        self.pool.close().await;
+        Ok(())
+    }
+
+    /// Replaces the rows of the specified tables in-place from a validated source SQLite file.
+    ///
+    /// Executes atomically inside a single `BEGIN IMMEDIATE ... COMMIT` transaction using
+    /// `ATTACH DATABASE`, copying only the intersection of columns present in both schemas.
+    pub async fn restore_selected_tables(
+        &self,
+        source_db_path: &Path,
+        tables: &[&str],
+    ) -> Result<u64, StorageError> {
+        if tables.is_empty() {
+            return Ok(0);
+        }
+        for table in tables {
+            if !is_safe_sql_identifier(table) {
+                return Err(StorageError::Integrity(format!(
+                    "unsafe table identifier: {table}"
+                )));
+            }
+        }
+        let source_str = source_db_path.to_str().ok_or_else(|| {
+            StorageError::Integrity(format!(
+                "restore source path is not valid UTF-8: {}",
+                source_db_path.display()
+            ))
+        })?;
+
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("ATTACH DATABASE ? AS restore_src")
+            .bind(source_str)
+            .execute(&mut *conn)
+            .await?;
+
+        let tx_result: Result<u64, StorageError> = async {
+            sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+
+            let mut total_rows = 0u64;
+            for table in tables {
+                let target_cols: Vec<String> =
+                    sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                        .fetch_all(&mut *conn)
+                        .await?;
+                let src_cols: HashSet<String> = sqlx::query_scalar(&format!(
+                    "SELECT name FROM pragma_table_info('{table}', 'restore_src')"
+                ))
+                .fetch_all(&mut *conn)
+                .await?
+                .into_iter()
+                .collect();
+
+                if target_cols.is_empty() || src_cols.is_empty() {
+                    continue;
+                }
+
+                let common_cols: Vec<String> = target_cols
+                    .into_iter()
+                    .filter(|c| src_cols.contains(c) && is_safe_sql_identifier(c))
+                    .collect();
+
+                if common_cols.is_empty() {
+                    continue;
+                }
+
+                let col_list = common_cols
+                    .iter()
+                    .map(|c| format!("\"{c}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+
+                sqlx::query(&format!("DELETE FROM main.\"{table}\""))
+                    .execute(&mut *conn)
+                    .await?;
+                let res = sqlx::query(&format!(
+                    "INSERT INTO main.\"{table}\" ({col_list}) SELECT {col_list} FROM restore_src.\"{table}\""
+                ))
+                .execute(&mut *conn)
+                .await?;
+                total_rows += res.rows_affected();
+            }
+
+            sqlx::query("COMMIT").execute(&mut *conn).await?;
+            Ok(total_rows)
+        }
+        .await;
+
+        if tx_result.is_err() {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        }
+        let _ = sqlx::query("DETACH DATABASE restore_src")
+            .execute(&mut *conn)
+            .await;
+        let _ = sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *conn)
+            .await;
+
+        tx_result
+    }
+
+    /// Removes all rows from the specified tables and runs `VACUUM` to compact the file.
+    ///
+    /// Intended for preparing a partial database backup snapshot on an isolated copy.
+    pub async fn clear_tables_and_vacuum(&self, tables: &[&str]) -> Result<(), StorageError> {
+        if tables.is_empty() {
+            return Ok(());
+        }
+        for table in tables {
+            if !is_safe_sql_identifier(table) {
+                return Err(StorageError::Integrity(format!(
+                    "unsafe table identifier: {table}"
+                )));
+            }
+        }
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await?;
+        for table in tables {
+            let exists: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if exists.is_some() {
+                sqlx::query(&format!("DELETE FROM \"{table}\""))
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+        let _ = sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *conn)
+            .await;
+        sqlx::query("VACUUM").execute(&mut *conn).await?;
+        Ok(())
+    }
+
+    /// Counts rows across the main OpenScale tables for backup manifest summaries.
+    pub async fn collect_table_counts(&self) -> Result<DatabaseTableCounts, StorageError> {
+        let count_of = |table: &'static str| async move {
+            let exists: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_optional(&self.pool)
+            .await?;
+            if exists.is_none() {
+                return Ok::<usize, StorageError>(0);
+            }
+            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM \"{table}\""))
+                .fetch_one(&self.pool)
+                .await?;
+            Ok(n.max(0) as usize)
+        };
+
+        Ok(DatabaseTableCounts {
+            plus: count_of("plus").await?,
+            departments: count_of("departments").await?,
+            tares: count_of("tares").await?,
+            tax_rates: count_of("tax_rates").await?,
+            stored_texts: count_of("stored_texts").await?,
+            barcode_formats: count_of("barcode_formats").await?,
+            label_formats: count_of("label_formats").await?,
+            scales: count_of("scales").await?,
+            branches: count_of("branches").await?,
+            operators: count_of("branch_operators").await?,
+            config_profiles: count_of("scale_config_profiles").await?,
+            sales_snapshots: count_of("sales_snapshots").await?,
+            sync_jobs: count_of("sync_jobs").await?,
+        })
+    }
+}
+
+/// Summary of row counts across OpenScale SQLite tables.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DatabaseTableCounts {
+    pub plus: usize,
+    pub departments: usize,
+    pub tares: usize,
+    pub tax_rates: usize,
+    pub stored_texts: usize,
+    pub barcode_formats: usize,
+    pub label_formats: usize,
+    pub scales: usize,
+    pub branches: usize,
+    pub operators: usize,
+    pub config_profiles: usize,
+    pub sales_snapshots: usize,
+    pub sync_jobs: usize,
+}
+
+fn is_safe_sql_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
