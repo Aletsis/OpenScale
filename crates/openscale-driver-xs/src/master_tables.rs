@@ -65,13 +65,14 @@ pub fn decode_department_read(payload: &[u8], store_id: Uuid) -> Result<Departme
 }
 
 pub fn encode_tare_read(cid: u16) -> Result<[u8; 5], DriverError> {
-    let cid_u8 = u8::try_from(cid)
-        .ok()
-        .filter(|&c| c <= 39)
-        .ok_or_else(|| DriverError::Protocol {
-            code: None,
-            message: format!("XS tare CID {cid} out of range (0..=39)"),
-        })?;
+    let cid_u8 =
+        u8::try_from(cid)
+            .ok()
+            .filter(|&c| c <= 39)
+            .ok_or_else(|| DriverError::Protocol {
+                code: None,
+                message: format!("XS tare CID {cid} out of range (0..=39)"),
+            })?;
     Ok([0, 0, 0, 0, cid_u8])
 }
 
