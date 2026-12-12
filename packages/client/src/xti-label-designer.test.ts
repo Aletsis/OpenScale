@@ -1,20 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { Plu } from "./types.js";
+import type { BarcodeFormat, Plu, StoredText } from "./types.js";
 import {
   XTI_AWX_FIELD_CATALOG,
   alignXtiFields,
+  cloneXtiLabelDocument,
   createBlankXtiLabel,
   createStandardXtiRetailLabel,
   createXtiFieldFromSpec,
   distributeXtiFields,
   findOverlappingXtiFieldIds,
+  getXtiAlignmentMeta,
+  getXtiFieldTypeSpec,
+  isXtiFieldInverted,
   matchXtiFieldSize,
   parseXtiAwxXml,
+  parseXtiLabelEnvelope,
   resolveXtiFieldPreview,
   serializeXtiAwxXml,
   validateXtiLabel,
   xtiDocToLabelFormat,
   xtiFieldToScreenRectMm,
+  xtiHundredthsToMm,
+  xtiMmToHundredths,
 } from "./xti-label-designer.js";
 
 const SAMPLE_OFFICIAL_DEMO_AWX = `<?xml version="1.0" encoding="utf-8"?>
@@ -248,5 +255,181 @@ describe("xti-label-designer", () => {
     expect(res.valid).toBe(false);
     expect(res.errors.length).toBeGreaterThanOrEqual(3);
     expect(res.warnings.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("handles envelope parsing, document cloning, metadata helpers, and existing format updates", () => {
+    expect(xtiHundredthsToMm(5800)).toBe(58);
+    expect(xtiMmToHundredths(58)).toBe(5800);
+    expect(isXtiFieldInverted({ bc: -16777216, fc: -1 })).toBe(true);
+    expect(isXtiFieldInverted({ bc: -1, fc: -16777216 })).toBe(false);
+    expect(getXtiAlignmentMeta(5).code).toBe(5);
+    expect(getXtiAlignmentMeta(999).code).toBe(5);
+    expect(getXtiFieldTypeSpec(1)?.fieldType).toBe(1);
+    expect(getXtiFieldTypeSpec(99999)).toBeUndefined();
+
+    const doc = createStandardXtiRetailLabel(2, "   ");
+    if (doc.fields[0]) {
+      doc.fields[0].extraTags = { CUSTOM: "1" };
+    }
+    const cloned = cloneXtiLabelDocument(doc);
+    expect(cloned.fields[0]?.extraTags).toEqual({ CUSTOM: "1" });
+    expect(cloned.fields[0]).not.toBe(doc.fields[0]);
+
+    const fmt1 = xtiDocToLabelFormat(doc, { storeId: "store-1", ft2: 1, clobfile: "   " });
+    expect(fmt1.name).toBe("Etiqueta XTi #2");
+    expect(parseXtiLabelEnvelope(fmt1)).toMatchObject({
+      family: "avery_berkel_xti",
+      ft2: 1,
+      clobfile: "label_2.awx",
+    });
+
+    const fmt2 = xtiDocToLabelFormat(doc, {
+      storeId: "store-1",
+      ft2: 2,
+      clobfile: "custom.awx",
+      existing: fmt1,
+    });
+    expect(fmt2.id).toBe(fmt1.id);
+    expect(fmt2.meta.sync_version).toBe(2);
+
+    const invalidEnvelope = parseXtiLabelEnvelope({
+      ...fmt1,
+      definition_json: "{bad-json",
+      raw_xml: "<SCALE_LABEL/>",
+    });
+    expect(invalidEnvelope.xml).toBe("<SCALE_LABEL/>");
+    expect(invalidEnvelope.clobfile).toBe("label_2.awx");
+
+    const parsedFallback = parseXtiAwxXml("<SCALE_LABEL></SCALE_LABEL>", 7);
+    expect(parsedFallback.pfid).toBe(7);
+    expect(parsedFallback.fields).toEqual([]);
+  });
+
+  it("resolves previews across all XTi field types, logos, graphics, barcodes, and expressions", () => {
+    const doc = createBlankXtiLabel(1, 58, 40);
+    const baseSpec = XTI_AWX_FIELD_CATALOG[0];
+    if (!baseSpec) throw new Error("missing catalog spec");
+    const mk = (fieldType: number, dsr = "", ft = 1) => ({
+      ...createXtiFieldFromSpec(baseSpec, doc),
+      fieldType,
+      dsr,
+      ft,
+    });
+
+    const storedTexts: StoredText[] = [
+      {
+        id: "st-1",
+        category_id: 1,
+        text_id: 2,
+        title: "Nota",
+        content: "Producto fresco",
+        meta: MOCK_PLU.meta,
+      },
+    ];
+    const barcodeFormats: BarcodeFormat[] = [
+      {
+        id: "bf-1",
+        family: "avery_berkel_xti",
+        bid: 3,
+        name: "XTi EAN",
+        definition_json: JSON.stringify({
+          family: "avery_berkel_xti",
+          bmc: 3,
+          bt: 0,
+          bpd: 1,
+          bfd: "02%%+.PLU_EAN!X2,5!T5!AR,5,0%%%%+.TRNLN_TP!T5!AR,5,0!FB%%",
+        }),
+        meta: MOCK_PLU.meta,
+      },
+    ];
+
+    expect(resolveXtiFieldPreview(mk(57, "", 4), MOCK_PLU).isLine).toBe(true);
+    expect(resolveXtiFieldPreview(mk(58, "", 5), MOCK_PLU).isBox).toBe(true);
+    expect(
+      resolveXtiFieldPreview(mk(303, "3", 2), MOCK_PLU, 0.5, storedTexts, barcodeFormats).isBarcode,
+    ).toBe(true);
+    expect(resolveXtiFieldPreview(mk(10, "", 2), null).isBarcode).toBe(true);
+
+    for (const logoFt of [53, 134, 284, 286, 288, 999]) {
+      const res = resolveXtiFieldPreview(mk(logoFt, logoFt === 53 ? "4" : "", 3), MOCK_PLU);
+      expect(res.isLogo).toBe(true);
+      expect(res.text.length).toBeGreaterThan(0);
+    }
+
+    const byCountPlu: Plu = { ...MOCK_PLU, product_type: "by_count" };
+    expect(resolveXtiFieldPreview(mk(7, "!FN"), MOCK_PLU).text).toBe("125.00");
+    expect(resolveXtiFieldPreview(mk(7, "%%+X!FN%% %%+X!FS%%"), MOCK_PLU).text).toBe("125.00 $");
+    expect(resolveXtiFieldPreview(mk(8, "!FN"), MOCK_PLU, 0.5).text).toBe("0.500");
+    expect(resolveXtiFieldPreview(mk(8, "%%+X!FS%% %%+X!FN%%"), byCountPlu, 1).text).toBe("pza 1");
+    expect(resolveXtiFieldPreview(mk(8, ""), byCountPlu, 1).text).toBe("1 pza");
+
+    const allTypes = [
+      1, 300, 2, 3, 143, 271, 278, 86, 54, 55, 47, 17, 56, 5, 6, 70, 404, 4, 24, 52, 43, 23, 11,
+      142, 302, 287, 301,
+    ];
+    for (const ft of allTypes) {
+      const dsr = ft === 11 ? "2" : ft === 142 ? "5" : "";
+      expect(
+        resolveXtiFieldPreview(mk(ft, dsr), MOCK_PLU, 0.5, storedTexts).text.length,
+      ).toBeGreaterThan(0);
+      expect(resolveXtiFieldPreview(mk(ft, ""), null, 0.5).text.length).toBeGreaterThan(0);
+    }
+
+    // Default switch branches for custom expressions
+    expect(resolveXtiFieldPreview(mk(251, ""), MOCK_PLU).text).toBe("Campo #251");
+    expect(resolveXtiFieldPreview(mk(251, "Hola"), MOCK_PLU).text).toBe("Hola");
+    expect(resolveXtiFieldPreview(mk(251, "%%+PLUTEXT[].GPTA1%%"), MOCK_PLU).text).toBe(
+      "PECHUGA DE POLLO",
+    );
+    expect(resolveXtiFieldPreview(mk(251, "%%+.TRNLN_TP%%"), MOCK_PLU, 0.5).text).toBe("$62.50");
+    expect(resolveXtiFieldPreview(mk(251, "%%+.TRNLN_TUP%%"), MOCK_PLU, 0.5).text).toBe("$125.00");
+    expect(resolveXtiFieldPreview(mk(251, "%%+.TRNLN_TQ%%"), MOCK_PLU, 0.5).text).toBe("0.500 kg");
+    expect(resolveXtiFieldPreview(mk(251, "%%+MSG[1,2]%%"), MOCK_PLU, 0.5, storedTexts).text).toBe(
+      "Producto fresco",
+    );
+    expect(resolveXtiFieldPreview(mk(251, "%%+UNKNOWN%%"), MOCK_PLU).text).toBe("%%+UNKNOWN%%");
+  });
+
+  it("covers all alignment, distribution, size match, and validation edge cases", () => {
+    const doc = createBlankXtiLabel(1, 60, 40);
+    const spec = XTI_AWX_FIELD_CATALOG[0];
+    if (!spec) throw new Error("missing catalog spec");
+    const a = { ...createXtiFieldFromSpec(spec, doc), x1: 200, x2: 1200, y1: 3600, y2: 3000 };
+    const b = { ...createXtiFieldFromSpec(spec, doc), x1: 1500, x2: 2700, y1: 2600, y2: 2000 };
+    const c = { ...createXtiFieldFromSpec(spec, doc), x1: 4000, x2: 5000, y1: 1600, y2: 1000 };
+
+    expect(alignXtiFields([a, b], [], "left", doc.rollWidth, doc.labelHeight)).toHaveLength(2);
+    for (const mode of ["left", "center-h", "right", "top", "center-v", "bottom"] as const) {
+      const singleRes = alignXtiFields([a, b], [a.id], mode, doc.rollWidth, doc.labelHeight);
+      expect(singleRes).toHaveLength(2);
+      const multiRes = alignXtiFields(
+        [a, b, c],
+        [a.id, b.id, c.id],
+        mode,
+        doc.rollWidth,
+        doc.labelHeight,
+      );
+      expect(multiRes).toHaveLength(3);
+    }
+
+    expect(distributeXtiFields([a, b], [a.id, b.id], "horizontal")).toHaveLength(2);
+    const distV = distributeXtiFields([a, b, c], [a.id, b.id, c.id], "vertical");
+    expect(distV).toHaveLength(3);
+
+    expect(matchXtiFieldSize([a, b], [a.id], a.id, "width")).toHaveLength(2);
+    const matchH = matchXtiFieldSize([a, b, c], [a.id, b.id], a.id, "height");
+    expect((matchH[1]?.y1 ?? 0) - (matchH[1]?.y2 ?? 0)).toBe(600);
+
+    // Validation: too many fields and too long name
+    const crowded = createBlankXtiLabel(1, 58, 40);
+    crowded.name = "A".repeat(260);
+    crowded.fields = Array.from({ length: 65 }, (_, i) => ({
+      ...createXtiFieldFromSpec(spec, crowded),
+      id: `f-${i}`,
+    }));
+    const v = validateXtiLabel(crowded);
+    expect(v.valid).toBe(false);
+    expect(v.errors.some((e) => e.includes("exceder"))).toBe(true);
+    expect(v.errors.some((e) => e.includes("nombre"))).toBe(true);
   });
 });

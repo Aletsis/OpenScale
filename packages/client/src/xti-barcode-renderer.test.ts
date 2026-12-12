@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Plu } from "./types.js";
+import type { BarcodeFormat, Plu } from "./types.js";
 import {
   DEFAULT_XTI_BARCODE_DEF,
   XTI_BARCODE_PRESETS,
@@ -7,6 +7,7 @@ import {
   parseXtiBarcodeDefinition,
   parseXtiBfdToBlocks,
   resolveXtiBarcode,
+  xtiBlockMeta,
   xtiBlocksToBfd,
 } from "./xti-barcode-renderer.js";
 
@@ -154,5 +155,94 @@ describe("xti-barcode-renderer", () => {
 
     const code128 = encodeXtiBarcodeToBars("2123400012500847", 6);
     expect(code128.totalModules).toBeGreaterThan(100);
+
+    const upca = encodeXtiBarcodeToBars("012345678905", 1);
+    expect(upca.bars.length).toBeGreaterThan(10);
+  });
+
+  it("parses, serializes, and resolves all XTi BFD block kinds and modifiers", () => {
+    const allMacroBfd = [
+      "9",
+      "%%+.PLU_EAN!X2,4!T4!AR,4,0%%",
+      "%%+.PLU_PLU!T4!AR,4,0%%",
+      "%%+.TRNLN_TQ!T5!AR,5,0!FB!PV%%",
+      "%%+.TRNLN_TP!T5!AR,5,0!FB!PV%%",
+      "%%+.TRNLN_UP!T5!AL,5,0!FB%%",
+      "%%+3.2!T4!AR,4,0%%",
+      "%%+.OPR_OPID!T2!AR,2,0%%",
+      "%%+.TRN_TTA!T5!AR,5,0!FB!PV%%",
+      "%%+.TRN_CN!T5!AR,5,0%%",
+      "%%+MACH[].MIDS!T5!AR,5,0%%",
+      "%%+.PLU_DID!T2!AR,2,0%%",
+      "%%+!CHK1%%",
+      "%%+.CUSTOM_MACRO!T3%%",
+      "7",
+    ].join("");
+
+    const blocks = parseXtiBfdToBlocks(allMacroBfd);
+    expect(blocks.map((b) => b.kind)).toEqual([
+      "fixed",
+      "plu_ean",
+      "plu_num",
+      "weight",
+      "total_price",
+      "unit_price",
+      "op_name",
+      "op_id",
+      "trn_total",
+      "trn_seq",
+      "machine_id",
+      "dept_id",
+      "checksum",
+      "raw_macro",
+      "fixed",
+    ]);
+
+    for (const blk of blocks) {
+      expect(xtiBlockMeta(blk.kind).kind).toBe(blk.kind);
+    }
+
+    const roundtripBfd = xtiBlocksToBfd(blocks);
+    expect(roundtripBfd).toContain("%%+.PLU_PLU!T4!AR,4,0%%");
+    expect(roundtripBfd).toContain("%%+!CHK1%%");
+    expect(roundtripBfd).toContain("%%+.CUSTOM_MACRO!T3%%");
+
+    // Preserve untrimmed raw op_name macro without !T
+    expect(xtiBlocksToBfd([{ id: "1", kind: "op_name", value: "%%+3.2%%", length: 4 }])).toBe(
+      "%%+3.2%%",
+    );
+
+    const resolved = resolveXtiBarcode(
+      { family: "avery_berkel_xti", bmc: 3, bt: 6, bpd: 1, bfd: allMacroBfd },
+      null,
+      1.25,
+    );
+    expect(resolved.valid).toBe(true);
+    expect(resolved.segments.some((s) => s.token === "CHK")).toBe(true);
+    expect(resolved.segments.some((s) => s.token === "PV")).toBe(true);
+    expect(resolved.segments.some((s) => s.token === "MIDS")).toBe(true);
+    expect(resolved.segments.some((s) => s.token === "DID")).toBe(true);
+
+    // Empty BFD warning and BarcodeFormat object input + invalid JSON fallback
+    const emptyRes = resolveXtiBarcode(
+      { family: "avery_berkel_xti", bmc: 3, bt: 99, bpd: 0, bfd: "" },
+      samplePlu,
+      1.0,
+    );
+    expect(emptyRes.valid).toBe(false);
+    expect(emptyRes.warnings.some((w) => w.includes("vacía"))).toBe(true);
+
+    const fmtObj: BarcodeFormat = {
+      id: "bf-obj",
+      family: "avery_berkel_xti",
+      bid: 1,
+      name: "Test",
+      definition_json: "{invalid-json",
+      meta: samplePlu.meta,
+    };
+    expect(parseXtiBarcodeDefinition(fmtObj)).toEqual({
+      ...DEFAULT_XTI_BARCODE_DEF,
+      bfd: "{invalid-json",
+    });
   });
 });
