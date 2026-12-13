@@ -1422,6 +1422,46 @@ async fn retries_send_the_tare_weight_to_xti_scales() {
 }
 
 #[tokio::test]
+async fn delta_sync_resends_plus_whose_tare_weight_changed() {
+    let (app, scale, state, key) = xti_with_tared_plu().await;
+    app.upsert_plu(make_plu(1, 2, "NO TARE", 100))
+        .await
+        .unwrap();
+    let first = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!(first.sent_plus, 2);
+    let repeated = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((repeated.sent_plus, repeated.skipped_unchanged), (0, 2));
+
+    app.upsert_tare(make_tare(3, 50)).await.unwrap();
+    let preview = app
+        .sync
+        .preview_delta_sync(app.store_id, scale.id, openscale_app::ZeroDeptPolicy::Skip)
+        .await
+        .unwrap();
+    let modified: Vec<PluKey> = preview.modified_plus.iter().map(|p| p.key).collect();
+    assert_eq!(modified, [key]);
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 1));
+    assert_eq!(state.lock().unwrap().plus[&key].tare_grams, Some(50));
+}
+
+#[tokio::test]
+async fn retried_plu_with_tare_is_not_sent_again() {
+    let (app, scale, state, _) = xti_with_tared_plu().await;
+    state
+        .lock()
+        .unwrap()
+        .upsert_plu_outcomes
+        .extend([Err(DriverError::Timeout), Err(DriverError::Timeout)]);
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    app.retry_scale_pending_sync(scale.id, false).await.unwrap();
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (0, 1));
+}
+
+#[tokio::test]
 async fn only_xti_plus_carry_the_tare_weight() {
     let (app, xti, _, key) = xti_with_tared_plu().await;
     let xs = make_scale("XS", "10.0.9.4", ScaleFamily::AveryBerkelXs, None);

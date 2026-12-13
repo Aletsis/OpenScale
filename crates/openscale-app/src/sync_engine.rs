@@ -226,6 +226,8 @@ impl SyncEngine {
                 && let Some(&grams) = tare_weights.get(&cid)
             {
                 plu.tare_grams = Some(grams);
+                // A new weight in the tare table must make the PLU count as modified.
+                plu.delta_hash = plu.compute_delta_hash();
             }
         }
         Ok(())
