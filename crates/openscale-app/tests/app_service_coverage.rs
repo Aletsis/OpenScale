@@ -1554,6 +1554,115 @@ async fn price_failure_that_cannot_be_queued_is_reported() {
 }
 
 #[tokio::test]
+async fn price_retry_keeps_other_changes_pending() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let edited = make_plu(1, 1, "OLD", 100);
+    let untouched = make_plu(1, 2, "SAME", 100);
+    for plu in [&edited, &untouched] {
+        app.upsert_plu(plu.clone()).await.unwrap();
+    }
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+
+    // The new description has not been sent when the price change fails and is retried.
+    app.upsert_plu(make_plu(1, 1, "NEW", 100)).await.unwrap();
+    for _ in 0..2 {
+        state
+            .lock()
+            .unwrap()
+            .change_price_outcomes
+            .push_back(Err(DriverError::Timeout));
+    }
+    app.apply_price_changes(
+        vec![price(edited.key, 150), price(untouched.key, 150)],
+        vec![scale.id],
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    let retried = app.retry_scale_pending_sync(scale.id, false).await.unwrap();
+    assert_eq!(retried.sent_plus, 2);
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 1));
+    let state = state.lock().unwrap();
+    assert_eq!(state.plus[&edited.key].description, "NEW");
+    assert_eq!(state.plus[&edited.key].price_1, MoneyCents(150));
+    assert_eq!(state.plus[&untouched.key].price_1, MoneyCents(150));
+}
+
+#[tokio::test]
+async fn direct_price_change_keeps_other_changes_pending() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let edited = make_plu(1, 1, "OLD", 100);
+    let untouched = make_plu(1, 2, "SAME", 100);
+    for plu in [&edited, &untouched] {
+        app.upsert_plu(plu.clone()).await.unwrap();
+    }
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    app.upsert_plu(make_plu(1, 1, "NEW", 100)).await.unwrap();
+
+    let items = vec![price(edited.key, 150), price(untouched.key, 150)];
+    app.apply_price_changes(items, vec![scale.id], true, None)
+        .await
+        .unwrap();
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 1));
+    assert_eq!(state.lock().unwrap().plus[&edited.key].description, "NEW");
+}
+
+#[tokio::test]
+async fn changing_all_three_prices_leaves_nothing_pending() {
+    let (app, scale, _) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+
+    let item = PriceChangeItem {
+        key: plu.key,
+        price_1: MoneyCents(150),
+        price_2: Some(MoneyCents(140)),
+        price_3: Some(MoneyCents(130)),
+    };
+    app.apply_price_changes(vec![item], vec![scale.id], true, None)
+        .await
+        .unwrap();
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (0, 1));
+}
+
+#[tokio::test]
+async fn price_retry_that_sends_the_whole_plu_leaves_nothing_pending() {
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    for outcome in [
+        DriverError::Timeout,
+        DriverError::Timeout,
+        DriverError::NotFound,
+    ] {
+        state
+            .lock()
+            .unwrap()
+            .change_price_outcomes
+            .push_back(Err(outcome));
+    }
+    app.apply_price_changes(vec![price(plu.key, 150)], vec![scale.id], true, None)
+        .await
+        .unwrap();
+    app.retry_scale_pending_sync(scale.id, false).await.unwrap();
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (0, 1));
+    assert_eq!(
+        state.lock().unwrap().plus[&plu.key].price_1,
+        MoneyCents(150)
+    );
+}
+
+#[tokio::test]
 async fn sync_continues_and_warns_when_local_state_cannot_be_saved() {
     let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
     for n in 1..=3 {

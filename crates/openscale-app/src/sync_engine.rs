@@ -999,6 +999,7 @@ impl SyncEngine {
                         continue;
                     };
 
+                    let mut sent_whole_plu = false;
                     let res = match handle
                         .change_price(plu.key, plu.price_1, Some(plu.price_2), Some(plu.price_3))
                         .await
@@ -1022,14 +1023,16 @@ impl SyncEngine {
                         Err(AppError::Driver(
                             openscale_driver::DriverError::NotFound
                             | openscale_driver::DriverError::Unsupported(_),
-                        )) => handle.upsert_plu(plu.clone()).await,
+                        )) => {
+                            sent_whole_plu = true;
+                            handle.upsert_plu(plu.clone()).await
+                        }
                         Err(err) => Err(err),
                     };
 
                     match res {
                         Ok(()) => {
-                            issues.check_recorded(
-                                &item.entity_key,
+                            let recorded = if sent_whole_plu {
                                 self.record_checksum(
                                     scale_id,
                                     plu.key,
@@ -1037,8 +1040,11 @@ impl SyncEngine {
                                     Some((plu.price_1, plu.price_2, plu.price_3)),
                                     &now,
                                 )
-                                .await,
-                            );
+                                .await
+                            } else {
+                                self.record_price_change(scale_id, &plu).await
+                            };
+                            issues.check_recorded(&item.entity_key, recorded);
                             issues.check_recorded(
                                 &item.entity_key,
                                 job_repo
@@ -1219,24 +1225,38 @@ impl SyncEngine {
         })
     }
 
-    pub async fn record_plu_checksum_if_synced(
-        &self,
-        scale_id: Uuid,
-        key: PluKey,
-        previous_hash: &str,
-        new_hash: &str,
-        synced_prices: (MoneyCents, MoneyCents, MoneyCents),
-    ) -> Result<(), AppError> {
-        let existing = self.load_checksums(scale_id).await?;
-        let now = Utc::now().to_rfc3339();
-        let next_hash = match existing.get(&key) {
-            Some(h) if h == previous_hash => new_hash,
-            Some(h) => h.as_str(),
-            None => "",
+    /// Records that a scale received only the prices of `plu`.
+    ///
+    /// The PLU counts as fully synced only if the scale already held everything else, that is, if
+    /// `plu` at the previously synced prices matches the recorded hash. Otherwise that hash stays,
+    /// so the next delta sync still sends the pending changes.
+    pub async fn record_price_change(&self, scale_id: Uuid, plu: &Plu) -> Result<(), AppError> {
+        let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
+        let hash = match repo.get_plu_checksum(scale_id, plu.key).await? {
+            Some((recorded, Some((price_1, price_2, price_3)))) => {
+                let before = Plu {
+                    price_1,
+                    price_2,
+                    price_3,
+                    ..plu.clone()
+                };
+                if before.compute_delta_hash() == recorded {
+                    plu.compute_delta_hash()
+                } else {
+                    recorded
+                }
+            }
+            Some((recorded, None)) => recorded,
+            None => String::new(),
         };
-        self.record_checksum(scale_id, key, next_hash, Some(synced_prices), &now)
-            .await?;
-        Ok(())
+        self.record_checksum(
+            scale_id,
+            plu.key,
+            &hash,
+            Some((plu.price_1, plu.price_2, plu.price_3)),
+            &Utc::now().to_rfc3339(),
+        )
+        .await
     }
 
     async fn delete_checksum(&self, scale_id: Uuid, key: PluKey) -> Result<(), AppError> {

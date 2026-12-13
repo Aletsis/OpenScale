@@ -105,6 +105,39 @@ impl ScaleSyncStateRepository {
         Ok(map)
     }
 
+    /// Returns the hash and prices last recorded for one PLU on a scale.
+    ///
+    /// The prices are `None` when any of them was never recorded.
+    pub async fn get_plu_checksum(
+        &self,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<Option<(String, Option<(MoneyCents, MoneyCents, MoneyCents)>)>, StorageError> {
+        let row = sqlx::query(
+            r#"
+            SELECT delta_hash, synced_price_1_cents, synced_price_2_cents, synced_price_3_cents
+            FROM scale_plu_checksums
+            WHERE scale_id = ? AND did = ? AND plu_number = ?
+            "#,
+        )
+        .bind(scale_id.to_string())
+        .bind(i64::from(key.did))
+        .bind(key.plu as i64)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let p1: Option<i64> = row.try_get("synced_price_1_cents")?;
+        let p2: Option<i64> = row.try_get("synced_price_2_cents")?;
+        let p3: Option<i64> = row.try_get("synced_price_3_cents")?;
+        let prices = p1
+            .zip(p2)
+            .zip(p3)
+            .map(|((a, b), c)| (MoneyCents(a), MoneyCents(b), MoneyCents(c)));
+        Ok(Some((row.try_get("delta_hash")?, prices)))
+    }
+
     /// Inserta o actualiza el estado de sincronización de un PLU en una báscula.
     pub async fn upsert_plu_checksum(
         &self,
@@ -356,5 +389,59 @@ mod tests {
 
         repo.delete_plu_checksum(scale.id, key).await.unwrap();
         assert!(repo.load_plu_checksums(scale.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    /// Comprueba la lectura de un solo checksum, con y sin precios registrados.
+    async fn get_plu_checksum_returns_hash_and_complete_prices() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let repo = ScaleSyncStateRepository::new(db.pool().clone());
+        let scale = Scale {
+            id: new_id(),
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XS Test".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            ip_address: "192.168.1.51".to_string(),
+            data_port: 3001,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        ScaleRepository::new(db.pool().clone())
+            .upsert(&scale)
+            .await
+            .unwrap();
+        let now = Utc::now().to_rfc3339();
+        let priced = PluKey::new(1, 1).unwrap();
+        let unpriced = PluKey::new(1, 2).unwrap();
+        let prices = Some((MoneyCents(100), MoneyCents(200), MoneyCents(300)));
+        repo.upsert_plu_checksum(scale.id, priced, "hash-1", prices, &now)
+            .await
+            .unwrap();
+        repo.upsert_plu_checksum(scale.id, unpriced, "hash-2", None, &now)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            repo.get_plu_checksum(scale.id, priced).await.unwrap(),
+            Some(("hash-1".to_string(), prices))
+        );
+        assert_eq!(
+            repo.get_plu_checksum(scale.id, unpriced).await.unwrap(),
+            Some(("hash-2".to_string(), None))
+        );
+        let missing = PluKey::new(1, 3).unwrap();
+        assert_eq!(
+            repo.get_plu_checksum(scale.id, missing).await.unwrap(),
+            None
+        );
     }
 }
