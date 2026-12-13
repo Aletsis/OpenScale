@@ -1967,11 +1967,38 @@ async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
 
     let remapped_key = PluKey::new(5, 100).unwrap();
     let policy = ZeroDeptPolicy::Remap { target_did: 5 };
+    // (new, modified, unchanged, deleted) announced for a policy.
+    let preview = |policy| {
+        let app = app.clone();
+        async move {
+            let p = app
+                .preview_delta_sync_with_policy(scale_id, policy)
+                .await
+                .unwrap();
+            assert!(p.zero_dept_plus.iter().all(|plu| plu.key.did == 0));
+            (
+                p.new_plus.len(),
+                p.modified_plus.len(),
+                p.unchanged_count,
+                p.deleted_keys,
+            )
+        }
+    };
+    assert_eq!(preview(policy).await, (2, 0, 0, vec![]));
+    assert_eq!(preview(ZeroDeptPolicy::Skip).await, (1, 0, 0, vec![]));
+
     let first = app
         .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
         .await
         .unwrap();
     assert_eq!((first.sent_plus, first.deleted_plus), (2, 0));
+
+    // Already delivered: nothing to send or delete. Skipping it instead would remove it.
+    assert_eq!(preview(policy).await, (0, 0, 2, vec![]));
+    assert_eq!(
+        preview(ZeroDeptPolicy::Skip).await,
+        (0, 0, 1, vec![remapped_key])
+    );
 
     let second = app
         .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
@@ -1979,6 +2006,21 @@ async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
         .unwrap();
     assert_eq!((second.sent_plus, second.deleted_plus), (0, 0));
     assert!(state.lock().unwrap().plus.contains_key(&remapped_key));
+
+    // A price change is announced as a modification of the remapped PLU, and sent once.
+    let mut changed = app
+        .get_plu(PluKey::new(0, 100).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    changed.price_1 = MoneyCents(1200);
+    app.upsert_plu(changed).await.unwrap();
+    assert_eq!(preview(policy).await, (0, 1, 1, vec![]));
+    let updated = app
+        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .await
+        .unwrap();
+    assert_eq!((updated.sent_plus, updated.deleted_plus), (1, 0));
 
     // Genuine removals must still propagate.
     app.delete_plu(PluKey::new(1, 7).unwrap()).await.unwrap();

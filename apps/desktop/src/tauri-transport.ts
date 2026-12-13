@@ -351,8 +351,11 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<SyncReport>("sync_scale", { scaleId, mode });
   }
 
-  previewDeltaSync(scaleId: string): Promise<DeltaSyncPreview> {
-    return invoke<DeltaSyncPreview>("preview_delta_sync", { scaleId });
+  previewDeltaSync(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview> {
+    return invoke<DeltaSyncPreview>("preview_delta_sync", {
+      scaleId,
+      zeroDeptPolicy: zeroDeptPolicy ?? null,
+    });
   }
 
   syncScaleWithOptions(

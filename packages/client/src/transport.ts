@@ -164,7 +164,7 @@ export interface OpenScaleTransport {
   applyScaleImport(request: ScaleImportApplyRequest): Promise<ScaleImportResult>;
   auditScalePlus?(scaleId: string): Promise<ScalePluAuditReport>;
   syncScale(scaleId: string, mode: SyncMode): Promise<SyncReport>;
-  previewDeltaSync?(scaleId: string): Promise<DeltaSyncPreview>;
+  previewDeltaSync?(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview>;
   syncScaleWithOptions?(
     scaleId: string,
     mode: SyncMode,
@@ -805,9 +805,12 @@ export class HttpWsTransport implements OpenScaleTransport {
     });
   }
 
-  previewDeltaSync(scaleId: string): Promise<DeltaSyncPreview> {
+  previewDeltaSync(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview> {
     return this.request<DeltaSyncPreview>(
-      `/api/v1/scales/${encodeURIComponent(scaleId)}/sync/preview`,
+      this.withQuery(`/api/v1/scales/${encodeURIComponent(scaleId)}/sync/preview`, {
+        zero_dept_mode: zeroDeptPolicy?.mode,
+        target_did: zeroDeptPolicy?.mode === "remap" ? zeroDeptPolicy.target_did : undefined,
+      }),
     );
   }
 

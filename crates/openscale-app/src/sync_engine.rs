@@ -39,6 +39,21 @@ pub enum ZeroDeptPolicy {
     Remap { target_did: u32 },
 }
 
+impl ZeroDeptPolicy {
+    /// Key a catalog PLU occupies on the scale, or `None` when this policy skips it.
+    ///
+    /// The sync and its preview must both use this, so the preview announces what will be sent.
+    fn scale_key(self, is_xti: bool, key: PluKey) -> Result<Option<PluKey>, AppError> {
+        if !is_xti || key.did != 0 {
+            return Ok(Some(key));
+        }
+        match self {
+            Self::Skip => Ok(None),
+            Self::Remap { target_did } => Ok(Some(PluKey::new(target_did.max(1), key.plu)?)),
+        }
+    }
+}
+
 /// Classification used to decide whether a failed sync item can be retried automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,6 +119,7 @@ pub struct DeltaSyncPreview {
     pub deleted_keys: Vec<PluKey>,
     pub unchanged_count: usize,
     /// PLUs with `DID = 0` detected when previewing sync for an XTi scale (`DID >= 1` required).
+    /// Under [`ZeroDeptPolicy::Remap`] they are also classified above, with their remapped key.
     #[serde(default)]
     pub zero_dept_plus: Vec<Plu>,
 }
@@ -290,11 +306,13 @@ impl SyncEngine {
         Ok(repo.list_scale_plu_sync_states(store_id).await?)
     }
 
-    /// Previews which PLUs are new, modified, or removed for a specific scale before sending.
+    /// Previews which PLUs are new, modified, or removed for a specific scale before sending
+    /// with the same [`ZeroDeptPolicy`].
     pub async fn preview_delta_sync(
         &self,
         store_id: Uuid,
         scale_id: Uuid,
+        zero_dept_policy: ZeroDeptPolicy,
     ) -> Result<DeltaSyncPreview, AppError> {
         let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
@@ -309,11 +327,14 @@ impl SyncEngine {
         let mut unchanged_count = 0usize;
         let mut active_keys = HashSet::with_capacity(catalog.len());
 
-        for plu in catalog {
+        for mut plu in catalog {
             if is_xti && plu.key.did == 0 {
-                zero_dept_plus.push(plu);
-                continue;
+                zero_dept_plus.push(plu.clone());
             }
+            let Some(scale_key) = zero_dept_policy.scale_key(is_xti, plu.key)? else {
+                continue;
+            };
+            plu.key = scale_key;
             active_keys.insert(plu.key);
             match existing_checksums.get(&plu.key) {
                 None => new_plus.push(plu),
@@ -406,11 +427,8 @@ impl SyncEngine {
         let job_repo = self.job_repo();
 
         // Reject an invalid remap target before the job exists and anything reaches the scale.
-        if let ZeroDeptPolicy::Remap { target_did } = zero_dept_policy
-            && is_xti
-            && let Some(plu) = catalog.iter().find(|p| p.key.did == 0)
-        {
-            PluKey::new(target_did.max(1), plu.key.plu)?;
+        if let Some(plu) = catalog.iter().find(|p| p.key.did == 0) {
+            zero_dept_policy.scale_key(is_xti, plu.key)?;
         }
 
         let job_id = new_id();
@@ -454,8 +472,8 @@ impl SyncEngine {
             let mut outgoing = plu.clone();
 
             if is_xti && outgoing.key.did == 0 {
-                match zero_dept_policy {
-                    ZeroDeptPolicy::Skip => {
+                match zero_dept_policy.scale_key(is_xti, outgoing.key)? {
+                    None => {
                         skipped_zero_dept += 1;
                         warnings.push(format!(
                             "PLU 0:{} ({}) omitido en XTi: DID=0 no soportado (requiere DID >= 1)",
@@ -463,9 +481,8 @@ impl SyncEngine {
                         ));
                         continue;
                     }
-                    ZeroDeptPolicy::Remap { target_did } => {
-                        let safe_did = target_did.max(1);
-                        let remapped_key = PluKey::new(safe_did, outgoing.key.plu)?;
+                    Some(remapped_key) => {
+                        let safe_did = remapped_key.did;
                         // Warn about collisions but preserve the explicitly requested remap;
                         // operators can inspect the resulting warning in the sync report.
                         if catalog_keys.contains(&remapped_key) {
