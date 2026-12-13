@@ -689,6 +689,64 @@ async fn xti_driver_fase1_control_and_configs_against_mock_tcp() {
 }
 
 #[tokio::test]
+async fn configuration_read_as_json_can_be_written_back() {
+    let port = spawn_mock_xti_server().await;
+    let mut cfg = XtiDriverConfig::new("127.0.0.1", new_id());
+    cfg.port = port;
+    let mut driver = XtiDriver::new(cfg);
+    driver.connect().await.unwrap();
+
+    let machine = driver.read_machine_config_json(None).await.unwrap();
+    let network = driver.read_network_config_json().await.unwrap();
+    let printers = driver.list_local_printers_json().await.unwrap();
+
+    // Flat patches, as sent by the settings screens, change every record.
+    let patch = serde_json::json!({ "BIDLD": "7" });
+    driver.write_machine_config_json(None, patch).await.unwrap();
+    let patch = serde_json::json!({ "XM.GENERAL.SPEAKER_VOLUME": "3" });
+    driver.write_network_config_json(patch).await.unwrap();
+    let patch = serde_json::json!({ "LTYCSM": "1" });
+    driver.write_local_printer_json(1, patch).await.unwrap();
+    assert_ne!(
+        driver.read_machine_config_json(None).await.unwrap(),
+        machine
+    );
+    let mut changed = driver.read_network_config_json().await.unwrap();
+    assert_ne!(changed, network);
+    assert_ne!(driver.list_local_printers_json().await.unwrap(), printers);
+
+    driver
+        .write_machine_config_json(None, machine.clone())
+        .await
+        .unwrap();
+    driver
+        .write_network_config_json(network.clone())
+        .await
+        .unwrap();
+    driver
+        .write_local_printer_json(1, printers[0].clone())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        driver.read_machine_config_json(None).await.unwrap(),
+        machine
+    );
+    changed = driver.read_network_config_json().await.unwrap();
+    for (field, value) in network["fields"].as_object().unwrap() {
+        assert_eq!(&changed["fields"][field], value, "{field}");
+    }
+    assert_eq!(driver.list_local_printers_json().await.unwrap(), printers);
+
+    let invalid = serde_json::json!({ "fields": { "BIDLD": 7 } });
+    let err = driver
+        .write_machine_config_json(None, invalid)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("machine params"), "{err}");
+}
+
+#[tokio::test]
 async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
     use crate::master_tables::{XtiBarcodeDefinition, XtiLabelDefinition};
 

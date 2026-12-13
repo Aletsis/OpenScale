@@ -27,6 +27,22 @@ use crate::sales::{
 
 use super::XtiDriver;
 
+/// Reads the fields to write from a flat `{field: value}` patch, or from a whole record as the
+/// `read_*_json` methods return it (`{"fields": {field: value}}`), which is what backups hold.
+fn config_patch_from_json(
+    mut payload: serde_json::Value,
+    what: &str,
+) -> Result<BTreeMap<String, String>, DriverError> {
+    let fields = match payload.get_mut("fields") {
+        Some(fields) if fields.is_object() => fields.take(),
+        _ => payload,
+    };
+    serde_json::from_value(fields).map_err(|e| DriverError::Protocol {
+        code: None,
+        message: format!("invalid {what}: {e}"),
+    })
+}
+
 #[async_trait]
 impl ScaleDriver for XtiDriver {
     fn capabilities(&self) -> DriverCapabilities {
@@ -511,11 +527,7 @@ impl ScaleDriver for XtiDriver {
         machine_id: Option<&str>,
         payload: serde_json::Value,
     ) -> Result<serde_json::Value, DriverError> {
-        let patch: BTreeMap<String, String> =
-            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
-                code: None,
-                message: format!("invalid XTi machine params patch: {e}"),
-            })?;
+        let patch = config_patch_from_json(payload, "XTi machine params patch")?;
         let updated = Self::write_machine_params(self, machine_id, &patch).await?;
         serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
             code: None,
@@ -535,11 +547,7 @@ impl ScaleDriver for XtiDriver {
         &mut self,
         payload: serde_json::Value,
     ) -> Result<serde_json::Value, DriverError> {
-        let patch: BTreeMap<String, String> =
-            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
-                code: None,
-                message: format!("invalid XTi network params patch: {e}"),
-            })?;
+        let patch = config_patch_from_json(payload, "XTi network params patch")?;
         let updated = Self::write_network_params(self, &patch).await?;
         serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
             code: None,
@@ -560,11 +568,7 @@ impl ScaleDriver for XtiDriver {
         printer_id: u32,
         payload: serde_json::Value,
     ) -> Result<serde_json::Value, DriverError> {
-        let patch: BTreeMap<String, String> =
-            serde_json::from_value(payload).map_err(|e| DriverError::Protocol {
-                code: None,
-                message: format!("invalid XTi local printer patch: {e}"),
-            })?;
+        let patch = config_patch_from_json(payload, "XTi local printer patch")?;
         let updated = Self::write_local_printer(self, printer_id, &patch).await?;
         serde_json::to_value(updated).map_err(|e| DriverError::Protocol {
             code: None,

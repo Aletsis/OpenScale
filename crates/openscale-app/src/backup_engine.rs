@@ -1759,15 +1759,12 @@ impl OpenScaleApp {
                     let mut failed = 0usize;
                     let mut last_err = None;
                     for item in arr {
-                        let Some(printer_id) = item
-                            .get("id")
-                            .or_else(|| item.get("printer_id"))
-                            .and_then(|v| v.as_u64())
-                            .and_then(|v| u32::try_from(v).ok())
-                        else {
+                        attempted += 1;
+                        let Some(printer_id) = local_printer_id(item) else {
+                            failed += 1;
+                            last_err = Some("local printer without a valid PID".to_string());
                             continue;
                         };
-                        attempted += 1;
                         match handle
                             .write_local_printer_json(printer_id, item.clone())
                             .await
@@ -2002,6 +1999,17 @@ fn single_section_result(section: &str, res: Result<(), AppError>) -> ScaleResto
     }
 }
 
+/// Reads the printer ID (`PID`) of a local printer record as the XTi driver serializes it.
+fn local_printer_id(printer: &serde_json::Value) -> Option<u32> {
+    printer
+        .get("fields")?
+        .get("PID")?
+        .as_str()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn skipped_section(section: &str) -> ScaleRestoreSectionResult {
     ScaleRestoreSectionResult {
         section: section.to_string(),
@@ -2055,6 +2063,15 @@ mod tests {
         };
         plu.delta_hash = plu.compute_delta_hash();
         plu
+    }
+
+    #[test]
+    fn local_printer_id_is_read_from_the_backed_up_record() {
+        let id = |pid: serde_json::Value| local_printer_id(&json!({ "fields": { "PID": pid } }));
+        assert_eq!(id(json!("3")), Some(3));
+        assert_eq!(id(json!(" 12 ")), Some(12));
+        assert_eq!(id(json!("")), None);
+        assert_eq!(local_printer_id(&json!({ "fields": {} })), None);
     }
 
     #[tokio::test]
