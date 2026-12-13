@@ -85,12 +85,15 @@ pub async fn sync_scale(
 pub async fn preview_delta_sync(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
+    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<DeltaSyncPreview, String> {
+    let policy = zero_dept_policy.unwrap_or_default();
+    let ctx = format!("scale_id={scale_id} policy={policy:?}");
     state
         .app
-        .preview_delta_sync(scale_id)
+        .preview_delta_sync_with_policy(scale_id, policy)
         .await
-        .map_err(|e| log_cmd_err("preview_delta_sync", &format!("scale_id={scale_id}"), e))
+        .map_err(|e| log_cmd_err("preview_delta_sync", &ctx, e))
 }
 
 #[tauri::command]

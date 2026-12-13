@@ -40,8 +40,20 @@ impl OpenScaleApp {
 
     /// Returns the pending PLU changes without writing to the target scale.
     pub async fn preview_delta_sync(&self, scale_id: Uuid) -> Result<DeltaSyncPreview, AppError> {
+        self.preview_delta_sync_with_policy(scale_id, ZeroDeptPolicy::Skip)
+            .await
+    }
+
+    /// Returns the pending PLU changes a sync with the same [`ZeroDeptPolicy`] would make.
+    pub async fn preview_delta_sync_with_policy(
+        &self,
+        scale_id: Uuid,
+        zero_dept_policy: ZeroDeptPolicy,
+    ) -> Result<DeltaSyncPreview, AppError> {
         self.authorize(Permission::ViewScales)?;
-        self.sync.preview_delta_sync(self.store_id, scale_id).await
+        self.sync
+            .preview_delta_sync(self.store_id, scale_id, zero_dept_policy)
+            .await
     }
 
     /// Synchronizes one scale with the default safe policy for zero-department PLUs.

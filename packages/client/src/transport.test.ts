@@ -894,6 +894,12 @@ describe("HttpWsTransport", () => {
       expect.any(Object),
     );
 
+    await transport.previewDeltaSync("sc-1", { mode: "remap", target_did: 5 });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "http://localhost:8080/api/v1/scales/sc-1/sync/preview?zero_dept_mode=remap&target_did=5",
+      expect.any(Object),
+    );
+
     await transport.syncScaleWithOptions("sc-1", "full", true, { mode: "skip" });
     expect(fetchMock).toHaveBeenLastCalledWith(
       "http://localhost:8080/api/v1/scales/sc-1/sync",
