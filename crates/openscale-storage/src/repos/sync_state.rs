@@ -167,6 +167,48 @@ impl ScaleSyncStateRepository {
         Ok(())
     }
 
+    /// Marks what a scale holds for one PLU as unknown, so the next delta sync sends it again.
+    ///
+    /// The row is kept because the PLU may still be on the scale and need a later delete.
+    pub async fn invalidate_plu_checksum(
+        &self,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            r#"
+            UPDATE scale_plu_checksums
+            SET delta_hash = '',
+                synced_price_1_cents = NULL,
+                synced_price_2_cents = NULL,
+                synced_price_3_cents = NULL
+            WHERE scale_id = ? AND did = ? AND plu_number = ?
+            "#,
+        )
+        .bind(scale_id.to_string())
+        .bind(i64::from(key.did))
+        .bind(key.plu as i64)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Same as [`Self::invalidate_plu_checksum`], for every PLU of every scale.
+    pub async fn invalidate_all_plu_checksums(&self) -> Result<(), StorageError> {
+        sqlx::query(
+            r#"
+            UPDATE scale_plu_checksums
+            SET delta_hash = '',
+                synced_price_1_cents = NULL,
+                synced_price_2_cents = NULL,
+                synced_price_3_cents = NULL
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Elimina el estado de sincronización de un PLU específico.
     pub async fn delete_plu_checksum(
         &self,
@@ -193,6 +235,67 @@ mod tests {
     use super::*;
     use crate::pool::{DEFAULT_LOCAL_STORE_ID, Database};
     use crate::repos::ScaleRepository;
+
+    #[tokio::test]
+    /// Comprueba que invalidar conserva la fila pero olvida el hash y los precios.
+    async fn invalidated_checksums_keep_the_row_without_hash_or_prices() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let repo = ScaleSyncStateRepository::new(db.pool().clone());
+        let scale = Scale {
+            id: new_id(),
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XS Test".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            ip_address: "192.168.1.51".to_string(),
+            data_port: 3001,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        ScaleRepository::new(db.pool().clone())
+            .upsert(&scale)
+            .await
+            .unwrap();
+        let now = Utc::now().to_rfc3339();
+        let keys = [1, 2, 3].map(|plu| PluKey::new(1, plu).unwrap());
+        for key in keys {
+            let prices = Some((MoneyCents(1), MoneyCents(2), MoneyCents(3)));
+            repo.upsert_plu_checksum(scale.id, key, "hash", prices, &now)
+                .await
+                .unwrap();
+        }
+        // For each PLU in order: whether its state is still known.
+        let known = async || -> Vec<bool> {
+            repo.list_scale_plu_sync_states(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|s| {
+                    let prices = [s.synced_price_1, s.synced_price_2, s.synced_price_3];
+                    let known = s.delta_hash == "hash";
+                    assert!(known || s.delta_hash.is_empty());
+                    assert!(prices.iter().all(|p| p.is_some() == known));
+                    known
+                })
+                .collect()
+        };
+
+        repo.invalidate_plu_checksum(scale.id, keys[1])
+            .await
+            .unwrap();
+        assert_eq!(known().await, [true, false, true]);
+
+        repo.invalidate_all_plu_checksums().await.unwrap();
+        assert_eq!(known().await, [false, false, false]);
+    }
 
     #[tokio::test]
     /// Comprueba creación, actualización y eliminación de checksum con coalescencia de precios.
