@@ -21,6 +21,18 @@ By contributing to OpenScale, you agree that your contributions will be licensed
    pnpm build
    ```
 
+## Publishing a Release
+
+Merging to `main` only runs the checks. To publish, open **Actions > CI / CD > Run workflow** and run it on `main`, or use:
+
+```bash
+gh workflow run ci.yml --ref main
+```
+
+Once every check in that workflow passes, it publishes one version with everything merged since the last tag. The version number comes from the commit subjects: `feat:` raises the minor version, a breaking change (`!` or `BREAKING CHANGE:`) the major one, and anything else the patch.
+
+Do not merge to `main` while a release is running: the workflow pushes the version commit to `main` and fails if the branch has moved. If that happens, run it again.
+
 ## Testing Against Physical Scales (Opt-in)
 
 Unit tests must remain 100% deterministic and run without physical hardware.
