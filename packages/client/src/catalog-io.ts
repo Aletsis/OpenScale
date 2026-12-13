@@ -31,44 +31,84 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-function parseCsvLine(line: string): string[] {
-  const cells: string[] = [];
+/**
+ * Splits a CSV document into rows of trimmed cells. Line breaks inside quoted cells belong to the
+ * cell. A quote only opens a quoted cell at its start, so `5" PIPE` stays a literal.
+ *
+ * @throws if a quoted cell is never closed, since it would otherwise swallow the remaining rows.
+ */
+function parseCsvRows(csv: string): string[][] {
+  const rows: string[][] = [];
+  let cells: string[] = [];
   let current = "";
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  const endRow = () => {
+    cells.push(current.trim());
+    current = "";
+    if (cells.some((cell) => cell.length > 0)) {
+      rows.push(cells);
+    }
+    cells = [];
+  };
+
+  for (let i = 0; i < csv.length; i++) {
+    const ch = csv[i];
     if (inQuotes) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
+      if (ch !== '"') {
         current += ch;
+      } else if (csv[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = false;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && current.trim() === "") {
+      current = "";
       inQuotes = true;
     } else if (ch === ",") {
       cells.push(current.trim());
       current = "";
+    } else if (ch === "\n" || ch === "\r") {
+      endRow();
     } else {
       current += ch;
     }
   }
-  cells.push(current.trim());
-  return cells;
+  if (inQuotes) {
+    throw new Error("Invalid CSV: a quoted cell is never closed");
+  }
+  endRow();
+  return rows;
+}
+
+/**
+ * Rewrites a price with `.` as its only separator. With both separators present the last one is the
+ * decimal mark. A lone comma is a thousands separator only in well-formed groups (`1,234`), and the
+ * decimal mark otherwise (`45,50`).
+ */
+function normalizeDecimalSeparator(value: string): string {
+  const lastComma = value.lastIndexOf(",");
+  const lastDot = value.lastIndexOf(".");
+  if (lastComma !== -1 && lastDot !== -1) {
+    return lastComma > lastDot
+      ? value.replace(/\./g, "").replace(",", ".")
+      : value.replace(/,/g, "");
+  }
+  if (/^-?[1-9]\d{0,2}(,\d{3})+$/.test(value)) {
+    return value.replace(/,/g, "");
+  }
+  if (/^-?[1-9]\d{0,2}(\.\d{3}){2,}$/.test(value)) {
+    return value.replace(/\./g, "");
+  }
+  return value.replace(",", ".");
 }
 
 function parsePriceToCents(raw: string | number | undefined): number {
   if (typeof raw === "number") {
     return Number.isFinite(raw) ? Math.max(0, Math.round(raw * 100)) : 0;
   }
-  const cleaned = String(raw ?? "")
-    .replace(/[$,\s]/g, "")
-    .trim();
+  const cleaned = normalizeDecimalSeparator(String(raw ?? "").replace(/[$\s]/g, ""));
   if (!cleaned) {
     return 0;
   }
@@ -155,19 +195,11 @@ export function serializePlusToCsv(plus: Plu[]): string {
  * Parses an RFC-4180 CSV string into domain `Plu` objects.
  */
 export function parsePlusFromCsv(csv: string, storeId: string): Plu[] {
-  const rawLines = csv
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  if (rawLines.length < 2) {
-    return [];
-  }
-
-  const headers = parseCsvLine(rawLines[0] ?? "").map((h) => h.toLowerCase());
+  const [headerRow, ...rows] = parseCsvRows(csv);
+  const headers = (headerRow ?? []).map((h) => h.toLowerCase());
   const results: Plu[] = [];
 
-  for (let i = 1; i < rawLines.length; i++) {
-    const values = parseCsvLine(rawLines[i] ?? "");
+  for (const values of rows) {
     const record: Record<string, string> = {};
     for (let j = 0; j < headers.length; j++) {
       const key = headers[j];

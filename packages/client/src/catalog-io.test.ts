@@ -82,6 +82,52 @@ describe("catalog-io (CSV, XLSX, bulk price)", () => {
     expect(parsed[1]?.tare_grams).toBeNull();
   });
 
+  it.each([
+    ["45.50", 4550],
+    ["45,50", 4550],
+    ["45,5", 4550],
+    ["0,500", 50],
+    ["$45.50", 4550],
+    ["1,234", 123400],
+    ["1,234.50", 123450],
+    ["1.234,50", 123450],
+    ["1,234,567.89", 123456789],
+    ["1.234.567,89", 123456789],
+    ["1.234.567", 123456700],
+    ["45", 4500],
+    ["", 0],
+    ["-3,50", 0],
+  ])("parses the price %s as %i cents", (raw, cents) => {
+    const csv = `did,plu,description,price_1\n1,100,POLLO,"${raw}"`;
+    expect(parsePlusFromCsv(csv, STORE_ID)[0]?.price_1).toBe(cents);
+  });
+
+  it("keeps line breaks inside quoted cells", () => {
+    const original = [
+      makeSamplePlu({ description: "POLLO\nENTERO" }),
+      makeSamplePlu({ key: { did: 1, plu: 101 }, description: "RES" }),
+    ];
+    const parsed = parsePlusFromCsv(serializePlusToCsv(original), STORE_ID);
+
+    expect(parsed.map((p) => [p.key.plu, p.description, p.price_1])).toEqual([
+      [100, "POLLO\nENTERO", 7000],
+      [101, "RES", 7000],
+    ]);
+  });
+
+  it("accepts CRLF, blank lines and a quote inside an unquoted cell", () => {
+    const csv = 'did,plu,description,price_1\r\n\r\n1,100,TUBO 5" PVC,12.30\r\n';
+    const parsed = parsePlusFromCsv(csv, STORE_ID);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.description).toBe('TUBO 5" PVC');
+    expect(parsed[0]?.price_1).toBe(1230);
+  });
+
+  it("rejects a CSV whose quoted cell is never closed", () => {
+    const csv = 'did,plu,description,price_1\n1,100,"POLLO,12.30\n1,101,RES,9.00';
+    expect(() => parsePlusFromCsv(csv, STORE_ID)).toThrow(/never closed/);
+  });
+
   it("ignores invalid rows and empty CSV inputs", () => {
     expect(parsePlusFromCsv("", STORE_ID)).toEqual([]);
     expect(parsePlusFromCsv("did,plu,description\n1,0,BAD\n-1,5,BAD2", STORE_ID)).toEqual([]);
