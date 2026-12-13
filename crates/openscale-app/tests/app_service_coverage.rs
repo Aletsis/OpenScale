@@ -1468,6 +1468,27 @@ async fn direct_price_change_keeps_other_changes_pending() {
 }
 
 #[tokio::test]
+async fn changing_all_three_prices_leaves_nothing_pending() {
+    let (app, scale, _) = app_with_scale(FlexDriverState::default()).await;
+    let plu = make_plu(1, 1, "A", 100);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+
+    let item = PriceChangeItem {
+        key: plu.key,
+        price_1: MoneyCents(150),
+        price_2: Some(MoneyCents(140)),
+        price_3: Some(MoneyCents(130)),
+    };
+    app.apply_price_changes(vec![item], vec![scale.id], true, None)
+        .await
+        .unwrap();
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (0, 1));
+}
+
+#[tokio::test]
 async fn price_retry_that_sends_the_whole_plu_leaves_nothing_pending() {
     let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
     let plu = make_plu(1, 1, "A", 100);
