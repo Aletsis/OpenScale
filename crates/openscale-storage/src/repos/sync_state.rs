@@ -105,6 +105,39 @@ impl ScaleSyncStateRepository {
         Ok(map)
     }
 
+    /// Returns the hash and prices last recorded for one PLU on a scale.
+    ///
+    /// The prices are `None` when any of them was never recorded.
+    pub async fn get_plu_checksum(
+        &self,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<Option<(String, Option<(MoneyCents, MoneyCents, MoneyCents)>)>, StorageError> {
+        let row = sqlx::query(
+            r#"
+            SELECT delta_hash, synced_price_1_cents, synced_price_2_cents, synced_price_3_cents
+            FROM scale_plu_checksums
+            WHERE scale_id = ? AND did = ? AND plu_number = ?
+            "#,
+        )
+        .bind(scale_id.to_string())
+        .bind(i64::from(key.did))
+        .bind(key.plu as i64)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let p1: Option<i64> = row.try_get("synced_price_1_cents")?;
+        let p2: Option<i64> = row.try_get("synced_price_2_cents")?;
+        let p3: Option<i64> = row.try_get("synced_price_3_cents")?;
+        let prices = p1
+            .zip(p2)
+            .zip(p3)
+            .map(|((a, b), c)| (MoneyCents(a), MoneyCents(b), MoneyCents(c)));
+        Ok(Some((row.try_get("delta_hash")?, prices)))
+    }
+
     /// Inserta o actualiza el estado de sincronización de un PLU en una báscula.
     pub async fn upsert_plu_checksum(
         &self,

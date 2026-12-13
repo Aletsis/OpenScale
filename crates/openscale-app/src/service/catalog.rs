@@ -83,7 +83,7 @@ impl OpenScaleApp {
         let plu_repo = self.plu_repo();
         let branch_repo = self.branch_repo();
         let now = Utc::now();
-        let mut updated_records: Vec<(Plu, String)> = Vec::new();
+        let mut updated_records: Vec<Plu> = Vec::new();
         let mut branch_overrides: Vec<BranchPluPrice> = Vec::new();
         let mut global_plus: HashMap<PluKey, Plu> = HashMap::new();
         let mut audits: Vec<(&str, String, serde_json::Value)> = Vec::new();
@@ -114,9 +114,7 @@ impl OpenScaleApp {
                     prev_effective.price_1 = ov.price_1;
                     prev_effective.price_2 = ov.price_2;
                     prev_effective.price_3 = ov.price_3;
-                    prev_effective.delta_hash = prev_effective.compute_delta_hash();
                 }
-                let prev_hash = prev_effective.delta_hash.clone();
                 let prev_p1 = prev_effective.price_1.0;
 
                 let new_p1 = item.price_1;
@@ -150,9 +148,8 @@ impl OpenScaleApp {
                     }),
                 ));
 
-                updated_records.push((plu, prev_hash));
+                updated_records.push(plu);
             } else {
-                let prev_hash = plu.delta_hash.clone();
                 let prev_p1 = plu.price_1.0;
 
                 plu.price_1 = item.price_1;
@@ -179,7 +176,7 @@ impl OpenScaleApp {
                     }),
                 ));
 
-                updated_records.push((plu, prev_hash));
+                updated_records.push(plu);
             }
         }
 
@@ -259,7 +256,7 @@ impl OpenScaleApp {
                             let err_msg = err.to_string();
                             let (error_kind, retryable) = classify_sync_error(&err);
                             let mut failures = Vec::new();
-                            for (plu, _) in records.iter() {
+                            for plu in records.iter() {
                                 if !effective_map.contains_key(&plu.key) {
                                     continue;
                                 }
@@ -318,7 +315,7 @@ impl OpenScaleApp {
                     let mut failures = Vec::new();
                     let mut scale_unreachable_reason: Option<String> = None;
 
-                    for (plu, prev_hash) in records.iter() {
+                    for plu in records.iter() {
                         let Some(eff_plu) = effective_map.get(&plu.key) else {
                             continue;
                         };
@@ -383,13 +380,7 @@ impl OpenScaleApp {
 
                         match res {
                             Ok(()) => {
-                                issues.check_recorded(&entity_key, app.sync.record_plu_checksum_if_synced(
-                                        scale_id,
-                                        eff_plu.key,
-                                        prev_hash,
-                                        &eff_plu.delta_hash,
-                                        (eff_plu.price_1, eff_plu.price_2, eff_plu.price_3),
-                                    ).await);
+                                issues.check_recorded(&entity_key, app.sync.record_price_change(scale_id, eff_plu).await);
                                 issues.check_recorded(&entity_key, job_repo
                                     .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
                                     .await);
