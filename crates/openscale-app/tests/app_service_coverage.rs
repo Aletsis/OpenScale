@@ -28,6 +28,7 @@ struct FlexDriverState {
     default_bid: Option<u16>,
     ping_outcomes: VecDeque<Result<(), DriverError>>,
     connect_outcomes: VecDeque<Result<(), DriverError>>,
+    upsert_plu_outcomes: VecDeque<Result<(), DriverError>>,
     upsert_barcode_outcomes: VecDeque<Result<(), DriverError>>,
     set_default_bid_outcomes: VecDeque<Result<(), DriverError>>,
     upsert_operator_outcomes: VecDeque<Result<(), DriverError>>,
@@ -112,6 +113,9 @@ impl ScaleDriver for FlexMockDriver {
     }
 
     async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), DriverError> {
+        if let Some(outcome) = self.state.lock().unwrap().upsert_plu_outcomes.pop_front() {
+            outcome?;
+        }
         self.state.lock().unwrap().plus.insert(plu.key, plu.clone());
         Ok(())
     }
@@ -1356,6 +1360,93 @@ async fn repeated_plu_in_a_price_batch_keeps_the_earlier_secondary_price() {
         .unwrap();
     let saved = app.get_plu(plu.key).await.unwrap().unwrap();
     assert_eq!((saved.price_1.0, saved.price_2.0), (120, 90));
+}
+
+/// Registers an XTi scale next to a catalog whose only PLU uses tare 3, of 20 g.
+async fn xti_with_tared_plu() -> (OpenScaleApp, Scale, Arc<Mutex<FlexDriverState>>, PluKey) {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let scale = make_scale("TARE", "10.0.9.3", ScaleFamily::AveryBerkelXti, None);
+    app.scale_repo().upsert(&scale).await.unwrap();
+    let state = Arc::new(Mutex::new(FlexDriverState::default()));
+    app.scales
+        .register_driver(scale.id, Box::new(FlexMockDriver::new(Arc::clone(&state))))
+        .await;
+    app.upsert_tare(make_tare(3, 20)).await.unwrap();
+    let mut plu = make_plu(1, 1, "A", 100);
+    plu.tare_id = Some(3);
+    let key = plu.key;
+    app.upsert_plu(plu).await.unwrap();
+    (app, scale, state, key)
+}
+
+fn make_tare(cid: u16, weight_grams: u32) -> Tare {
+    Tare {
+        id: new_id(),
+        cid,
+        name: "ENVASE".to_string(),
+        weight_grams,
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    }
+}
+
+#[tokio::test]
+async fn retries_send_the_tare_weight_to_xti_scales() {
+    let (app, scale, state, key) = xti_with_tared_plu().await;
+
+    // A full PLU that could not be sent.
+    state
+        .lock()
+        .unwrap()
+        .upsert_plu_outcomes
+        .extend([Err(DriverError::Timeout), Err(DriverError::Timeout)]);
+    let failed = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!(failed.failed_plus, 1);
+    let retried = app.retry_scale_pending_sync(scale.id, false).await.unwrap();
+    assert_eq!(retried.sent_plus, 1);
+    assert_eq!(state.lock().unwrap().plus[&key].tare_grams, Some(20));
+
+    // A price change that falls back to sending the whole PLU.
+    state.lock().unwrap().plus.clear();
+    state.lock().unwrap().change_price_outcomes.extend([
+        Err(DriverError::Timeout),
+        Err(DriverError::Timeout),
+        Err(DriverError::NotFound),
+    ]);
+    app.apply_price_changes(vec![price(key, 150)], vec![scale.id], true, None)
+        .await
+        .unwrap();
+    let retried = app.retry_scale_pending_sync(scale.id, false).await.unwrap();
+    assert_eq!(retried.sent_plus, 1);
+    let sent = state.lock().unwrap().plus[&key].clone();
+    assert_eq!((sent.tare_grams, sent.price_1), (Some(20), MoneyCents(150)));
+}
+
+#[tokio::test]
+async fn only_xti_plus_carry_the_tare_weight() {
+    let (app, xti, _, key) = xti_with_tared_plu().await;
+    let xs = make_scale("XS", "10.0.9.4", ScaleFamily::AveryBerkelXs, None);
+    app.scale_repo().upsert(&xs).await.unwrap();
+
+    for (scale, grams) in [(&xti, Some(20)), (&xs, None)] {
+        let plus = app
+            .sync
+            .effective_catalog_for_scale(app.store_id, scale.id)
+            .await
+            .unwrap();
+        assert_eq!(plus[0].tare_grams, grams);
+    }
+
+    // A weight set on the PLU itself wins over the tare table.
+    let mut plu = app.get_plu(key).await.unwrap().unwrap();
+    plu.tare_grams = Some(7);
+    app.upsert_plu(plu).await.unwrap();
+    let plu = app
+        .sync
+        .effective_plu_for_scale(app.store_id, xti.id, key)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(plu.tare_grams, Some(7));
 }
 
 #[tokio::test]

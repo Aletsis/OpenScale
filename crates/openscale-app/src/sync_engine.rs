@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use chrono::Utc;
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, ScaleFamily, ScalePluSyncState,
+    BranchCatalogMode, BranchPluPrice, MoneyCents, Plu, PluKey, Scale, ScaleFamily,
+    ScalePluSyncState,
 };
 use openscale_storage::Database;
 use openscale_storage::repos::{
@@ -202,20 +203,50 @@ impl SyncEngine {
         Ok(imported)
     }
 
-    /// Resolves the effective PLU catalog for a scale, applying its branch's `catalog_mode`
-    /// and any per-branch price overrides from `branch_plu_prices` (recomputing `delta_hash`).
+    /// Fills in the weight of each PLU's tare when the scale is an XTi.
+    ///
+    /// XTi PLUs carry the tare weight itself (`CTV`), not a reference to the tare table.
+    async fn resolve_tares_for_scale(
+        &self,
+        scale: &Scale,
+        plus: &mut [Plu],
+    ) -> Result<(), AppError> {
+        if scale.family != ScaleFamily::AveryBerkelXti {
+            return Ok(());
+        }
+        let tare_weights: HashMap<u16, u32> = MasterTablesRepository::new(self.db.pool().clone())
+            .list_tares(scale.meta.store_id)
+            .await?
+            .into_iter()
+            .map(|t| (t.cid, t.weight_grams))
+            .collect();
+        for plu in plus {
+            if plu.tare_grams.is_none()
+                && let Some(cid) = plu.tare_id
+                && let Some(&grams) = tare_weights.get(&cid)
+            {
+                plu.tare_grams = Some(grams);
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves the effective PLU catalog for a scale, applying its branch's `catalog_mode`,
+    /// any per-branch price overrides from `branch_plu_prices` (recomputing `delta_hash`), and
+    /// the tare weights that XTi scales need.
     pub async fn effective_catalog_for_scale(
         &self,
         store_id: Uuid,
         scale_id: Uuid,
     ) -> Result<Vec<Plu>, AppError> {
         let plu_repo = PluRepository::new(self.db.pool().clone());
-        let all_plus = plu_repo.list_active(store_id).await?;
+        let mut all_plus = plu_repo.list_active(store_id).await?;
 
         let scale_repo = ScaleRepository::new(self.db.pool().clone());
         let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await? else {
             return Ok(all_plus);
         };
+        self.resolve_tares_for_scale(&scale, &mut all_plus).await?;
         let Some(branch_id) = scale.branch_id else {
             return Ok(all_plus);
         };
@@ -264,7 +295,7 @@ impl SyncEngine {
             .collect())
     }
 
-    /// Resolves a single PLU with the scale's branch price override applied (if any).
+    /// Resolves a single PLU as [`Self::effective_catalog_for_scale`] would send it to the scale.
     pub async fn effective_plu_for_scale(
         &self,
         store_id: Uuid,
@@ -277,9 +308,12 @@ impl SyncEngine {
         };
 
         let scale_repo = ScaleRepository::new(self.db.pool().clone());
-        if let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await?
-            && let Some(branch_id) = scale.branch_id
-        {
+        let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await? else {
+            return Ok(Some(plu));
+        };
+        self.resolve_tares_for_scale(&scale, std::slice::from_mut(&mut plu))
+            .await?;
+        if let Some(branch_id) = scale.branch_id {
             let branch_repo = BranchRepository::new(self.db.pool().clone());
             if let Some(ov) = branch_repo
                 .list_plu_prices(branch_id)
@@ -398,7 +432,7 @@ impl SyncEngine {
     }
 
     /// Synchronizes PLUs with explicit [`ZeroDeptPolicy`] for XTi scales (`DID >= 1` requirement)
-    /// and automatic in-flight `tare_id -> tare_grams` resolution for XTi (`CTV`).
+    /// and the tare weights resolved by [`Self::effective_catalog_for_scale`].
     pub async fn sync_to_scale_with_policy(
         &self,
         store_id: Uuid,
@@ -412,16 +446,6 @@ impl SyncEngine {
             .get_by_id(store_id, scale_id)
             .await?
             .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
-        let tare_weights: HashMap<u16, u32> = if is_xti {
-            MasterTablesRepository::new(self.db.pool().clone())
-                .list_tares(store_id)
-                .await?
-                .into_iter()
-                .map(|t| (t.cid, t.weight_grams))
-                .collect()
-        } else {
-            HashMap::new()
-        };
         let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
         let job_repo = self.job_repo();
@@ -501,14 +525,6 @@ impl SyncEngine {
                         remapped_zero_dept += 1;
                     }
                 }
-            }
-
-            if is_xti
-                && outgoing.tare_grams.is_none()
-                && let Some(cid) = outgoing.tare_id
-                && let Some(&grams) = tare_weights.get(&cid)
-            {
-                outgoing.tare_grams = Some(grams);
             }
 
             let needs_send = match mode {
