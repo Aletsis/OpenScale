@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use openscale_app::{OpenScaleApp, PriceChangeItem, ScaleImportApplyRequest, SyncMode};
+use openscale_app::{
+    BackupTrigger, DatabaseBackupSelection, OpenScaleApp, PriceChangeItem, ScaleBackupSelection,
+    ScaleImportApplyRequest, SyncMode,
+};
 use openscale_domain::types::new_id;
 use openscale_domain::{
     BarcodeFormat, Branch, BranchCatalogMode, BranchOperator, Department, DeptTotals, GrandTotals,
@@ -13,7 +16,7 @@ use openscale_domain::{
 };
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use openscale_storage::repos::ScaleConfigProfile;
-use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
+use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database, StorageConfig};
 
 #[derive(Default)]
 struct FlexDriverState {
@@ -28,6 +31,7 @@ struct FlexDriverState {
     default_bid: Option<u16>,
     ping_outcomes: VecDeque<Result<(), DriverError>>,
     connect_outcomes: VecDeque<Result<(), DriverError>>,
+    upsert_plu_outcomes: VecDeque<Result<(), DriverError>>,
     upsert_barcode_outcomes: VecDeque<Result<(), DriverError>>,
     set_default_bid_outcomes: VecDeque<Result<(), DriverError>>,
     upsert_operator_outcomes: VecDeque<Result<(), DriverError>>,
@@ -112,6 +116,9 @@ impl ScaleDriver for FlexMockDriver {
     }
 
     async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), DriverError> {
+        if let Some(outcome) = self.state.lock().unwrap().upsert_plu_outcomes.pop_front() {
+            outcome?;
+        }
         self.state.lock().unwrap().plus.insert(plu.key, plu.clone());
         Ok(())
     }
@@ -1280,6 +1287,144 @@ async fn failed_import_leaves_no_partial_catalog() {
     stop_failing(&app).await;
     app.apply_scale_import(request).await.unwrap();
     assert_eq!(app.list_plus().await.unwrap().len(), 2);
+}
+
+/// Leaves the scale with a backup holding `A` at 100, then syncs a newer catalog with `A` at 999.
+async fn scale_with_outdated_backup(
+    app: &OpenScaleApp,
+    scale: &Scale,
+    backups_dir: &std::path::Path,
+) -> (String, ScaleBackupSelection) {
+    let selection: ScaleBackupSelection = serde_json::from_value(serde_json::json!({
+        "plus": true, "departments": false, "tares": false, "tax_rates": false,
+        "stored_texts": false, "barcode_formats": false, "label_formats": false,
+        "operators": false, "settings_748": false, "machine_params": false,
+        "network_params": false, "local_printers": false
+    }))
+    .unwrap();
+    app.upsert_plu(make_plu(1, 1, "A", 100)).await.unwrap();
+    app.upsert_plu(make_plu(1, 2, "B", 200)).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    let backup = app
+        .create_scale_backup(
+            backups_dir,
+            scale.id,
+            selection.clone(),
+            BackupTrigger::Manual,
+            None,
+            "test",
+        )
+        .await
+        .unwrap();
+    app.upsert_plu(make_plu(1, 1, "A", 999)).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    (backup.manifest.id, selection)
+}
+
+#[tokio::test]
+async fn delta_sync_after_a_scale_restore_sends_the_current_catalog() {
+    let dir = std::env::temp_dir().join(format!("openscale-restore-{}", new_id()));
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let key = PluKey { did: 1, plu: 1 };
+    let (backup_id, selection) = scale_with_outdated_backup(&app, &scale, &dir).await;
+
+    app.restore_scale_backup(&dir, &backup_id, scale.id, selection, false, "test")
+        .await
+        .unwrap();
+    assert_eq!(state.lock().unwrap().plus[&key].price_1, MoneyCents(100));
+    let states = app.list_scale_plu_sync_states().await.unwrap();
+    let restored = states.iter().find(|s| s.key == key).unwrap();
+    assert_eq!(restored.synced_price_1, Some(MoneyCents(100)));
+
+    // Only the PLU that differs from the catalog is sent again.
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 1));
+    assert_eq!(state.lock().unwrap().plus[&key].price_1, MoneyCents(999));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn failed_scale_restore_leaves_the_plu_pending() {
+    let dir = std::env::temp_dir().join(format!("openscale-restore-{}", new_id()));
+    let (app, scale, state) = app_with_scale(FlexDriverState::default()).await;
+    let (backup_id, selection) = scale_with_outdated_backup(&app, &scale, &dir).await;
+
+    // The scale may have applied the write even though the reply never arrived.
+    state
+        .lock()
+        .unwrap()
+        .upsert_plu_outcomes
+        .push_back(Err(DriverError::Timeout));
+    let result = app
+        .restore_scale_backup(&dir, &backup_id, scale.id, selection, false, "test")
+        .await
+        .unwrap();
+    assert_eq!((result.total_succeeded, result.total_failed), (1, 1));
+
+    let states = app.list_scale_plu_sync_states().await.unwrap();
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0].synced_price_1, None);
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!((report.sent_plus, report.skipped_unchanged), (1, 1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn delta_sync_after_a_database_restore_resends_the_restored_catalog() {
+    let dir = std::env::temp_dir().join(format!("openscale-restore-{}", new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("openscale.db");
+    let app = OpenScaleApp::new(
+        Database::connect(&StorageConfig::new(&db_path))
+            .await
+            .unwrap(),
+    );
+    let scale = make_scale("RESTORE", "10.0.9.2", ScaleFamily::AveryBerkelXs, None);
+    app.scale_repo().upsert(&scale).await.unwrap();
+    let state = Arc::new(Mutex::new(FlexDriverState::default()));
+    app.scales
+        .register_driver(scale.id, Box::new(FlexMockDriver::new(Arc::clone(&state))))
+        .await;
+
+    let key = PluKey { did: 1, plu: 1 };
+    app.upsert_plu(make_plu(1, 1, "A", 100)).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    let backups = dir.join("backups");
+    let backup = app
+        .create_database_backup(
+            &backups,
+            DatabaseBackupSelection::all(),
+            BackupTrigger::Manual,
+            None,
+            "test",
+        )
+        .await
+        .unwrap();
+    app.upsert_plu(make_plu(1, 1, "A", 999)).await.unwrap();
+    app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+
+    let mut selection = DatabaseBackupSelection::all();
+    selection.history_and_reports = false;
+    app.restore_database_backup(
+        &backups,
+        &db_path,
+        &backup.manifest.id,
+        selection,
+        false,
+        "test",
+    )
+    .await
+    .unwrap();
+    // Restoring scales registers real drivers for them.
+    app.scales
+        .register_driver(scale.id, Box::new(FlexMockDriver::new(Arc::clone(&state))))
+        .await;
+
+    let report = app.sync_scale(scale.id, SyncMode::Delta).await.unwrap();
+    assert_eq!(report.sent_plus, 1);
+    assert_eq!(state.lock().unwrap().plus[&key].price_1, MoneyCents(100));
+    app.db.pool().close().await;
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]

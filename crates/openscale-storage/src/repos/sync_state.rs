@@ -167,6 +167,48 @@ impl ScaleSyncStateRepository {
         Ok(())
     }
 
+    /// Marks what a scale holds for one PLU as unknown, so the next delta sync sends it again.
+    ///
+    /// The row is kept because the PLU may still be on the scale and need a later delete.
+    pub async fn invalidate_plu_checksum(
+        &self,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            r#"
+            UPDATE scale_plu_checksums
+            SET delta_hash = '',
+                synced_price_1_cents = NULL,
+                synced_price_2_cents = NULL,
+                synced_price_3_cents = NULL
+            WHERE scale_id = ? AND did = ? AND plu_number = ?
+            "#,
+        )
+        .bind(scale_id.to_string())
+        .bind(i64::from(key.did))
+        .bind(key.plu as i64)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Same as [`Self::invalidate_plu_checksum`], for every PLU of every scale.
+    pub async fn invalidate_all_plu_checksums(&self) -> Result<(), StorageError> {
+        sqlx::query(
+            r#"
+            UPDATE scale_plu_checksums
+            SET delta_hash = '',
+                synced_price_1_cents = NULL,
+                synced_price_2_cents = NULL,
+                synced_price_3_cents = NULL
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Elimina el estado de sincronización de un PLU específico.
     pub async fn delete_plu_checksum(
         &self,

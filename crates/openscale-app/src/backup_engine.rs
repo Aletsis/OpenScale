@@ -17,6 +17,7 @@ use openscale_domain::{
     StoredText, Tare, TaxRate,
 };
 use openscale_driver::{DriverError, ScaleSettings748};
+use openscale_storage::repos::ScaleSyncStateRepository;
 use openscale_storage::{Database, DatabaseTableCounts, StorageConfig, pending_restore_path};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +25,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::scale_manager::ScaleHandle;
 use crate::service::OpenScaleApp;
 
 /// File extension for native OpenScale backup archives.
@@ -1486,6 +1488,10 @@ impl OpenScaleApp {
             fs::write(&tmp_db, &payload)?;
             let candidate_db = Database::connect(&StorageConfig::new(&tmp_db)).await?;
             candidate_db.integrity_check().await?;
+            // The scales kept changing after this backup, so its record of what they hold is stale.
+            ScaleSyncStateRepository::new(candidate_db.pool().clone())
+                .invalidate_all_plu_checksums()
+                .await?;
             candidate_db.checkpoint_and_close().await?;
             Ok(())
         }
@@ -1712,8 +1718,8 @@ impl OpenScaleApp {
         }
         if selection.plus {
             sections.push(
-                restore_items("plus", &snapshot.plus, |item| async {
-                    handle.upsert_plu(item.clone()).await
+                restore_items("plus", &snapshot.plus, |item| {
+                    self.restore_scale_plu(&handle, target_scale_id, item)
                 })
                 .await,
             );
@@ -1815,6 +1821,39 @@ impl OpenScaleApp {
             total_succeeded,
             total_failed,
         })
+    }
+
+    /// Writes a backed-up PLU to a scale and records it as what the scale now holds.
+    ///
+    /// The previous record is invalidated first: if the write fails halfway or the new record is
+    /// lost, the next delta sync sends the PLU again instead of trusting the old state.
+    async fn restore_scale_plu(
+        &self,
+        handle: &ScaleHandle,
+        scale_id: Uuid,
+        plu: &Plu,
+    ) -> Result<(), AppError> {
+        let sync_state = ScaleSyncStateRepository::new(self.db.pool().clone());
+        sync_state
+            .invalidate_plu_checksum(scale_id, plu.key)
+            .await?;
+        handle.upsert_plu(plu.clone()).await?;
+        if let Err(err) = sync_state
+            .upsert_plu_checksum(
+                scale_id,
+                plu.key,
+                &plu.compute_delta_hash(),
+                Some((plu.price_1, plu.price_2, plu.price_3)),
+                &Utc::now().to_rfc3339(),
+            )
+            .await
+        {
+            tracing::error!(
+                %scale_id, did = plu.key.did, plu = plu.key.plu, error = %err,
+                "restored PLU could not be recorded; the next delta sync will send it again"
+            );
+        }
+        Ok(())
     }
 
     /// Prunes old `Auto` and `PreRestore` backups according to [`BackupPolicy`].
