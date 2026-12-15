@@ -16,8 +16,10 @@ use crate::label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 use crate::master_tables::XS_OPERATOR_RECORD_LEN;
 use crate::network_params::NetworkParameters;
 use crate::protocol::{
-    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ASSETINFO, CMD_AUDIT_CONFIG,
-    CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS,
+    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ADVERT_ASSIGN, CMD_ASSETINFO,
+    CMD_AUDIT_CONFIG,
+    CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_ASSIGN, CMD_DEPT_NAMES,
+    CMD_DEPT_TOTALS,
     CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_KEY_PROGRAM, CMD_LABEL_FORMATS, CMD_MACH_TOTALS,
     CMD_MACHINE_PARAMETERS, CMD_MACHNETCONFIG, CMD_MEDIA, CMD_NETWORK_PARAMETERS,
     CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD, CMD_PLU_TOTALS, CMD_SCALE_REPORT_HEADER,
@@ -111,6 +113,12 @@ async fn spawn_mock_xs_server() -> u16 {
         let mut machine_params_raw = vec![0u8; 80];
         machine_params_raw[0x0C] = 1; // default_barcode_id = 1
         machine_params_raw[0x30] = 80; // label_print_speed = 80
+        let mut dept_assign_raw = vec![0u8; 32];
+        dept_assign_raw[0] = 1; // default department ID = 1 for standalone net_id=0
+        dept_assign_raw[3] = 9; // another scale's slot to verify Read-Modify-Write preservation
+        let mut advert_assign_raw = vec![0u8; 36];
+        advert_assign_raw[0] = 2; // default advert ID = 2 for standalone net_id=0
+        advert_assign_raw[32] = b'0'; // trailing 0x30 byte observed on XS hardware
         let mut network_params_raw = NetworkParameters::default().encode_network_payload();
         let mut audit_config_raw = NetworkParameters::default().encode_audit_payload();
         let mut report_header_raw = NetworkParameters::default().encode_report_header_payload();
@@ -150,6 +158,8 @@ async fn spawn_mock_xs_server() -> u16 {
                     let mut data = vec![0u8; 316];
                     data[0x33..0x3B].copy_from_slice(b"22320310");
                     data[0x69..0x6C].copy_from_slice(b"200");
+                    data[0x87] = dept_assign_raw[0];
+                    data[0x88..0x8F].copy_from_slice(b"GENERAL");
                     data[0xBC..0xC9].copy_from_slice(b"APP. v4.1.7.0");
                     data[0x125..0x132].copy_from_slice(b"PROTOCOL 8000");
                     (STATUS_SUCCESS, data)
@@ -222,6 +232,24 @@ async fn spawn_mock_xs_server() -> u16 {
                     (STATUS_SUCCESS, out)
                 }
                 (CMD_DEPT_NAMES, ACTION_UPDATE) => (STATUS_SUCCESS, vec![]),
+                (CMD_DEPT_ASSIGN, ACTION_REQUEST) => (STATUS_SUCCESS, dept_assign_raw.clone()),
+                (CMD_DEPT_ASSIGN, ACTION_UPDATE) => {
+                    if payload.len() >= 32 {
+                        dept_assign_raw = payload[..32].to_vec();
+                        (STATUS_SUCCESS, vec![])
+                    } else {
+                        (-1108, vec![])
+                    }
+                }
+                (CMD_ADVERT_ASSIGN, ACTION_REQUEST) => (STATUS_SUCCESS, advert_assign_raw.clone()),
+                (CMD_ADVERT_ASSIGN, ACTION_UPDATE) => {
+                    if payload.len() >= 33 {
+                        advert_assign_raw[..33].copy_from_slice(&payload[..33]);
+                        (STATUS_SUCCESS, vec![])
+                    } else {
+                        (-1108, vec![])
+                    }
+                }
                 (CMD_STORED_TARE, ACTION_REQUEST) => {
                     let mut out = [0u8; 5];
                     out[0..4].copy_from_slice(&25u32.to_be_bytes());
@@ -489,9 +517,26 @@ async fn xs_driver_full_lifecycle_against_mock_tcp() {
     driver.upsert_barcode_format(&bf).await.unwrap();
 
     driver.set_default_barcode_format(7).await.unwrap();
-    let mp = driver.read_machine_parameters().await.unwrap();
+    let mut mp = driver.read_machine_parameters().await.unwrap();
     assert_eq!(mp.default_barcode_id, 7);
     assert_eq!(mp.label_print_speed, 80);
+    assert_eq!(mp.department_id, 1);
+    assert_eq!(mp.advert_id, 2);
+
+    // Update default department ID (CMD=40) and advert ID (CMD=44) and verify roundtrip
+    mp.department_id = 5;
+    mp.advert_id = 7;
+    driver.write_machine_parameters(&mp).await.unwrap();
+    let mp2 = driver.read_machine_parameters().await.unwrap();
+    assert_eq!(mp2.department_id, 5);
+    assert_eq!(mp2.advert_id, 7);
+    // Reject out-of-range department ID / advert ID (> 99)
+    let mut bad_mp = mp2.clone();
+    bad_mp.department_id = 100;
+    assert!(driver.write_machine_parameters(&bad_mp).await.is_err());
+    let mut bad_aid = mp2.clone();
+    bad_aid.advert_id = 100;
+    assert!(driver.write_machine_parameters(&bad_aid).await.is_err());
 
     let mut np = driver.read_network_parameters().await.unwrap();
     assert_eq!(np.operator_role_id, 9);

@@ -153,7 +153,9 @@ export function ScaleMachineDefaultsEditor({
                 className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
                 title={
                   field.wireOffset
-                    ? `CMD 24 offset ${field.wireOffset}`
+                    ? field.wireOffset.startsWith("CMD ")
+                      ? field.wireOffset
+                      : `CMD 24 offset ${field.wireOffset}`
                     : t("scaleEditors.common.profileCodeTooltip")
                 }
               >
