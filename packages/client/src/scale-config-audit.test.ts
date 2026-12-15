@@ -57,7 +57,9 @@ describe("scale-config-audit", () => {
           family: "avery_berkel_xs",
           machine_params_json: JSON.stringify({
             ...DEFAULT_MACHINE_DEFAULTS,
-            department_id: 5, // wireOffset === null
+            keyboard_design_dedicated_id: 5, // wireOffset === null
+            department_id: 5, // real wire difference (CMD 40 / 121)
+            advert_id: 4, // real wire difference (CMD 44)
             duplicate_label: false,
             duplicate_label_count: 3, // inactive when duplicate_label === false
             print_mode: 2, // real wire difference
@@ -73,7 +75,9 @@ describe("scale-config-audit", () => {
 
     const liveMachine: MachineParametersWireDto = {
       ...DEFAULT_MACHINE_DEFAULTS,
-      department_id: 0,
+      keyboard_design_dedicated_id: 0,
+      department_id: 1,
+      advert_id: 0,
       duplicate_label: false,
       duplicate_label_count: 0,
       print_mode: 0,
@@ -81,9 +85,11 @@ describe("scale-config-audit", () => {
     };
 
     const diffs = diffMachineConfigForAudit(resolved, liveMachine);
-    expect(diffs).toHaveLength(1);
-    expect(diffs[0]?.key).toBe("print_mode");
+    expect(diffs).toHaveLength(3);
+    expect(diffs.map((d) => d.key)).toEqual(["department_id", "advert_id", "print_mode"]);
     expect(diffs[0]?.source).toBe("global");
+    expect(diffs[1]?.source).toBe("global");
+    expect(diffs[2]?.source).toBe("global");
   });
 
   it("detects network parameter differences and ignores inactive promo IDs", () => {

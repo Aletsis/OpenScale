@@ -153,7 +153,11 @@ Referencia completa de los **80 bytes** del comando `MACHINE_PARAMETERS` (`CMD 2
 | `0x4E` | `bool` | `TBRF` | Avanzado | Ajustado a barra de corte | `0`: No, `1`: Sí |
 | `0x4F` | `u8` | `EFTID` | Avanzado | ID de sistema EFT | `0–10` |
 
-> **Parámetros de referencia de perfil MXBusiness** (persistidos en el perfil de configuración de OpenScale, fuera de la trama binaria `CMD 24`): `DID` (ID de departamento), `AID` (ID anuncio), `KDIDD` (Diseño teclado teclas dedicadas), `KDIDTK` (Diseño teclado TK), `KDIDU` (Diseño teclado funciones de usuario) y `STTIDMM` (Categoría mensaje de máquina = `14`).
+> **Departamento predeterminado (`DID`, `0–99`):** No viaja dentro de los 80 bytes de `CMD 24`. En MXBusiness (`mos.dll` `XsMachineParamP8000` / `MosDeptNameMcash1`) se **lee** desde `ASSETINFO` (`CMD 121`, `CVN 8000`, offset `0x87`, con `DESCD` en `0x88..0x9C`) y se **escribe** mediante `MACHINE_DEPT_ASSIGN` (`CMD 40`, `CVN 11`, tabla de 32 bytes indexada por el `net_id` / `MID` `0..31` de la báscula vía Read-Modify-Write).
+>
+> **ID anuncio predeterminado (`AID`, `0–99`):** Se **lee** y **escribe** mediante `ADVERT_ASSIGN` (`CMD 44`, `CVN 11`, tabla de 32 slots indexada por `net_id` `0..31` + byte final `0x30`, 33 bytes en escritura vía Read-Modify-Write).
+>
+> **Parámetros de referencia de perfil MXBusiness** (persistidos únicamente en el perfil de OpenScale; no existen en `xsp8000.dri` ni en `mos.dll`): `KDIDD` (Diseño teclado teclas dedicadas), `KDIDTK` (Diseño teclado TK), `KDIDU` (Diseño teclado funciones de usuario) y `STTIDMM` (Categoría mensaje de máquina = `14`).
 
 ---
 

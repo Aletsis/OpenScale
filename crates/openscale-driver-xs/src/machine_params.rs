@@ -2,6 +2,12 @@ use openscale_driver::DriverError;
 use serde::{Deserialize, Serialize};
 
 pub const MACHINE_PARAMS_LEN: usize = 80;
+/// Offset of default department ID (`DID`, `0..=99`) in `ASSETINFO` (`CMD=121, CVN=8000`) payload.
+pub const ASSETINFO_DEPT_ID_OFFSET: usize = 0x87;
+/// Length of the `MACHINE_DEPT_ASSIGN` (`CMD=40, CVN=11`) table (32 machine slots, `MID 0..=31`).
+pub const DEPT_ASSIGN_LEN: usize = 32;
+/// Length of the `ADVERT_ASSIGN` (`CMD=44, CVN=11`) write payload (32 machine slots + trailing `0x30` byte).
+pub const ADVERT_ASSIGN_LEN: usize = 33;
 
 fn default_true() -> bool {
     true
@@ -212,6 +218,17 @@ pub struct MachineParameters {
     // 0x4F (u8): EFTID — EFT System ID (0..10)
     #[serde(default)]
     pub eft_system_id: u8,
+
+    // DID — Default Department ID (0..99).
+    // Read from ASSETINFO (`CMD=121, CVN=8000`, payload offset `0x87`) and written via
+    // MACHINE_DEPT_ASSIGN (`CMD=40, CVN=11`, 32-byte table indexed by machine `net_id` 0..=31).
+    #[serde(default)]
+    pub department_id: u8,
+
+    // AID — Default Advert ID (0..99).
+    // Read and written via ADVERT_ASSIGN (`CMD=44, CVN=11`, 32 machine slots indexed by `net_id` 0..=31).
+    #[serde(default)]
+    pub advert_id: u8,
 }
 
 fn default_raw() -> Vec<u8> {
@@ -319,6 +336,8 @@ impl MachineParameters {
             label_taken_message_control: u8::from(raw[0x4D] == 0),
             tear_bar_fitted: raw[0x4E] != 0,
             eft_system_id: raw[0x4F],
+            department_id: 0,
+            advert_id: 0,
             raw,
         })
     }
