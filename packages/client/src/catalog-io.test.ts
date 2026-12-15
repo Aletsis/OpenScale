@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 
 import {
+  CATALOG_IO_HEADERS,
   applyBulkPriceAdjustment,
   exportPlusToXlsxBuffer,
   parsePlusFromCsv,
   parsePlusFromXlsxBuffer,
   serializePlusToCsv,
 } from "./catalog-io.js";
-import type { Plu } from "./types.js";
+import { DEFAULT_PLU_EXTENDED } from "./plu-extended.js";
+import type { Plu, PluExtended } from "./types.js";
 
 const STORE_ID = "01900000-0000-7000-8000-000000000001";
 
@@ -158,6 +160,205 @@ describe("catalog-io (CSV, XLSX, bulk price)", () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.description).toBe("JAMÓN DE PAVO");
     expect(parsed[0]?.price_1).toBe(7050);
+  });
+
+  it("roundtrips every core, text_area and extended PLU field through XLSX and CSV", () => {
+    const fullExtended: PluExtended = {
+      info_voucher_id: 12,
+      barcode_enabled: false,
+      sales_only: true,
+      logo_media_id: 7,
+      logo_enabled: true,
+      logo_type: 1,
+      logo_promo_mode: 1,
+      price_base: 10,
+      item_count: 3,
+      open_plu: true,
+      cost_price: 4250,
+      margin_basis_points: -1250,
+      traceable: true,
+      trace_linked: true,
+      trace_scheme_id: 4,
+      trace_mode: 1,
+      gtin: "07501055300075",
+      nominal_weight: 500,
+      nominal_volume: 1250,
+      proportional_tare: 375,
+      container_tare_type: 1,
+      message_id_1: 11,
+      message_id_2: 22,
+      label_format_type_control: 2,
+      nutritional_label_format_id: 102,
+      promo_enabled: true,
+      promo_type: 5,
+      promo_discount_type: 2,
+      promo_discount_percent: 1525,
+      promo_discount_amount: 350,
+      promo_break_price_1: 6200,
+      promo_break_price_2: 5800,
+      promo_weight_break_1: 1000,
+      promo_weight_break_2: 2500,
+      promo_item_break_1: 3,
+      promo_item_break_2: 6,
+      promo_items_free: 1,
+      promo_weight_free: 250,
+      promo_voucher_id: 9,
+      promo_voucher_amount: 1000,
+      promo_time_period_id: 4,
+      promo_message_id: 8,
+      promo_print_message: 1,
+      promo_item_qty_limit: 20,
+      promo_weight_qty_limit: 5000,
+      promo_tx_limit: 2,
+    };
+
+    const richPlu = makeSamplePlu({
+      key: { did: 3, plu: 405 },
+      description: "JAMÓN SERRANO RESERVA",
+      button_text: "JAMÓN SERR.",
+      price_1: 18990,
+      price_2: 17500,
+      price_3: 16250,
+      product_type: "fixed_weight",
+      ean: "2104050000001",
+      sku: "SKU-JAM-405",
+      group_id: 14,
+      barcode_format_id: 6,
+      label_format_id: 12,
+      tare_id: 5,
+      tare_grams: 25,
+      date_offset_1: 15,
+      date_print_control_1: 3,
+      date_offset_2: 30,
+      date_print_control_2: 2,
+      tax_rate_id_1: 2,
+      tax_rate_id_2: 4,
+      text_areas: [
+        "Ingredientes: cerdo, sal",
+        "",
+        "Conservar entre 0 y 4 °C",
+        "Origen: España",
+        "Sin gluten",
+        "Tabla nutricional",
+        "Área extra XTi 7",
+      ],
+      extended: fullExtended,
+    });
+
+    const assertMatches = (parsed: Plu | undefined) => {
+      expect(parsed).toBeDefined();
+      expect(parsed?.key).toEqual(richPlu.key);
+      expect(parsed?.description).toBe(richPlu.description);
+      expect(parsed?.button_text).toBe(richPlu.button_text);
+      expect(parsed?.price_1).toBe(richPlu.price_1);
+      expect(parsed?.price_2).toBe(richPlu.price_2);
+      expect(parsed?.price_3).toBe(richPlu.price_3);
+      expect(parsed?.product_type).toBe(richPlu.product_type);
+      expect(parsed?.ean).toBe(richPlu.ean);
+      expect(parsed?.sku).toBe(richPlu.sku);
+      expect(parsed?.group_id).toBe(richPlu.group_id);
+      expect(parsed?.barcode_format_id).toBe(richPlu.barcode_format_id);
+      expect(parsed?.label_format_id).toBe(richPlu.label_format_id);
+      expect(parsed?.tare_id).toBe(richPlu.tare_id);
+      expect(parsed?.tare_grams).toBe(richPlu.tare_grams);
+      expect(parsed?.date_offset_1).toBe(richPlu.date_offset_1);
+      expect(parsed?.date_print_control_1).toBe(richPlu.date_print_control_1);
+      expect(parsed?.date_offset_2).toBe(richPlu.date_offset_2);
+      expect(parsed?.date_print_control_2).toBe(richPlu.date_print_control_2);
+      expect(parsed?.tax_rate_id_1).toBe(richPlu.tax_rate_id_1);
+      expect(parsed?.tax_rate_id_2).toBe(richPlu.tax_rate_id_2);
+      expect(parsed?.text_areas).toEqual(richPlu.text_areas);
+      expect(parsed?.extended).toEqual(fullExtended);
+    };
+
+    const xlsxBuffer = exportPlusToXlsxBuffer([richPlu]);
+    const fromXlsx = parsePlusFromXlsxBuffer(xlsxBuffer, STORE_ID);
+    expect(fromXlsx).toHaveLength(1);
+    assertMatches(fromXlsx[0]);
+
+    const csv = serializePlusToCsv([richPlu]);
+    const fromCsv = parsePlusFromCsv(csv, STORE_ID);
+    expect(fromCsv).toHaveLength(1);
+    assertMatches(fromCsv[0]);
+  });
+
+  it("applies defaults for omitted columns and preserves explicit zero controls", () => {
+    const sheet = XLSX.utils.json_to_sheet([
+      {
+        plu: 10,
+        description: "MÍNIMO",
+        date_offset_1: 5,
+      },
+      {
+        did: 2,
+        plu: 11,
+        description: "CEROS EXPLÍCITOS",
+        barcode_format_id: 0,
+        label_format_id: 0,
+        tare_id: 0,
+        date_offset_1: 5,
+        date_print_control_1: 0,
+        date_offset_2: 10,
+        date_print_control_2: 0,
+        barcode_enabled: "FALSO",
+        sales_only: "SÍ",
+        traceable: "verdadero",
+        open_plu: 1,
+        promo_enabled: "no",
+        margin_basis_points: 2500,
+        proportional_tare: 450,
+        text_areas: "Pollo fresco | Conservar frío",
+      },
+      {
+        did: 2,
+        plu: 12,
+        description: "TEXT AREAS JSON",
+        text_areas: '["Línea 1", "Línea 2"]',
+      },
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, "PLUs");
+    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+
+    const parsed = parsePlusFromXlsxBuffer(buf, STORE_ID);
+    expect(parsed).toHaveLength(3);
+
+    expect(parsed[0]?.key).toEqual({ did: 1, plu: 10 });
+    expect(parsed[0]?.barcode_format_id).toBe(1);
+    expect(parsed[0]?.label_format_id).toBe(1);
+    expect(parsed[0]?.tare_id).toBeNull();
+    expect(parsed[0]?.date_print_control_1).toBe(1);
+    expect(parsed[0]?.extended).toEqual(DEFAULT_PLU_EXTENDED);
+
+    expect(parsed[1]?.barcode_format_id).toBe(0);
+    expect(parsed[1]?.label_format_id).toBe(0);
+    expect(parsed[1]?.tare_id).toBe(0);
+    expect(parsed[1]?.date_print_control_1).toBe(0);
+    expect(parsed[1]?.date_offset_2).toBe(10);
+    expect(parsed[1]?.date_print_control_2).toBe(0);
+    expect(parsed[1]?.extended?.barcode_enabled).toBe(false);
+    expect(parsed[1]?.extended?.sales_only).toBe(true);
+    expect(parsed[1]?.extended?.traceable).toBe(true);
+    expect(parsed[1]?.extended?.open_plu).toBe(true);
+    expect(parsed[1]?.extended?.promo_enabled).toBe(false);
+    expect(parsed[1]?.extended?.margin_basis_points).toBe(2500);
+    expect(parsed[1]?.extended?.proportional_tare).toBe(450);
+    expect(parsed[1]?.text_areas).toEqual(["Pollo fresco", "Conservar frío"]);
+
+    expect(parsed[2]?.text_areas).toEqual(["Línea 1", "Línea 2"]);
+  });
+
+  it("exports consistent default headers between CATALOG_IO_HEADERS, CSV and XLSX", () => {
+    const plu = makeSamplePlu();
+    const csvHeader = serializePlusToCsv([plu]).split("\n")[0]?.split(",");
+    expect(csvHeader).toEqual([...CATALOG_IO_HEADERS]);
+
+    const wb = XLSX.read(exportPlusToXlsxBuffer([plu]), { type: "array" });
+    const sheet = wb.Sheets[wb.SheetNames[0] ?? ""];
+    const headerRow = sheet
+      ? (XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 })[0] ?? [])
+      : [];
+    expect(headerRow).toEqual([...CATALOG_IO_HEADERS]);
   });
 
   it("applies percentage and fixed-cents bulk price adjustments clamped at zero", () => {
