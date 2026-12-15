@@ -339,9 +339,14 @@
     "filteredCount": "{{shown}} of {{total}} PLUs",
     "emptyHint": "Add your first PLU manually, import a CSV/Excel file, or pull from a connected scale.",
     "emptySearchHint": "Try adjusting or clearing your search filter.",
+    "emptyFilterHint": "Try adjusting or clearing your search or department filter.",
     "clickToEditPrice": "Click to edit price",
     "deleteConfirmTitle": "Delete PLU {{did}}:{{plu}}?",
     "deleteConfirmDescription": "This will remove \"{{description}}\" from your local catalog. You will need to sync your scales to apply the change.",
+    "departmentFilter": {
+      "aria": "Filter PLUs by department",
+      "all": "All depts. ({{count}})"
+    },
     "branchFilter": {
       "aria": "Catalog by branch",
       "master": "Master Catalog (Global Prices)",

@@ -339,9 +339,14 @@
     "filteredCount": "{{shown}} de {{total}} PLUs",
     "emptyHint": "Agrega tu primer PLU manualmente, importa un archivo CSV/Excel o lee el catálogo de una báscula.",
     "emptySearchHint": "Prueba ajustando o limpiando el filtro de búsqueda.",
+    "emptyFilterHint": "Prueba ajustando o limpiando los filtros de búsqueda o departamento.",
     "clickToEditPrice": "Clic para editar precio",
     "deleteConfirmTitle": "¿Eliminar PLU {{did}}:{{plu}}?",
     "deleteConfirmDescription": "Se eliminará \"{{description}}\" del catálogo local. Recuerda sincronizar tus básculas para aplicar el cambio.",
+    "departmentFilter": {
+      "aria": "Filtrar PLUs por departamento",
+      "all": "Todos los deptos. ({{count}})"
+    },
     "branchFilter": {
       "aria": "Catálogo por sucursal",
       "master": "Catálogo Maestro (Precios Globales)",
