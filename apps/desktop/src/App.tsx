@@ -11,10 +11,13 @@ import {
   type ScaleImportResult,
   type SyncMode,
   applyBulkPriceAdjustment,
+  buildPluDepartmentOptions,
   checkLatestGitHubRelease,
   configSourceBadgeVariant,
   exportPlusToXlsxBuffer,
+  filterPlus,
   matchesConfigSourceFilter,
+  parseDepartmentDidFilter,
   parsePlusFromCsv,
   parsePlusFromXlsxBuffer,
   resolveScaleConfig,
@@ -158,6 +161,7 @@ export function App() {
 
   // Catalog state
   const [search, setSearch] = useState("");
+  const [catalogDepartmentFilter, setCatalogDepartmentFilter] = useState<string>("all");
   const [showForm, setShowForm] = useState(false);
   const [editingPlu, setEditingPlu] = useState<Plu | null>(null);
   const [isSavingPlu, setIsSavingPlu] = useState(false);
@@ -332,6 +336,10 @@ export function App() {
     () => new Map(departments.map((dept) => [dept.id, dept])),
     [departments],
   );
+  const departmentByDid = useMemo(
+    () => new Map(departments.map((dept) => [dept.did, dept])),
+    [departments],
+  );
 
   const resolvedConfigByScaleId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof resolveScaleConfig>>();
@@ -420,18 +428,35 @@ export function App() {
     [scales],
   );
 
-  const filteredPlus = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) {
-      return allPlus;
+  const pluDepartmentOptions = useMemo(
+    () => buildPluDepartmentOptions(allPlus, departments),
+    [allPlus, departments],
+  );
+
+  const selectedCatalogDepartmentDid = useMemo(
+    () => parseDepartmentDidFilter(catalogDepartmentFilter),
+    [catalogDepartmentFilter],
+  );
+
+  useEffect(() => {
+    if (
+      selectedCatalogDepartmentDid !== null &&
+      !pluDepartmentOptions.some((opt) => opt.did === selectedCatalogDepartmentDid)
+    ) {
+      setCatalogDepartmentFilter("all");
     }
-    return allPlus.filter(
-      (p) =>
-        p.description.toLowerCase().includes(q) ||
-        String(p.key.plu).includes(q) ||
-        (p.ean ?? "").toLowerCase().includes(q),
-    );
-  }, [allPlus, search]);
+  }, [selectedCatalogDepartmentDid, pluDepartmentOptions]);
+
+  const isCatalogFiltered = Boolean(search.trim()) || selectedCatalogDepartmentDid !== null;
+
+  const filteredPlus = useMemo(
+    () =>
+      filterPlus(allPlus, {
+        search,
+        departmentDid: selectedCatalogDepartmentDid,
+      }),
+    [allPlus, search, selectedCatalogDepartmentDid],
+  );
 
   const appendHistory = useCallback((entry: Omit<SyncHistoryEntry, "id" | "timestamp">) => {
     const fullEntry: SyncHistoryEntry = {
@@ -1562,11 +1587,18 @@ export function App() {
       id: "did",
       header: t("catalog.columns.did"),
       accessorFn: (row) => row.key.did,
-      cell: ({ getValue }) => (
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-          {getValue<number>()}
-        </span>
-      ),
+      cell: ({ getValue }) => {
+        const did = getValue<number>();
+        const deptName = departmentByDid.get(did)?.name;
+        return (
+          <span
+            title={deptName ? `DID ${did} — ${deptName}` : undefined}
+            className="font-mono text-xs text-muted-foreground tabular-nums"
+          >
+            {did}
+          </span>
+        );
+      },
     },
     {
       id: "plu",
@@ -2321,6 +2353,27 @@ export function App() {
                     )}
                   </div>
 
+                  <div className="flex items-center gap-1.5">
+                    <Layers className="h-4 w-4 text-muted-foreground" />
+                    <select
+                      aria-label={t("catalog.departmentFilter.aria")}
+                      value={catalogDepartmentFilter}
+                      onChange={(ev) => setCatalogDepartmentFilter(ev.target.value)}
+                      className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground"
+                    >
+                      <option value="all">
+                        {t("catalog.departmentFilter.all", { count: allPlus.length })}
+                      </option>
+                      {pluDepartmentOptions.map((opt) => (
+                        <option key={opt.did} value={String(opt.did)}>
+                          {opt.name
+                            ? `DID ${opt.did} — ${opt.name} (${opt.count})`
+                            : `DID ${opt.did} (${opt.count})`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   {branches.length > 0 && (
                     <div className="flex items-center gap-1.5">
                       <Building2 className="h-4 w-4 text-muted-foreground" />
@@ -2370,7 +2423,7 @@ export function App() {
                     </>
                   )}
                   <Badge variant="default" className="tabular-nums">
-                    {search.trim()
+                    {isCatalogFiltered
                       ? t("catalog.filteredCount", {
                           shown: filteredPlus.length,
                           total: allPlus.length,
@@ -2386,7 +2439,7 @@ export function App() {
                 loading={plusQuery.isLoading}
                 emptyMessage={t("common.noData")}
                 emptyDescription={
-                  search.trim() ? t("catalog.emptySearchHint") : t("catalog.emptyHint")
+                  isCatalogFiltered ? t("catalog.emptyFilterHint") : t("catalog.emptyHint")
                 }
                 emptyIcon={<Database className="h-8 w-8" />}
                 sortable
