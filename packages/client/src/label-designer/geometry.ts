@@ -202,6 +202,7 @@ export function modelToLabelFormat(
 
   return {
     id: existing?.id ?? crypto.randomUUID(),
+    family: existing?.family ?? "avery_berkel_xs",
     pfid: model.pfid,
     name: model.name,
     width_tenths_mm: Math.round(model.width_hundredths_mm / 10),

@@ -427,6 +427,70 @@ export function XtiLabelFormatPanel({ scales, plus, onStatus }: XtiLabelFormatPa
     setIsDirty(true);
   };
 
+  const handleDuplicate = () => {
+    const current = getEffectiveDoc();
+    const usedPfids = new Set(formats.map((f) => f.pfid));
+    usedPfids.add(current.pfid);
+    let nextPfid = Math.min(XTI_LABEL_LIMITS.maxPfid, current.pfid + 1);
+    while (usedPfids.has(nextPfid) && nextPfid < XTI_LABEL_LIMITS.maxPfid) {
+      nextPfid += 1;
+    }
+    if (usedPfids.has(nextPfid)) {
+      for (let candidate = 1; candidate <= XTI_LABEL_LIMITS.maxPfid; candidate += 1) {
+        if (!usedPfids.has(candidate)) {
+          nextPfid = candidate;
+          break;
+        }
+      }
+    }
+    const copyName = `${current.name.trim() || `Etiqueta XTi #${current.pfid}`} (copia)`;
+    const cloned: XtiLabelDocument = {
+      ...current,
+      pfid: nextPfid,
+      name: copyName,
+      description: copyName,
+      fields: current.fields.map((f) => ({ ...f })),
+    };
+    setSelectedFormatId(null);
+    setClobfile(`label_${nextPfid}.awx`);
+    setDoc(cloned);
+    setXmlDraft(serializeXtiAwxXml(cloned));
+    setSelectedIds([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setIsDirty(true);
+    onStatus(
+      `Etiqueta XTi duplicada en PFID #${nextPfid}. Haz clic en «Guardar» para almacenarla.`,
+    );
+  };
+
+  const handleDeleteFormat = async (fmt: LabelFormat) => {
+    if (!transport.deleteLabelFormat) {
+      onStatus("Error eliminando etiqueta XTi: deleteLabelFormat no está soportado.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `¿Eliminar la etiqueta XTi PFID #${fmt.pfid} («${fmt.name}») del catálogo local?`,
+      )
+    ) {
+      return;
+    }
+    setIsBusy(true);
+    try {
+      await transport.deleteLabelFormat(fmt.id);
+      if (selectedFormatId === fmt.id) {
+        setSelectedFormatId(null);
+      }
+      await loadFormats();
+      onStatus(`Etiqueta XTi PFID #${fmt.pfid} eliminada del catálogo local.`);
+    } catch (err) {
+      onStatus(`Error eliminando etiqueta XTi: ${String(err)}`);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleLoadStandardTemplate = () => {
     const tpl = createStandardXtiRetailLabel(doc.pfid, doc.name || `Etiqueta XTi #${doc.pfid}`);
     commitDocChange(() => tpl);
@@ -813,6 +877,14 @@ export function XtiLabelFormatPanel({ scales, plus, onStatus }: XtiLabelFormatPa
           <Button size="sm" variant="outline" onClick={handleNewBlank}>
             <FilePlus2 className="h-3.5 w-3.5" /> Nueva
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleDuplicate}
+            title="Duplicar etiqueta actual en el siguiente PFID disponible"
+          >
+            <Copy className="h-3.5 w-3.5" /> Duplicar
+          </Button>
           <Button size="sm" variant="outline" onClick={handleLoadStandardTemplate}>
             <LayoutTemplate className="h-3.5 w-3.5" /> Plantilla 58×40
           </Button>
@@ -1079,22 +1151,38 @@ export function XtiLabelFormatPanel({ scales, plus, onStatus }: XtiLabelFormatPa
             </span>
           ) : (
             filteredFormats.map((f) => (
-              <button
+              <div
                 key={f.id}
-                type="button"
-                onClick={() => selectFormat(f)}
-                className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition ${
+                className={`flex items-center rounded border text-xs transition ${
                   selectedFormatId === f.id
                     ? "border-primary bg-primary/10 font-semibold text-primary"
                     : "border-border bg-background hover:bg-muted/60"
                 }`}
               >
-                <span className="font-mono">#{f.pfid}</span>
-                <span>{f.name}</span>
-                <span className="text-[10px] text-muted-foreground">
-                  {(f.width_tenths_mm / 10).toFixed(0)}×{(f.height_tenths_mm / 10).toFixed(0)}mm
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => selectFormat(f)}
+                  className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1"
+                >
+                  <span className="font-mono">#{f.pfid}</span>
+                  <span>{f.name}</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {(f.width_tenths_mm / 10).toFixed(0)}×{(f.height_tenths_mm / 10).toFixed(0)}mm
+                  </span>
+                </button>
+                {transport.deleteLabelFormat && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleDeleteFormat(f)}
+                    title="Eliminar del catálogo local"
+                    aria-label={`Eliminar etiqueta XTi #${f.pfid}`}
+                    className="cursor-pointer border-l border-border/60 px-1.5 py-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             ))
           )}
         </div>
