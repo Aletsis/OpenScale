@@ -77,10 +77,18 @@ impl XtiDriver {
     }
 
     /// Reads subsystem diagnostics (`DIAG:READONE`).
+    ///
+    /// Some XTi firmwares (e.g. `5.1.4.270`) respond with `STATUS=0` and zero records when
+    /// no active diagnostics exist; in that case an empty [`XtiDiagnostics`] is returned.
     pub async fn read_diagnostics(&mut self) -> Result<XtiDiagnostics, DriverError> {
         let batch = self.send_instruction("DIAG", "READONE", &[]).await?;
-        let rec = batch.records.first().ok_or(DriverError::NotFound)?;
-        Ok(parse_diagnostics_record(rec))
+        Ok(batch
+            .records
+            .first()
+            .map(parse_diagnostics_record)
+            .unwrap_or_else(|| XtiDiagnostics {
+                fields: BTreeMap::new(),
+            }))
     }
 
     // --- Individual Machine Configuration (`MACH`) ---
