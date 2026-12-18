@@ -978,3 +978,75 @@ fn xti_read_timeout_widens_for_bulk_tables() {
         std::time::Duration::from_secs(90)
     );
 }
+
+#[tokio::test]
+async fn xti_driver_falls_back_to_read_when_lfmt_and_dkyb_readone_return_status_5() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let banner = r#"<Response>
+            <Field name="Model">XTi</Field>
+            <Field name="ModelNumber">200</Field>
+            <Field name="SerialNumber">23290161</Field>
+            <Field name="ScaleVersion">5.1.4.270</Field>
+            <Field name="Schema Number">5.1.0.0</Field>
+            <Field name="Authenticate">0</Field>
+        </Response>"#;
+        let mut banner_buf = Vec::new();
+        encode_bytes(&mut banner_buf, banner.as_bytes());
+        socket.write_all(&banner_buf).await.unwrap();
+
+        while let Ok(meta) = read_map(&mut socket).await {
+            let inner_bytes = read_bytes(&mut socket).await.unwrap();
+            let mut cursor = std::io::Cursor::new(inner_bytes);
+            let _payload = read_map(&mut cursor).await.unwrap();
+            let table = String::from_utf8_lossy(meta.get("TABLE_ID").unwrap()).into_owned();
+            let action = String::from_utf8_lossy(meta.get("ACTION_ID").unwrap()).into_owned();
+
+            match (table.as_str(), action.as_str()) {
+                ("LFMT", "READONE") | ("DKYB", "READONE") => {
+                    send_response(&mut socket, "5", &[]).await;
+                }
+                ("LFMT", "READ") => {
+                    let xml = r#"<SCALE_LABEL name="Basic Nutri Label" label_id="40"><STATIONERY><ROLL_WIDTH>4800</ROLL_WIDTH><LABEL_HEIGHT>4000</LABEL_HEIGHT></STATIONERY></SCALE_LABEL>"#;
+                    send_response(
+                        &mut socket,
+                        "0",
+                        &[vec![("CLOB".to_string(), xml.as_bytes().to_vec())]],
+                    )
+                    .await;
+                }
+                ("DKYB", "READ") => {
+                    let xml = r#"<menu name="Product" id="1" type="60" pages="0"></menu>"#;
+                    send_response(
+                        &mut socket,
+                        "0",
+                        &[vec![("CLOB".to_string(), xml.as_bytes().to_vec())]],
+                    )
+                    .await;
+                }
+                _ => send_response(&mut socket, "1", &[]).await,
+            }
+        }
+    });
+
+    let mut cfg = XtiDriverConfig::new("127.0.0.1", new_id());
+    cfg.port = port;
+    let mut driver = XtiDriver::new(cfg);
+    driver.connect().await.unwrap();
+
+    let label = driver.read_label_format(40).await.unwrap().unwrap();
+    assert_eq!(label.pfid, 40);
+    assert_eq!(label.name, "Basic Nutri Label");
+    assert!(driver.read_label_format(99).await.unwrap().is_none());
+
+    let kb = driver.read_keyboard_design(1).await.unwrap().unwrap();
+    assert_eq!(kb.menu_id, 1);
+    assert_eq!(kb.name, "Product");
+    assert_eq!(kb.keyboard_type, 60);
+    assert!(driver.read_keyboard_design(99).await.unwrap().is_none());
+
+    driver.disconnect().await.unwrap();
+}

@@ -802,4 +802,38 @@ mod tests {
         };
         assert!(barcode_to_xti_fields(&bad_bmc).is_err());
     }
+
+    #[test]
+    fn lfmt_clob_only_extracts_label_id_from_scale_label_tag() {
+        let store_id = new_id();
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<SCALE_LABEL name="Basic Nutri Label" units="0.1mm" valid_label="true" label_id="40">
+  <STATIONERY continuous="false" name="4800 x 4000">
+    <ROLL_WIDTH>4800</ROLL_WIDTH>
+    <LABEL_HEIGHT>4000</LABEL_HEIGHT>
+  </STATIONERY>
+</SCALE_LABEL>"#;
+        let rec = BTreeMap::from([("CLOB".to_string(), xml.as_bytes().to_vec())]);
+        let decoded = label_from_xti_record(&rec, store_id).unwrap();
+        assert_eq!(decoded.pfid, 40);
+        assert_eq!(decoded.name, "Basic Nutri Label");
+        assert_eq!(decoded.width_tenths_mm, 480);
+        assert_eq!(decoded.height_tenths_mm, 400);
+    }
+
+    #[test]
+    fn dkyb_clob_only_extracts_menu_id_name_and_type_from_menu_tag() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<menu name="Product" id="1" type="60" pages="0">
+  <keyboard name="PLU keys" reference="1" unassigned="false">
+    <properties><property type="grid" name="rows">4</property></properties>
+  </keyboard>
+</menu>"#;
+        let rec = BTreeMap::from([("CLOB".to_string(), xml.as_bytes().to_vec())]);
+        let decoded = keyboard_from_xti_record(&rec).unwrap();
+        assert_eq!(decoded.menu_id, 1);
+        assert_eq!(decoded.name, "Product");
+        assert_eq!(decoded.keyboard_type, 60);
+        assert!(decoded.raw_xml.as_deref().unwrap().contains("<menu"));
+    }
 }
