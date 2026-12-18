@@ -214,6 +214,10 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<LabelFormat>("upsert_label_format", { fmt });
   }
 
+  deleteLabelFormat(id: string): Promise<boolean> {
+    return invoke<boolean>("delete_label_format", { id });
+  }
+
   scaleListLabelFormats(scaleId: string): Promise<LabelFormat[]> {
     return invoke<LabelFormat[]>("scale_list_label_formats", { scaleId });
   }
