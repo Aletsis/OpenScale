@@ -59,7 +59,7 @@ Ejemplo de estructura XML procesada por `XtraDataPortDriver.readBanner()` y `xtr
 
 - **`FirmwareNumber` conocidos:** `"ABR30-000341"` = **XT / XTi Series**; `"ABR30-000413"` = **XTi200 / XTB Series** (validado en `192.168.9.115`, donde el tag raíz del banner es `<Response>`, incluye `<Field name="Model">XTi</Field>` + `<Field name="ModelNumber">200</Field>` y `<Field name="Authenticate">0</Field>`).
 - **`Authenticate`:** `"0"` o `"No"` cuando está desactivada. Si una báscula XTi tiene habilitada seguridad de acceso en red (`"1"` / `"Yes"`), requerirá flujo de autenticación antes de aceptar comandos de escritura.
-- **Nota validada sobre `PING:READ`:** En firmware `5.1.4.270`, el servidor `XtraDataPort` ejecuta `select * from "<TABLE_ID>" order by 1;` directamente sobre SQLite y devuelve `STATUS=8` (`no such table: PING`). Para hacer *health check* / ping ligero compatible con todos los firmwares, usar `TABLE_ID="PLU"`, `ACTION_ID="READ"`, `SQLW="1=0"` (cero filas transferidas).
+- **Nota validada sobre `PING:READ` y `SQLW`:** En firmware `5.1.4.270`, el servidor `XtraDataPort` devuelve `STATUS=8` (`no such table: PING`) para `PING:READ`, e **ignora `SQLW="1=0"` en `PLU:READ`** (devolviendo el catálogo completo de PLUs, p. ej. 7,276 registros). Para *health check* / ping ligero compatible con todos los firmwares, usar **`DT:READONE`** (~90 ms, 1 solo registro). Para lecturas masivas de `PLU:READ` o `MEDIA:READ` por Wi-Fi conviene usar timeouts amplios (≥ 90 s).
 
 ---
 
@@ -211,3 +211,18 @@ Verificado contra `MXBusiness/SOLEDAD_5.3.4.3419/Drivers/MXAPI/XMP5.1.0.0.DRI`, 
 - **Esquema XML (`KDE_Design.xsd`):** Raíz `<menu id capability type name pages dynamic_keyboard_type?>` conteniendo uno o más `<keyboard reference name unassigned menu_image? media_id?>` (`<properties>`, `<overlay>`, `<keys>`, `<thumbnail>`, `<images>?`) y bloque opcional `<images>` a nivel de `<menu>`.
 - **Perfiles `XM Series` (`5100`/`5200`):** `60` = Main Screen, `61` = More Bar, `62` = Fixed Keys, `63` = Payment, `64` = User Functions, `65` = Operators.
 - **Teclado activo en máquina:** `MACH.PKID` (`product_keyboard_id`) referencia el `KID` activo en la báscula.
+
+---
+
+## 9. Hallazgos Validados en Hardware Real (`XTi200` Firmware `5.1.4.270`, `192.168.10.115`)
+
+Validado en modo **estrictamente solo lectura** contra `XTi200` Wi-Fi (`Serie 23290161`, `ABR30-000413`, Schema `5.1.0.0`, 7,276 PLUs):
+
+- **`LFMT` y `DKYB` solo devuelven `CLOB` y no soportan `READONE`:**
+  - `LFMT:READ` devuelve registros únicamente con `CLOB` (sin campo `PFID`); el ID viene en `<SCALE_LABEL ... label_id="...">`.
+  - `DKYB:READ` devuelve registros únicamente con `CLOB` (sin campo `KID`); el ID viene en `<menu ... id="...">`.
+  - Tanto `LFMT:READONE` como `DKYB:READONE` responden `STATUS=5` (`Unknown ACTION_ID 'READONE'`), por lo que el driver hace fallback automático a `READ`.
+- **Descubrimiento UDP `23453` por Wi-Fi:** Cuando Ethernet está inactivo (`<Field name="IPAddress" active="No">192.168.0.1</Field>`) y Wi-Fi está activo (`WirelessIPAddress=192.168.10.115`), se debe priorizar la IP origen del paquete UDP (o `WirelessIPAddress`) y su `WirelessMACAddress`, y componer el modelo `Model + ModelNumber` (`XTi200`).
+- **`ASSET:READONE` y `DIAG:READONE`:** `ASSET:READONE` devuelve XML `<scale><details>...</details><hardware>...<field name="...">` (con `<field>` en minúscula, 45+ campos); `DIAG:READONE` devuelve `STATUS=0` con `0` registros cuando no hay alertas activas.
+- **`MACH:READ`:** Puede devolver una fila inicial vacía (`MID=""`, `IPAD=""`) seguida de la fila real identificada por `MID = MACAddress`; el driver busca coincidencia por `MACAddress`/`WirelessMACAddress` antes de hacer fallback.
+- **Tablas `*TOT` (`GTOT`, `DTOT`, `LGTOT`, `OTOT`, `MCTOT`, `PLUTOT`):** En `5.1.4.270` (`ISCRole=StandAlone`) devuelven `STATUS=8` (`SQLITE_ERROR[1]: no such table`).

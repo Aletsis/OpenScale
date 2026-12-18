@@ -172,12 +172,71 @@ pub fn encode_datetime_write(
 }
 
 /// Parses an `ASSET:READONE` record into [`XtiAssetInfo`].
+///
+/// Supports both `<Field name="Key">Value</Field>` and the real XTi200 XML schema
+/// (`<scale><details><model_number>...</model_number>...` + `<field name="cpu">...</field>`).
 pub fn parse_asset_record(rec: &BTreeMap<String, Vec<u8>>) -> XtiAssetInfo {
     let raw_xml = rec
         .get("CLOB")
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
-    let fields = parse_xml_fields(&raw_xml);
+    let mut fields = parse_xml_fields(&raw_xml);
+
+    // Real XTi200 firmware uses lowercase `<field name="...">...</field>` inside `<hardware>`.
+    let mut rest = raw_xml.as_str();
+    while let Some(start) = rest.find("<field") {
+        rest = &rest[start + 6..];
+        let Some(tag_end) = rest.find('>') else {
+            break;
+        };
+        let attrs = &rest[..tag_end];
+        rest = &rest[tag_end + 1..];
+        let Some(close_idx) = rest.find("</field>") else {
+            break;
+        };
+        let value = rest[..close_idx].trim().to_string();
+        rest = &rest[close_idx + 8..];
+
+        if let Some(name_start) = attrs.find("name=\"") {
+            let after = &attrs[name_start + 6..];
+            if let Some(name_end) = after.find('"') {
+                let name = after[..name_end].trim();
+                if !name.is_empty() && !value.is_empty() {
+                    fields.entry(name.to_string()).or_insert(value);
+                }
+            }
+        }
+    }
+
+    // Extract top-level `<scale><details>` leaf tags when present.
+    if let Some(det_start) = raw_xml.find("<details>")
+        && let Some(det_rel_end) = raw_xml[det_start + 9..].find("</details>")
+    {
+        let details = &raw_xml[det_start + 9..det_start + 9 + det_rel_end];
+        for tag in [
+            "type",
+            "model_number",
+            "model",
+            "serial_number",
+            "asset_id",
+            "version",
+        ] {
+            let open = format!("<{tag}>");
+            let close = format!("</{tag}>");
+            if let Some(s) = details.find(&open) {
+                let after = &details[s + open.len()..];
+                if let Some(e) = after.find(&close) {
+                    let val = after[..e].trim();
+                    if !val.is_empty() {
+                        fields
+                            .entry(tag.to_string())
+                            .or_insert_with(|| val.to_string());
+                    }
+                }
+            }
+        }
+    }
+
     XtiAssetInfo { raw_xml, fields }
 }
 
@@ -237,5 +296,49 @@ mod tests {
             .is_err()
         );
         assert!(parse_xti_datetime("not-a-date").is_err());
+    }
+
+    #[test]
+    fn parse_asset_record_extracts_xti200_details_and_lowercase_fields() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<scale>
+  <details>
+    <type>Xtra</type>
+    <model_number>XT 200</model_number>
+    <model>XTi</model>
+    <serial_number>23290161</serial_number>
+    <version>5.1.4.270</version>
+  </details>
+  <hardware>
+    <device type="main board">
+      <details>
+        <field name="os">Linux OpenSuse 13.2</field>
+        <field name="cpu">Intel(R) Atom(TM) CPU  E3826  </field>
+      </details>
+    </device>
+  </hardware>
+</scale>"#;
+        let rec = BTreeMap::from([("CLOB".to_string(), xml.as_bytes().to_vec())]);
+        let info = parse_asset_record(&rec);
+        assert_eq!(
+            info.fields.get("model_number").map(String::as_str),
+            Some("XT 200")
+        );
+        assert_eq!(
+            info.fields.get("serial_number").map(String::as_str),
+            Some("23290161")
+        );
+        assert_eq!(
+            info.fields.get("version").map(String::as_str),
+            Some("5.1.4.270")
+        );
+        assert_eq!(
+            info.fields.get("os").map(String::as_str),
+            Some("Linux OpenSuse 13.2")
+        );
+        assert_eq!(
+            info.fields.get("cpu").map(String::as_str),
+            Some("Intel(R) Atom(TM) CPU  E3826")
+        );
     }
 }

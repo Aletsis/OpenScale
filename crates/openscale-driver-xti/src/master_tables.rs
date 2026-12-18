@@ -448,11 +448,42 @@ fn extract_xml_attr(xml: &str, attr: &str) -> Option<String> {
     Some(xml[start..end].to_string())
 }
 
+fn extract_root_tag_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
+    let open_prefix = format!("<{tag}");
+    let tag_start = xml.find(&open_prefix)?;
+    let after_name = &xml[tag_start + open_prefix.len()..];
+    let tag_end = after_name.find('>')?;
+    let attrs = &after_name[..tag_end];
+    let needle = format!("{attr}=\"");
+    let mut search_start = 0;
+    while let Some(rel) = attrs[search_start..].find(&needle) {
+        let pos = search_start + rel;
+        let preceded_by_ws = pos == 0
+            || attrs[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if preceded_by_ws {
+            let val_start = pos + needle.len();
+            let val_end = val_start + attrs[val_start..].find('"')?;
+            return Some(attrs[val_start..val_end].to_string());
+        }
+        search_start = pos + needle.len();
+    }
+    None
+}
+
 pub fn label_from_xti_record(
     rec: &BTreeMap<String, Vec<u8>>,
     store_id: Uuid,
 ) -> Result<LabelFormat, DriverError> {
-    let pfid = get_u16(rec, "PFID");
+    let xml = get_str(rec, "CLOB").unwrap_or_default();
+    let pfid = match get_u16(rec, "PFID") {
+        id if id >= 1 => id,
+        _ => extract_root_tag_attr(&xml, "SCALE_LABEL", "label_id")
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .unwrap_or(0),
+    };
     if pfid == 0 {
         return Err(DriverError::Protocol {
             code: None,
@@ -462,9 +493,9 @@ pub fn label_from_xti_record(
     let ft2 = get_u16(rec, "FT2");
     let gap = get_u32(rec, "GAP");
     let clobfile = get_str(rec, "CLOBFILE").unwrap_or_else(|| format!("label_{pfid}.awx"));
-    let xml = get_str(rec, "CLOB").unwrap_or_default();
 
-    let name = extract_xml_attr(&xml, "name")
+    let name = extract_root_tag_attr(&xml, "SCALE_LABEL", "name")
+        .or_else(|| extract_xml_attr(&xml, "name"))
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("XTi Label {pfid}"));
     // `.awx` stores ROLL_WIDTH / LABEL_HEIGHT in hundredths of mm (e.g. 4800 = 48.0mm = 480 tenths_mm)
@@ -571,22 +602,29 @@ pub fn label_to_xti_fields(fmt: &LabelFormat) -> Result<Vec<(String, Vec<u8>)>, 
 pub fn keyboard_from_xti_record(
     rec: &BTreeMap<String, Vec<u8>>,
 ) -> Result<ScaleKeyboardSnapshot, DriverError> {
-    let kid = get_u32(rec, "KID");
+    let xml = get_str(rec, "CLOB").unwrap_or_default();
+    let kid = match get_u32(rec, "KID") {
+        id if id >= 1 => id,
+        _ => extract_root_tag_attr(&xml, "menu", "id")
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0),
+    };
     if kid == 0 {
         return Err(DriverError::Protocol {
             code: None,
             message: "XTi DKYB record missing valid KID >= 1".to_string(),
         });
     }
-    let xml = get_str(rec, "CLOB").unwrap_or_default();
     let clob_file = get_str(rec, "CLOBFILE").filter(|s| !s.trim().is_empty());
 
-    let name = extract_xml_attr(&xml, "name")
+    let name = extract_root_tag_attr(&xml, "menu", "name")
+        .or_else(|| extract_xml_attr(&xml, "name"))
         .filter(|s| !s.trim().is_empty())
         .or_else(|| get_str(rec, "DESC").filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| format!("XTi Keyboard {kid}"));
 
-    let keyboard_type = extract_xml_attr(&xml, "type")
+    let keyboard_type = extract_root_tag_attr(&xml, "menu", "type")
+        .or_else(|| extract_xml_attr(&xml, "type"))
         .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(60);
 
@@ -763,5 +801,39 @@ mod tests {
             ..fmt
         };
         assert!(barcode_to_xti_fields(&bad_bmc).is_err());
+    }
+
+    #[test]
+    fn lfmt_clob_only_extracts_label_id_from_scale_label_tag() {
+        let store_id = new_id();
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<SCALE_LABEL name="Basic Nutri Label" units="0.1mm" valid_label="true" label_id="40">
+  <STATIONERY continuous="false" name="4800 x 4000">
+    <ROLL_WIDTH>4800</ROLL_WIDTH>
+    <LABEL_HEIGHT>4000</LABEL_HEIGHT>
+  </STATIONERY>
+</SCALE_LABEL>"#;
+        let rec = BTreeMap::from([("CLOB".to_string(), xml.as_bytes().to_vec())]);
+        let decoded = label_from_xti_record(&rec, store_id).unwrap();
+        assert_eq!(decoded.pfid, 40);
+        assert_eq!(decoded.name, "Basic Nutri Label");
+        assert_eq!(decoded.width_tenths_mm, 480);
+        assert_eq!(decoded.height_tenths_mm, 400);
+    }
+
+    #[test]
+    fn dkyb_clob_only_extracts_menu_id_name_and_type_from_menu_tag() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<menu name="Product" id="1" type="60" pages="0">
+  <keyboard name="PLU keys" reference="1" unassigned="false">
+    <properties><property type="grid" name="rows">4</property></properties>
+  </keyboard>
+</menu>"#;
+        let rec = BTreeMap::from([("CLOB".to_string(), xml.as_bytes().to_vec())]);
+        let decoded = keyboard_from_xti_record(&rec).unwrap();
+        assert_eq!(decoded.menu_id, 1);
+        assert_eq!(decoded.name, "Product");
+        assert_eq!(decoded.keyboard_type, 60);
+        assert!(decoded.raw_xml.as_deref().unwrap().contains("<menu"));
     }
 }

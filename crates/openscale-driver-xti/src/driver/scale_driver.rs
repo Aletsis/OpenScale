@@ -43,6 +43,13 @@ fn config_patch_from_json(
     })
 }
 
+/// Returns true when XTi firmware (e.g. 5.1.4.270) rejects `READONE` with `STATUS=5`
+/// (`Unknown ACTION_ID 'READONE'`), as happens for `LFMT` and `DKYB`.
+fn is_unsupported_readone(err: &DriverError) -> bool {
+    matches!(err, DriverError::Protocol { code: Some(5), .. })
+        || matches!(err, DriverError::Protocol { message, .. } if message.contains("Unknown ACTION_ID"))
+}
+
 #[async_trait]
 impl ScaleDriver for XtiDriver {
     fn capabilities(&self) -> DriverCapabilities {
@@ -100,11 +107,10 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn ping(&mut self) -> Result<(), DriverError> {
-        // Real XTi firmware (e.g. 5.1.4.270) executes TABLE_ID directly against its internal
-        // SQLite DB and does not have a "PING" table. A zero-row PLU query with SQLW="1=0"
-        // verifies live DB + TCP roundtrip without transferring any PLU records.
-        let fields = vec![("SQLW".to_string(), b"1=0".to_vec())];
-        let _ = self.send_instruction("PLU", "READ", &fields).await?;
+        // Real XTi firmware (e.g. 5.1.4.270) does not have a "PING" table and ignores
+        // `SQLW="1=0"` on `PLU:READ` (streaming the full PLU catalog, e.g. 7,000+ rows).
+        // `DT:READONE` verifies live TCP + scale roundtrip in ~90 ms with a single tiny row.
+        let _ = self.send_instruction("DT", "READONE", &[]).await?;
         Ok(())
     }
 
@@ -227,10 +233,17 @@ impl ScaleDriver for XtiDriver {
     ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
         let kid = menu_id.max(1);
         let fields = vec![("F1".to_string(), kid.to_string().into_bytes())];
-        let batch = self.send_instruction("DKYB", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
-            None => Ok(None),
+        match self.send_instruction("DKYB", "READONE", &fields).await {
+            Ok(batch) => match batch.records.first() {
+                Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
+                None => Ok(None),
+            },
+            Err(err) if is_unsupported_readone(&err) => Ok(self
+                .list_keyboard_designs()
+                .await?
+                .into_iter()
+                .find(|kb| kb.menu_id == kid)),
+            Err(err) => Err(err),
         }
     }
 
@@ -422,10 +435,17 @@ impl ScaleDriver for XtiDriver {
 
     async fn read_label_format(&mut self, pfid: u16) -> Result<Option<LabelFormat>, DriverError> {
         let fields = vec![("F1".to_string(), pfid.to_string().into_bytes())];
-        let batch = self.send_instruction("LFMT", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(label_from_xti_record(rec, self.config.store_id)?)),
-            None => Ok(None),
+        match self.send_instruction("LFMT", "READONE", &fields).await {
+            Ok(batch) => match batch.records.first() {
+                Some(rec) => Ok(Some(label_from_xti_record(rec, self.config.store_id)?)),
+                None => Ok(None),
+            },
+            Err(err) if is_unsupported_readone(&err) => Ok(self
+                .list_label_formats()
+                .await?
+                .into_iter()
+                .find(|fmt| fmt.pfid == pfid)),
+            Err(err) => Err(err),
         }
     }
 

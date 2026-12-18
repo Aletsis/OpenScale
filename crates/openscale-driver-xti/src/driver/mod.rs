@@ -53,19 +53,28 @@ impl XtiDriver {
         self.banner.as_ref()
     }
 
+    pub(super) fn read_timeout_for(&self, table_id: &str, action_id: &str) -> Duration {
+        // Large bulk reads (e.g. PLU:READ with 7,000+ records or MEDIA:READ with 200+ blobs
+        // over Wi-Fi) transfer the entire table in one response batch and need a wider deadline.
+        if action_id == "READ" {
+            let min_secs = if matches!(table_id, "PLU" | "MEDIA") {
+                90
+            } else {
+                30
+            };
+            self.config.io_timeout.max(Duration::from_secs(min_secs))
+        } else {
+            self.config.io_timeout
+        }
+    }
+
     pub(super) async fn send_instruction(
         &mut self,
         table_id: &str,
         action_id: &str,
         fields: &[(String, Vec<u8>)],
     ) -> Result<ResponseBatch, DriverError> {
-        // Bulk table reads (e.g. PLU:READ with 700+ records) transfer the entire catalog
-        // in one response batch and need a wider read deadline than single-record ops.
-        let read_timeout = if action_id == "READ" {
-            self.config.io_timeout.max(Duration::from_secs(30))
-        } else {
-            self.config.io_timeout
-        };
+        let read_timeout = self.read_timeout_for(table_id, action_id);
         self.send_instruction_with_timeout(table_id, action_id, fields, read_timeout)
             .await
     }
