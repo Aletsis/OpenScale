@@ -820,8 +820,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     try {
       let savedCount = 0;
       for (const fmt of scaleFormats) {
-        const existingDomain =
-          localDomainByPfid[fmt.pfid] ?? domainFormatsByPfid[fmt.pfid] ?? null;
+        const existingDomain = localDomainByPfid[fmt.pfid] ?? domainFormatsByPfid[fmt.pfid] ?? null;
         const payload = modelToLabelFormat(
           {
             ...fmt,
@@ -1653,9 +1652,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                     ) : (
                       <Database className="h-3 w-3" />
                     )}
-                    {isSavingAllLocal
-                      ? t("labels.savingAllToLocal")
-                      : t("labels.saveAllToLocal")}
+                    {isSavingAllLocal ? t("labels.savingAllToLocal") : t("labels.saveAllToLocal")}
                   </Button>
                 )}
                 <span className="text-xs text-muted-foreground">
