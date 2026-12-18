@@ -630,13 +630,32 @@ async fn service_master_tables_barcodes_labels_and_sales() {
         raw_xml: None,
         meta: meta.clone(),
     };
-    app.upsert_label_format(lbl.clone()).await.unwrap();
+    let saved_lbl = app.upsert_label_format(lbl.clone()).await.unwrap();
+    assert_eq!(saved_lbl.id, lbl.id);
+    assert!(app.get_label_format(lbl.id).await.unwrap().is_some());
+
+    // Updating same (family, pfid) with a new UUID returns the canonical existing UUID
+    let mut updated_lbl = lbl.clone();
+    updated_lbl.id = new_id();
+    updated_lbl.name = "Lbl v2".to_string();
+    let canonical_lbl = app.upsert_label_format(updated_lbl).await.unwrap();
+    assert_eq!(canonical_lbl.id, lbl.id);
+    assert_eq!(canonical_lbl.name, "Lbl v2");
 
     assert_eq!(app.list_departments().await.unwrap().len(), 1);
     assert_eq!(app.list_tares().await.unwrap().len(), 1);
     assert_eq!(app.list_tax_rates().await.unwrap().len(), 1);
     assert_eq!(app.list_stored_texts().await.unwrap().len(), 1);
     assert_eq!(app.list_barcode_formats().await.unwrap().len(), 1);
+    assert_eq!(app.list_label_formats().await.unwrap().len(), 1);
+
+    // Delete and verify soft-delete hides it, then restore for subsequent checks
+    assert!(app.delete_label_format(lbl.id).await.unwrap());
+    assert!(!app.delete_label_format(lbl.id).await.unwrap());
+    assert!(app.get_label_format(lbl.id).await.unwrap().is_none());
+    assert_eq!(app.list_label_formats().await.unwrap().len(), 0);
+    let restored_lbl = app.upsert_label_format(lbl.clone()).await.unwrap();
+    assert_eq!(restored_lbl.id, lbl.id);
     assert_eq!(app.list_label_formats().await.unwrap().len(), 1);
 
     let sent = app.sync_master_tables(xs_ok.id).await.unwrap();

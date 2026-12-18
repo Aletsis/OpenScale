@@ -442,6 +442,7 @@ pub fn run() {
             scale_deploy_barcode_format,
             list_label_formats,
             upsert_label_format,
+            delete_label_format,
             scale_list_label_formats,
             scale_write_label_format,
             deploy_keyboard_design,

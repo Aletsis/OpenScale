@@ -195,6 +195,19 @@ pub async fn upsert_label_format(
 }
 
 #[tauri::command]
+pub async fn delete_label_format(
+    state: State<'_, DesktopState>,
+    id: Uuid,
+) -> Result<bool, String> {
+    let ctx = format!("label_format_uuid={id}");
+    state
+        .app
+        .delete_label_format(id)
+        .await
+        .map_err(|e| log_cmd_err("delete_label_format", &ctx, e))
+}
+
+#[tauri::command]
 pub async fn scale_list_label_formats(
     state: State<'_, DesktopState>,
     scale_id: Uuid,

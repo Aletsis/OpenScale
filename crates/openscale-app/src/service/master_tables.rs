@@ -358,18 +358,51 @@ impl OpenScaleApp {
             .await?)
     }
 
-    /// Saves a label format in the local catalog.
+    /// Gets a single active label format by its persisted ID.
+    pub async fn get_label_format(&self, id: Uuid) -> Result<Option<LabelFormat>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        Ok(self
+            .master_tables_repo()
+            .get_label_format(self.store_id, id)
+            .await?)
+    }
+
+    /// Saves a label format in the local catalog and returns the canonical persisted row.
     pub async fn upsert_label_format(&self, fmt: LabelFormat) -> Result<LabelFormat, AppError> {
         self.authorize(Permission::ManageMasterTables)?;
         self.master_tables_repo().upsert_label_format(&fmt).await?;
+        let saved = self
+            .master_tables_repo()
+            .get_label_format_by_pfid(self.store_id, fmt.family, fmt.pfid)
+            .await?
+            .unwrap_or(fmt);
         self.record_audit(
             "upsert_label_format",
             "label_format",
-            Some(fmt.id.to_string()),
-            Some(json!({ "name": fmt.name })),
+            Some(saved.id.to_string()),
+            Some(json!({ "name": saved.name, "pfid": saved.pfid, "family": saved.family })),
         )
         .await;
-        Ok(fmt)
+        Ok(saved)
+    }
+
+    /// Soft-deletes a label format from the local catalog.
+    pub async fn delete_label_format(&self, id: Uuid) -> Result<bool, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
+        let deleted = self
+            .master_tables_repo()
+            .soft_delete_label_format(self.store_id, id)
+            .await?;
+        if deleted {
+            self.record_audit(
+                "delete_label_format",
+                "label_format",
+                Some(id.to_string()),
+                None,
+            )
+            .await;
+        }
+        Ok(deleted)
     }
 
     /// Reads all active/populated label formats directly from a registered scale's TCP actor.
@@ -398,14 +431,19 @@ impl OpenScaleApp {
         }
         handle.upsert_label_format(fmt.clone()).await?;
         self.master_tables_repo().upsert_label_format(&fmt).await?;
+        let saved = self
+            .master_tables_repo()
+            .get_label_format_by_pfid(self.store_id, fmt.family, fmt.pfid)
+            .await?
+            .unwrap_or(fmt);
         self.record_audit(
             "write_scale_label_format",
             "label_format",
-            Some(format!("{scale_id}:{}", fmt.id)),
+            Some(format!("{scale_id}:{}", saved.id)),
             None,
         )
         .await;
-        Ok(fmt)
+        Ok(saved)
     }
 
     /// Pushes all active local master tables to a target scale.
