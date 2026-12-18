@@ -72,6 +72,22 @@ pub trait MasterTablesPort: Send + Sync {
         family: Option<ScaleFamily>,
     ) -> Result<Vec<BarcodeFormat>, StorageError>;
     async fn upsert_label_format(&self, fmt: &LabelFormat) -> Result<(), StorageError>;
+    async fn get_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<LabelFormat>, StorageError>;
+    async fn get_label_format_by_pfid(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        pfid: u16,
+    ) -> Result<Option<LabelFormat>, StorageError>;
+    async fn soft_delete_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<bool, StorageError>;
     async fn list_label_formats(&self, store_id: Uuid) -> Result<Vec<LabelFormat>, StorageError>;
     async fn list_label_formats_by_family(
         &self,
@@ -365,6 +381,31 @@ impl MasterTablesPort for MasterTablesRepository {
 
     async fn upsert_label_format(&self, fmt: &LabelFormat) -> Result<(), StorageError> {
         MasterTablesRepository::upsert_label_format(self, fmt).await
+    }
+
+    async fn get_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<LabelFormat>, StorageError> {
+        MasterTablesRepository::get_label_format(self, store_id, id).await
+    }
+
+    async fn get_label_format_by_pfid(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        pfid: u16,
+    ) -> Result<Option<LabelFormat>, StorageError> {
+        MasterTablesRepository::get_label_format_by_pfid(self, store_id, family, pfid).await
+    }
+
+    async fn soft_delete_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<bool, StorageError> {
+        MasterTablesRepository::soft_delete_label_format(self, store_id, id).await
     }
 
     async fn list_label_formats(&self, store_id: Uuid) -> Result<Vec<LabelFormat>, StorageError> {

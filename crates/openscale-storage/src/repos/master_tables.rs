@@ -395,6 +395,66 @@ impl MasterTablesRepository {
         Ok(())
     }
 
+    /// Obtiene un formato de etiqueta activo por su identificador persistido.
+    pub async fn get_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<LabelFormat>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at FROM label_formats WHERE store_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(store_id.to_string())
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(parse_label_format).transpose()
+    }
+
+    /// Obtiene un formato de etiqueta activo por familia y PFID.
+    pub async fn get_label_format_by_pfid(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        pfid: u16,
+    ) -> Result<Option<LabelFormat>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, store_id, family, pfid, name, width_tenths_mm, height_tenths_mm, definition_json, raw_binary, raw_xml, sync_version, updated_at, deleted_at FROM label_formats WHERE store_id = ? AND family = ? AND pfid = ? AND deleted_at IS NULL",
+        )
+        .bind(store_id.to_string())
+        .bind(family_to_str(family))
+        .bind(i64::from(pfid))
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(parse_label_format).transpose()
+    }
+
+    /// Marca como eliminado (soft-delete) un formato de etiqueta por su identificador.
+    pub async fn soft_delete_label_format(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<bool, StorageError> {
+        let now = Utc::now().to_rfc3339();
+        let res = sqlx::query(
+            r#"
+            UPDATE label_formats
+            SET deleted_at = ?, updated_at = ?, sync_version = sync_version + 1
+            WHERE store_id = ? AND id = ? AND deleted_at IS NULL
+            "#,
+        )
+        .bind(&now)
+        .bind(&now)
+        .bind(store_id.to_string())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
     /// Lista los formatos de etiqueta activos de una tienda.
     pub async fn list_label_formats(
         &self,
@@ -426,24 +486,25 @@ impl MasterTablesRepository {
             .await?
         };
 
-        rows.into_iter()
-            .map(|row| {
-                let fam_str: String = row.try_get("family")?;
-                Ok(LabelFormat {
-                    id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-                    family: str_to_family(&fam_str)?,
-                    pfid: row.try_get::<i64, _>("pfid")? as u16,
-                    name: row.try_get("name")?,
-                    width_tenths_mm: row.try_get::<i64, _>("width_tenths_mm")? as u16,
-                    height_tenths_mm: row.try_get::<i64, _>("height_tenths_mm")? as u16,
-                    definition_json: row.try_get("definition_json")?,
-                    raw_binary: row.try_get("raw_binary")?,
-                    raw_xml: row.try_get("raw_xml")?,
-                    meta: parse_meta(&row)?,
-                })
-            })
-            .collect()
+        rows.iter().map(parse_label_format).collect()
     }
+}
+
+/// Convierte una fila SQLite de `label_formats` en el modelo de dominio [`LabelFormat`].
+fn parse_label_format(row: &sqlx::sqlite::SqliteRow) -> Result<LabelFormat, StorageError> {
+    let fam_str: String = row.try_get("family")?;
+    Ok(LabelFormat {
+        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        family: str_to_family(&fam_str)?,
+        pfid: row.try_get::<i64, _>("pfid")? as u16,
+        name: row.try_get("name")?,
+        width_tenths_mm: row.try_get::<i64, _>("width_tenths_mm")? as u16,
+        height_tenths_mm: row.try_get::<i64, _>("height_tenths_mm")? as u16,
+        definition_json: row.try_get("definition_json")?,
+        raw_binary: row.try_get("raw_binary")?,
+        raw_xml: row.try_get("raw_xml")?,
+        meta: parse_meta(row)?,
+    })
 }
 
 /// Extrae y valida los metadatos de sincronización compartidos por las tablas maestras.
@@ -589,5 +650,125 @@ mod tests {
             .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn label_formats_crud_coexistence_and_resurrection() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let repo = MasterTablesRepository::new(db.pool().clone());
+
+        let xs_id = new_id();
+        let xti_id = new_id();
+
+        let xs_fmt = LabelFormat {
+            id: xs_id,
+            family: ScaleFamily::AveryBerkelXs,
+            pfid: 10,
+            name: "Carnicería XS".to_string(),
+            width_tenths_mm: 590,
+            height_tenths_mm: 400,
+            definition_json: r#"{"fields":[]}"#.to_string(),
+            raw_binary: Some(vec![1, 2, 3]),
+            raw_xml: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        let xti_fmt = LabelFormat {
+            id: xti_id,
+            family: ScaleFamily::AveryBerkelXti,
+            pfid: 10,
+            name: "Carnicería XTi".to_string(),
+            width_tenths_mm: 580,
+            height_tenths_mm: 400,
+            definition_json: r#"{"family":"avery_berkel_xti"}"#.to_string(),
+            raw_binary: None,
+            raw_xml: Some("<AWLabel/>".to_string()),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+
+        repo.upsert_label_format(&xs_fmt).await.unwrap();
+        repo.upsert_label_format(&xti_fmt).await.unwrap();
+
+        // Both families coexist on the same PFID=10
+        assert_eq!(
+            repo.list_label_formats(DEFAULT_LOCAL_STORE_ID)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        let fetched_xs = repo
+            .get_label_format(DEFAULT_LOCAL_STORE_ID, xs_id)
+            .await
+            .unwrap()
+            .expect("XS format should exist");
+        assert_eq!(fetched_xs.name, "Carnicería XS");
+        assert_eq!(fetched_xs.meta.sync_version, 1);
+
+        // Update via ON CONFLICT(store_id, family, pfid) preserves original id and increments sync_version
+        let mut updated_xs = xs_fmt.clone();
+        updated_xs.id = new_id();
+        updated_xs.name = "Carnicería XS v2".to_string();
+        repo.upsert_label_format(&updated_xs).await.unwrap();
+
+        let after_update = repo
+            .get_label_format_by_pfid(DEFAULT_LOCAL_STORE_ID, ScaleFamily::AveryBerkelXs, 10)
+            .await
+            .unwrap()
+            .expect("updated XS format should exist");
+        assert_eq!(after_update.id, xs_id);
+        assert_eq!(after_update.name, "Carnicería XS v2");
+        assert_eq!(after_update.meta.sync_version, 2);
+
+        // Soft-delete hides it from get/list and returns false on second delete
+        assert!(
+            repo.soft_delete_label_format(DEFAULT_LOCAL_STORE_ID, xs_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .soft_delete_label_format(DEFAULT_LOCAL_STORE_ID, xs_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.get_label_format(DEFAULT_LOCAL_STORE_ID, xs_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            repo.list_label_formats_by_family(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXs)
+            )
+            .await
+            .unwrap()
+            .len(),
+            0
+        );
+        // XTi on same PFID remains untouched
+        assert!(
+            repo.get_label_format(DEFAULT_LOCAL_STORE_ID, xti_id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // Re-upserting same (store_id, family, pfid) resurrects the soft-deleted row
+        let mut resurrected = xs_fmt.clone();
+        resurrected.id = new_id();
+        resurrected.name = "Carnicería XS v3".to_string();
+        repo.upsert_label_format(&resurrected).await.unwrap();
+
+        let after_resurrect = repo
+            .get_label_format_by_pfid(DEFAULT_LOCAL_STORE_ID, ScaleFamily::AveryBerkelXs, 10)
+            .await
+            .unwrap()
+            .expect("resurrected XS format should be active again");
+        assert_eq!(after_resurrect.id, xs_id);
+        assert_eq!(after_resurrect.name, "Carnicería XS v3");
+        assert!(after_resurrect.meta.deleted_at.is_none());
+        assert_eq!(after_resurrect.meta.sync_version, 4);
     }
 }
