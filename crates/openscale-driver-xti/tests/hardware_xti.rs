@@ -203,3 +203,18 @@ async fn live_xti_read_only_fase2_catalogs_and_totals_test() {
 
     driver.disconnect().await.expect("disconnect XTi");
 }
+
+#[tokio::test]
+#[ignore = "requires physical XTi scale reachable on LAN"]
+async fn live_xti_lan_discovery_test() {
+    let found = discover_xti_scales(Duration::from_secs(2), &[])
+        .await
+        .expect("discover XTi scales on LAN");
+    println!("XTi LAN discovery found ({}): {found:?}", found.len());
+    if let Ok(expected_ip) = std::env::var("OPENSCALE_TEST_XTI_IP") {
+        assert!(
+            found.iter().any(|s| s.ip_address == expected_ip),
+            "expected XTi scale at {expected_ip} in {found:?}"
+        );
+    }
+}
