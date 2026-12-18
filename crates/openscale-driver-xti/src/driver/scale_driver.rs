@@ -100,11 +100,10 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn ping(&mut self) -> Result<(), DriverError> {
-        // Real XTi firmware (e.g. 5.1.4.270) executes TABLE_ID directly against its internal
-        // SQLite DB and does not have a "PING" table. A zero-row PLU query with SQLW="1=0"
-        // verifies live DB + TCP roundtrip without transferring any PLU records.
-        let fields = vec![("SQLW".to_string(), b"1=0".to_vec())];
-        let _ = self.send_instruction("PLU", "READ", &fields).await?;
+        // Real XTi firmware (e.g. 5.1.4.270) does not have a "PING" table and ignores
+        // `SQLW="1=0"` on `PLU:READ` (streaming the full PLU catalog, e.g. 7,000+ rows).
+        // `DT:READONE` verifies live TCP + scale roundtrip in ~90 ms with a single tiny row.
+        let _ = self.send_instruction("DT", "READONE", &[]).await?;
         Ok(())
     }
 
