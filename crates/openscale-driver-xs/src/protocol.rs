@@ -19,6 +19,8 @@ pub const ENDIAN_NETWORK: u8 = b'N'; // 78
 
 pub const ACTION_REQUEST: u8 = b'Q'; // 81
 pub const ACTION_UPDATE: u8 = b'U'; // 85
+pub const ACTION_DOWNLOAD: u8 = b'D'; // 68 (KEY:WRITE in XsKeyProgramP8000)
+pub const ACTION_DELETE: u8 = b'L'; // 76 (KEY:DELETEONE in XsKeyProgramP8000)
 pub const ACTION_CLEAR: u8 = b'C'; // 67
 
 pub const CMD_CHANGE_PRICE: u16 = 5;
@@ -41,10 +43,11 @@ pub const CMD_MACH_TOTALS: u16 = 43;
 pub const CMD_ADVERT_ASSIGN: u16 = 44;
 pub const CMD_VERSION_DETAILS: u16 = 59;
 pub const CMD_OPERATORS: u16 = 60;
-pub const CMD_KEY_PROGRAM: u16 = 68;
 pub const CMD_AUDIT_CONFIG: u16 = 71;
 pub const CMD_GROUP_TOTALS: u16 = 74;
 pub const CMD_NETWORK_PARAMETERS: u16 = 86;
+/// `XsKeyProgramP8000` (`KEY:WRITE` `'D'`, `KEY:READONE` `'Q'`, `KEY:DELETEONE` `'L'`), verified in `mos.dll`.
+pub const CMD_KEY_PROGRAM: u16 = 119;
 pub const CMD_ASSETINFO: u16 = 121;
 pub const CMD_SCALE_REPORT_HEADER: u16 = 126;
 pub const CMD_MACHNETCONFIG: u16 = 128;

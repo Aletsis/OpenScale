@@ -5,7 +5,8 @@ use openscale_domain::types::new_id;
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
     LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
-    ScaleFamily, ScaleOperatorRecord, StoredText, SyncMetadata, Tare, TaxRate,
+    ScaleFamily, ScaleKeyboardSnapshot, ScaleOperatorRecord, StoredText, SyncMetadata, Tare,
+    TaxRate,
 };
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use tokio::io::AsyncWriteExt;
@@ -16,7 +17,10 @@ use crate::codec::{
     decode_plu_read, decode_version_details, encode_change_price, encode_datetime,
     encode_plu_search_header, encode_plu_write,
 };
-use crate::keyboard::encode_key_program_payload;
+use crate::keyboard::{
+    KTY_XS_STANDARD, decode_key_program_payload, encode_key_program_payload,
+    encode_key_read_request,
+};
 use crate::label_formats::LabelFormatRecord;
 use crate::machine_params::MachineParameters;
 use crate::master_tables::{
@@ -29,14 +33,14 @@ use crate::master_tables::{
 };
 use crate::network_params::NetworkParameters;
 use crate::protocol::{
-    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, CMD_ASSETINFO, CMD_BARCODE_FORMATS,
-    CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS, CMD_GRAND_TOTALS,
-    CMD_GROUP_TOTALS, CMD_KEY_PROGRAM, CMD_MACH_TOTALS, CMD_MACHNETCONFIG, CMD_MEDIA,
-    CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD, CMD_PLU_TOTALS, CMD_STORED_TARE,
-    CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO, CVN_BARCODE_FORMATS,
-    CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES, CVN_KEY_PROGRAM, CVN_MACHNETCONFIG,
-    CVN_MEDIA, CVN_OPERATORS, CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_STORED_TARE, CVN_STORED_TEXT,
-    CVN_TAX_RATES, CVN_TOTALS_BASIC, CVN_VERSION_DETAILS, STATUS_NO_TOTALS_FOUND,
+    ACTION_CLEAR, ACTION_DOWNLOAD, ACTION_REQUEST, ACTION_UPDATE, CMD_ASSETINFO,
+    CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_NAMES, CMD_DEPT_TOTALS,
+    CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_KEY_PROGRAM, CMD_MACH_TOTALS, CMD_MACHNETCONFIG,
+    CMD_MEDIA, CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD, CMD_PLU_TOTALS,
+    CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS, CVN_ASSETINFO,
+    CVN_BARCODE_FORMATS, CVN_CHANGE_PRICE, CVN_DATE_AND_TIME, CVN_DEPT_NAMES, CVN_KEY_PROGRAM,
+    CVN_MACHNETCONFIG, CVN_MEDIA, CVN_OPERATORS, CVN_PLU_RECORD, CVN_PLU_TOTALS, CVN_STORED_TARE,
+    CVN_STORED_TEXT, CVN_TAX_RATES, CVN_TOTALS_BASIC, CVN_VERSION_DETAILS, STATUS_NO_TOTALS_FOUND,
     STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND, STATUS_SUCCESS,
 };
 use crate::sales::{
@@ -629,7 +633,7 @@ impl ScaleDriver for XsDriver {
         for key in &payload.keys {
             let wire = encode_key_program_payload(key)?;
             let (status, _) = self
-                .send_command(CMD_KEY_PROGRAM, ACTION_UPDATE, CVN_KEY_PROGRAM, &wire)
+                .send_command(CMD_KEY_PROGRAM, ACTION_DOWNLOAD, CVN_KEY_PROGRAM, &wire)
                 .await?;
             if status != STATUS_SUCCESS {
                 return Err(DriverError::Protocol {
@@ -643,6 +647,53 @@ impl ScaleDriver for XsDriver {
             written += 1;
         }
         Ok(written)
+    }
+
+    async fn read_keyboard_design(
+        &mut self,
+        menu_id: u32,
+    ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
+        let kid = menu_id.max(1);
+        let keyboard_type = KTY_XS_STANDARD;
+        let max_positions: u16 = 58;
+        let mut keys = Vec::new();
+
+        for kp in 1..=max_positions {
+            let req = encode_key_read_request(kid, keyboard_type, kp)?;
+            let (status, resp) = self
+                .send_command(CMD_KEY_PROGRAM, ACTION_REQUEST, CVN_KEY_PROGRAM, &req)
+                .await?;
+            if status != STATUS_SUCCESS {
+                continue;
+            }
+            if let Ok(decoded) = decode_key_program_payload(&resp, keyboard_type)
+                && decoded.active
+                && (decoded.operation_id != 0 || decoded.xs_scale_code.is_some())
+            {
+                keys.push(decoded);
+            }
+        }
+
+        if keys.is_empty() {
+            return Ok(None);
+        }
+
+        Ok(Some(ScaleKeyboardSnapshot {
+            family: ScaleFamily::AveryBerkelXs,
+            menu_id: kid,
+            name: format!("XS 58 Teclas (KID {kid})"),
+            keyboard_type,
+            keys,
+            raw_xml: None,
+            clob_file: None,
+        }))
+    }
+
+    async fn list_keyboard_designs(&mut self) -> Result<Vec<ScaleKeyboardSnapshot>, DriverError> {
+        match self.read_keyboard_design(1).await? {
+            Some(snapshot) => Ok(vec![snapshot]),
+            None => Ok(Vec::new()),
+        }
     }
 
     async fn list_departments(&mut self) -> Result<Vec<Department>, DriverError> {

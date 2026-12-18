@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use openscale_domain::types::new_id;
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, MediaAsset, ScaleFamily, StoredText, SyncMetadata,
-    Tare, TaxRate,
+    BarcodeFormat, Department, LabelFormat, MediaAsset, ScaleFamily, ScaleKeyboardSnapshot,
+    StoredText, SyncMetadata, Tare, TaxRate,
 };
 use openscale_driver::DriverError;
 use serde::{Deserialize, Serialize};
@@ -562,6 +562,47 @@ pub fn label_to_xti_fields(fmt: &LabelFormat) -> Result<Vec<(String, Vec<u8>)>, 
         ("CLOB".to_string(), def.xml.into_bytes()),
         ("CLOBFILE".to_string(), clobfile.into_bytes()),
     ])
+}
+
+/// Parses an XTi `DKYB:READ` / `DKYB:READONE` record into a [`ScaleKeyboardSnapshot`].
+///
+/// Verified against `XMP5.1.0.0.DRI` / `XMP5.3.0.0.DRI` (`#708 DKYB:READONE`, `#908 DKYB:READ`)
+/// and `KDE_Design.xsd`.
+pub fn keyboard_from_xti_record(
+    rec: &BTreeMap<String, Vec<u8>>,
+) -> Result<ScaleKeyboardSnapshot, DriverError> {
+    let kid = get_u32(rec, "KID");
+    if kid == 0 {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: "XTi DKYB record missing valid KID >= 1".to_string(),
+        });
+    }
+    let xml = get_str(rec, "CLOB").unwrap_or_default();
+    let clob_file = get_str(rec, "CLOBFILE").filter(|s| !s.trim().is_empty());
+
+    let name = extract_xml_attr(&xml, "name")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| get_str(rec, "DESC").filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| format!("XTi Keyboard {kid}"));
+
+    let keyboard_type = extract_xml_attr(&xml, "type")
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(60);
+
+    Ok(ScaleKeyboardSnapshot {
+        family: ScaleFamily::AveryBerkelXti,
+        menu_id: kid,
+        name,
+        keyboard_type,
+        keys: Vec::new(),
+        raw_xml: if xml.trim().is_empty() {
+            None
+        } else {
+            Some(xml)
+        },
+        clob_file,
+    })
 }
 
 // ---------------------------------------------------------------------------

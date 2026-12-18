@@ -926,6 +926,62 @@ pub struct KeyboardDeployReport {
     pub results: Vec<KeyboardScaleDeployResult>,
 }
 
+/// Diseño de teclado persistido en OpenScale, segregado por familia de báscula
+/// y opcionalmente asociado a una sucursal específica.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardDesign {
+    /// Identificador único persistido del diseño.
+    pub id: Uuid,
+    /// Familia de báscula compatible (`AveryBerkelXs` o `AveryBerkelXti`).
+    pub family: ScaleFamily,
+    /// Sucursal a la que pertenece el diseño (`None` = plantilla global de tienda).
+    #[serde(default)]
+    pub branch_id: Option<Uuid>,
+    /// ID lógico del menú o teclado (`KID`, `1..=999999`).
+    pub menu_id: u32,
+    /// Nombre visible del diseño.
+    pub name: String,
+    /// Perfil de capacidad (p. ej. `xs_9100_58key`, `xm_5200_main_screen`).
+    pub capability_id: String,
+    /// Tipo numérico MXBusiness (`54`=XS 58 teclas, `55`=XS TK, `60..65`=XM/XTi).
+    pub keyboard_type: u8,
+    /// Definición visual completa serializada como JSON (`KeyboardDesignModel`).
+    pub definition_json: String,
+    /// XML `<menu>` nativo para básculas XTi/XTRA (`DKYB`), si aplica.
+    #[serde(default)]
+    pub raw_xml: Option<String>,
+    /// Báscula origen desde la que se importó este diseño, si aplica.
+    #[serde(default)]
+    pub source_scale_id: Option<Uuid>,
+    /// Metadatos de tienda, versión y borrado lógico.
+    pub meta: SyncMetadata,
+}
+
+/// Instantánea cruda de un diseño de teclado leído directamente desde una báscula.
+///
+/// En XS/M-Series contiene las teclas programadas (`keys`) leídas vía `CMD 119` (`KEY:READONE`).
+/// En XTi/XTRA contiene el XML `<menu>` (`raw_xml`) leído vía `DKYB:READ` / `DKYB:READONE`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleKeyboardSnapshot {
+    /// Familia de báscula desde la que se leyó el teclado.
+    pub family: ScaleFamily,
+    /// Identificador lógico del menú o teclado (`KID`).
+    pub menu_id: u32,
+    /// Nombre reportado por la báscula o extraído del XML.
+    pub name: String,
+    /// Tipo numérico MXBusiness (`54`=XS 58, `55`=XS TK, `60..65`=XM/XTi).
+    pub keyboard_type: u8,
+    /// Teclas individuales leídas (poblado principalmente por XS/M-Series).
+    #[serde(default)]
+    pub keys: Vec<KeyboardKeyProgram>,
+    /// XML `<menu>` completo (poblado por XTi/XTRA `DKYB`).
+    #[serde(default)]
+    pub raw_xml: Option<String>,
+    /// Nombre de archivo CLOB opcional reportado por XTi (`CLOBFILE`).
+    #[serde(default)]
+    pub clob_file: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

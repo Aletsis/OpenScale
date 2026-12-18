@@ -15,7 +15,7 @@ pub use pool::{
     PENDING_RESTORE_SUFFIX, StorageConfig, apply_pending_restore, pending_restore_path,
 };
 pub use ports::{
-    AuditPort, BranchPort, MasterTablesPort, OperatorPort, PluPort, SalesSnapshotPort, ScalePort,
-    ScaleSyncStatePort, SettingsPort, StoragePorts, SyncJobPort,
+    AuditPort, BranchPort, KeyboardDesignPort, MasterTablesPort, OperatorPort, PluPort,
+    SalesSnapshotPort, ScalePort, ScaleSyncStatePort, SettingsPort, StoragePorts, SyncJobPort,
 };
 pub use unit_of_work::UnitOfWork;
