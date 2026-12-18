@@ -1,7 +1,13 @@
-import type { LabelFieldModel, LabelFormatModel, Scale } from "@openscale/client";
+import {
+  DEFAULT_STORE_ID,
+  type LabelFieldModel,
+  type LabelFormatModel,
+  type Scale,
+  modelToLabelFormat,
+} from "@openscale/client";
 import { useTranslation } from "@openscale/i18n";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Copy, Download, FileCode2 } from "lucide-react";
+import { Copy, Download, FileCode2, Save } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "../components/badge.js";
@@ -78,6 +84,22 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
     URL.revokeObjectURL(url);
   };
 
+  const handleSaveToCatalog = async () => {
+    if (!label) {
+      return;
+    }
+    try {
+      if (!transport.upsertLabelFormat) {
+        throw new Error("upsertLabelFormat is not supported by this transport");
+      }
+      const domainFmt = modelToLabelFormat(label, DEFAULT_STORE_ID, null);
+      const saved = await transport.upsertLabelFormat(domainFmt);
+      onStatus(t("labels.rawInspector.savedToCatalog", { pfid: saved.pfid }));
+    } catch (err) {
+      onStatus(t("labels.rawInspector.saveCatalogError", { error: String(err) }));
+    }
+  };
+
   const fieldCols: ColumnDef<LabelFieldDto>[] = [
     { accessorKey: "slot", header: t("labels.rawInspector.colSlot") },
     { accessorKey: "field_type", header: t("labels.rawInspector.colFt") },
@@ -115,9 +137,14 @@ export function LabelFormatsView({ scales, onStatus }: LabelFormatsViewProps) {
           {t("labels.rawInspector.readPfid")}
         </Button>
         {label && (
-          <Button size="sm" variant="outline" onClick={handleBackupJson}>
-            <Download className="h-3.5 w-3.5" /> {t("labels.rawInspector.backupJson")}
-          </Button>
+          <>
+            <Button size="sm" variant="outline" onClick={handleBackupJson}>
+              <Download className="h-3.5 w-3.5" /> {t("labels.rawInspector.backupJson")}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void handleSaveToCatalog()}>
+              <Save className="h-3.5 w-3.5" /> {t("labels.rawInspector.saveToCatalog")}
+            </Button>
+          </>
         )}
       </div>
 

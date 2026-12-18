@@ -68,6 +68,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Copy,
+  Database,
   Download,
   FilePlus2,
   FileUp,
@@ -82,6 +83,7 @@ import {
   Redo2,
   RefreshCw,
   RotateCw,
+  Save,
   Scissors,
   Search,
   Send,
@@ -162,6 +164,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const [manualHost, setManualHost] = useState<string>(xsScales[0]?.ip_address ?? "192.168.9.113");
 
   const [scaleFormats, setScaleFormats] = useState<LabelFormatModel[] | null>(null);
+  const [formatSource, setFormatSource] = useState<"local" | "scale">("local");
   const [domainFormatsByPfid, setDomainFormatsByPfid] = useState<Record<number, LabelFormat>>({});
   const [isLoadingFormats, setIsLoadingFormats] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -177,6 +180,9 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
   const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingLocal, setIsSavingLocal] = useState(false);
+  const [isSavingAllLocal, setIsSavingAllLocal] = useState(false);
+  const [deletingPfid, setDeletingPfid] = useState<number | null>(null);
   const [previewPluId, setPreviewPluId] = useState<string>(plus[0]?.id ?? "");
   const [sampleWeightKg, setSampleWeightKg] = useState<number>(0.5);
   const [zoom, setZoom] = useState<number>(1.2);
@@ -273,8 +279,15 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     return items.map(labelFormatToModel).sort((a, b) => a.pfid - b.pfid);
   }, [localFormatsQuery.data]);
 
-  const displayedFormats = scaleFormats !== null ? scaleFormats : localModels;
-  const formatSource: "scale" | "local" = scaleFormats !== null ? "scale" : "local";
+  const localDomainByPfid = useMemo(() => {
+    const map: Record<number, LabelFormat> = {};
+    for (const item of localFormatsQuery.data ?? []) {
+      map[item.pfid] = item;
+    }
+    return map;
+  }, [localFormatsQuery.data]);
+
+  const displayedFormats = formatSource === "scale" ? (scaleFormats ?? []) : localModels;
 
   const filteredFormats = useMemo(() => {
     const q = formatSearch.trim().toLowerCase();
@@ -330,6 +343,7 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
 
         setDomainFormatsByPfid(nextDomainMap);
         setScaleFormats(models);
+        setFormatSource("scale");
 
         const firstModel = models[0];
         if (firstModel && !isDirtyRef.current) {
@@ -733,6 +747,123 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
     setHeightMm(40);
     setSelectedSlot(null);
     setIsDirty(true);
+  };
+
+  const handleDuplicateFormat = () => {
+    const usedPfids = new Set<number>([
+      ...localModels.map((f) => f.pfid),
+      ...(scaleFormats ?? []).map((f) => f.pfid),
+      label.pfid,
+    ]);
+    const nextPfid = findNextFreePfid([...usedPfids], Math.min(99, label.pfid + 1));
+    const baseName = label.name.trim() || `Formato ${label.pfid}`;
+    const copyName = `${baseName} (copia)`.slice(0, 27);
+    const cloned = cloneFormatModel({
+      ...label,
+      pfid: nextPfid,
+      name: copyName,
+    });
+    setLabel(cloned);
+    setUndoStack([]);
+    setRedoStack([]);
+    setIsDirty(true);
+    onStatus(t("labels.duplicatedSuccess", { pfid: nextPfid }));
+  };
+
+  const handleSaveToLocal = async () => {
+    if (!validation.valid) {
+      onStatus(t("labels.messages.cannotSend", { error: validation.errors[0] }));
+      return;
+    }
+    if (!transport.upsertLabelFormat) {
+      onStatus(
+        t("labels.savedLocalError", {
+          pfid: label.pfid,
+          error: "upsertLabelFormat is not supported by this transport",
+        }),
+      );
+      return;
+    }
+    setIsSavingLocal(true);
+    try {
+      const existingDomain = localDomainByPfid[label.pfid] ?? null;
+      const domainPayload = modelToLabelFormat(
+        { ...label, height_tenths_mm: mmToTenths(heightMm) },
+        DEFAULT_STORE_ID,
+        existingDomain,
+      );
+      const saved = await transport.upsertLabelFormat(domainPayload);
+      setDomainFormatsByPfid((prev) => ({ ...prev, [saved.pfid]: saved }));
+      await queryClient.invalidateQueries({ queryKey: ["label_formats"] });
+      setIsDirty(false);
+      onStatus(t("labels.savedLocalSuccess", { pfid: saved.pfid }));
+    } catch (err) {
+      onStatus(t("labels.savedLocalError", { pfid: label.pfid, error: String(err) }));
+    } finally {
+      setIsSavingLocal(false);
+    }
+  };
+
+  const handleSaveScaleFormatsToLocal = async () => {
+    if (!scaleFormats || scaleFormats.length === 0) {
+      return;
+    }
+    if (!transport.upsertLabelFormat) {
+      onStatus(
+        t("labels.savedAllLocalError", {
+          error: "upsertLabelFormat is not supported by this transport",
+        }),
+      );
+      return;
+    }
+    setIsSavingAllLocal(true);
+    try {
+      let savedCount = 0;
+      for (const fmt of scaleFormats) {
+        const existingDomain = localDomainByPfid[fmt.pfid] ?? domainFormatsByPfid[fmt.pfid] ?? null;
+        const payload = modelToLabelFormat(
+          {
+            ...fmt,
+            height_tenths_mm:
+              fmt.height_tenths_mm && fmt.height_tenths_mm > 0
+                ? fmt.height_tenths_mm
+                : mmToTenths(estimateLabelHeightMm(fmt.fields)),
+          },
+          DEFAULT_STORE_ID,
+          existingDomain,
+        );
+        await transport.upsertLabelFormat(payload);
+        savedCount += 1;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["label_formats"] });
+      setFormatSource("local");
+      onStatus(t("labels.savedAllLocalSuccess", { count: savedCount }));
+    } catch (err) {
+      onStatus(t("labels.savedAllLocalError", { error: String(err) }));
+    } finally {
+      setIsSavingAllLocal(false);
+    }
+  };
+
+  const handleDeleteLocalFormat = async (fmt: LabelFormatModel) => {
+    const existingDomain = localDomainByPfid[fmt.pfid];
+    if (!existingDomain || !transport.deleteLabelFormat) {
+      return;
+    }
+    const labelName = fmt.name.trim() || t("labels.unnamedFormat", { pfid: fmt.pfid });
+    if (!window.confirm(t("labels.deleteConfirm", { pfid: fmt.pfid, name: labelName }))) {
+      return;
+    }
+    setDeletingPfid(fmt.pfid);
+    try {
+      await transport.deleteLabelFormat(existingDomain.id);
+      await queryClient.invalidateQueries({ queryKey: ["label_formats"] });
+      onStatus(t("labels.deletedLocalSuccess", { pfid: fmt.pfid }));
+    } catch (err) {
+      onStatus(t("labels.deletedLocalError", { pfid: fmt.pfid, error: String(err) }));
+    } finally {
+      setDeletingPfid(null);
+    }
   };
 
   const handleLoadSinglePfid = async () => {
@@ -1235,6 +1366,14 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               <Button size="sm" variant="outline" onClick={handleNewBlankFormat}>
                 <FilePlus2 className="h-3.5 w-3.5" /> {t("labels.newFormat")}
               </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleDuplicateFormat}
+                title={t("labels.duplicateFormatTitle")}
+              >
+                <Copy className="h-3.5 w-3.5" /> {t("labels.duplicateFormat")}
+              </Button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1433,6 +1572,20 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                disabled={!validation.valid || isSavingLocal}
+                onClick={() => void handleSaveToLocal()}
+                title={t("labels.saveLocalTitle")}
+              >
+                {isSavingLocal ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                {isSavingLocal ? t("labels.savingLocal") : t("labels.saveLocal")}
+              </Button>
+              <Button
+                size="sm"
                 disabled={!validation.valid || isSaving}
                 onClick={() => void handleSendToScale()}
               >
@@ -1462,9 +1615,46 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {t("labels.scaleFormatsTitle")}
                 </h3>
-                <Badge variant={formatSource === "scale" ? "success" : "default"}>
-                  {formatSource === "scale" ? t("labels.sourceScale") : t("labels.sourceLocal")}
-                </Badge>
+                <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setFormatSource("local")}
+                    className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                      formatSource === "local"
+                        ? "bg-primary font-medium text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t("labels.sourceLocal")} ({localModels.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormatSource("scale")}
+                    className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                      formatSource === "scale"
+                        ? "bg-primary font-medium text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t("labels.sourceScale")} ({scaleFormats?.length ?? 0})
+                  </button>
+                </div>
+                {formatSource === "scale" && scaleFormats && scaleFormats.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isSavingAllLocal}
+                    onClick={() => void handleSaveScaleFormatsToLocal()}
+                    className="h-6 px-2 text-xs"
+                  >
+                    {isSavingAllLocal ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Database className="h-3 w-3" />
+                    )}
+                    {isSavingAllLocal ? t("labels.savingAllToLocal") : t("labels.saveAllToLocal")}
+                  </Button>
+                )}
                 <span className="text-xs text-muted-foreground">
                   {t("labels.formatsCount", { count: displayedFormats.length })}
                 </span>
@@ -1507,42 +1697,69 @@ export function LabelDesignerView({ scales, plus, onStatus }: LabelDesignerViewP
                 {filteredFormats.map((fmt) => {
                   const isCurrent = fmt.pfid === label.pfid;
                   const fmtWidthMm = hundredthsToMm(fmt.width_hundredths_mm).toFixed(1);
+                  const canDeleteLocal =
+                    formatSource === "local" &&
+                    Boolean(localDomainByPfid[fmt.pfid]) &&
+                    Boolean(transport.deleteLabelFormat);
                   return (
-                    <button
+                    <div
                       key={fmt.pfid}
-                      type="button"
-                      onClick={() => selectFormatIntoEditor(fmt)}
-                      className={`flex cursor-pointer flex-col items-start rounded-md border p-2 text-left transition-colors ${
+                      className={`group relative flex flex-col items-start rounded-md border p-2 text-left transition-colors ${
                         isCurrent
                           ? "border-primary bg-primary/10 ring-1 ring-primary/40"
                           : "border-border bg-background hover:border-primary/50 hover:bg-muted/50"
                       }`}
                     >
-                      <div className="flex w-full items-center justify-between gap-1">
-                        <span className="font-mono text-xs font-semibold text-primary">
-                          PFID {fmt.pfid}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          {isCurrent && (
-                            <Badge variant="default" className="px-1.5 py-0 text-[10px]">
-                              {t("labels.editingBadge")}
+                      <button
+                        type="button"
+                        onClick={() => selectFormatIntoEditor(fmt)}
+                        className="flex w-full cursor-pointer flex-col items-start text-left"
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            PFID {fmt.pfid}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {isCurrent && (
+                              <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+                                {t("labels.editingBadge")}
+                              </Badge>
+                            )}
+                            <Badge
+                              variant={fmt.active ? "success" : "default"}
+                              className="px-1.5 py-0 text-[10px]"
+                            >
+                              {fmt.active ? t("labels.active") : t("labels.inactive")}
                             </Badge>
-                          )}
-                          <Badge
-                            variant={fmt.active ? "success" : "default"}
-                            className="px-1.5 py-0 text-[10px]"
-                          >
-                            {fmt.active ? t("labels.active") : t("labels.inactive")}
-                          </Badge>
+                          </div>
                         </div>
-                      </div>
-                      <span className="mt-1 w-full truncate text-xs font-medium text-foreground">
-                        {fmt.name.trim() || t("labels.unnamedFormat", { pfid: fmt.pfid })}
-                      </span>
-                      <span className="mt-0.5 text-[11px] text-muted-foreground">
-                        {fmtWidthMm} mm • {t("labels.fieldsCount", { count: fmt.fields.length })}
-                      </span>
-                    </button>
+                        <span className="mt-1 w-full truncate text-xs font-medium text-foreground">
+                          {fmt.name.trim() || t("labels.unnamedFormat", { pfid: fmt.pfid })}
+                        </span>
+                        <span className="mt-0.5 text-[11px] text-muted-foreground">
+                          {fmtWidthMm} mm • {t("labels.fieldsCount", { count: fmt.fields.length })}
+                        </span>
+                      </button>
+                      {canDeleteLocal && (
+                        <button
+                          type="button"
+                          disabled={deletingPfid === fmt.pfid}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            void handleDeleteLocalFormat(fmt);
+                          }}
+                          title={t("labels.deleteLocalTitle")}
+                          aria-label={t("labels.deleteLocalTitle")}
+                          className="absolute right-1.5 bottom-1.5 cursor-pointer rounded p-1 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                        >
+                          {deletingPfid === fmt.pfid ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

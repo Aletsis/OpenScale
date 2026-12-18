@@ -118,6 +118,7 @@ export interface OpenScaleTransport {
   ): Promise<BarcodeDeployReport>;
   listLabelFormats?(family?: ScaleFamily | null): Promise<LabelFormat[]>;
   upsertLabelFormat?(fmt: LabelFormat): Promise<LabelFormat>;
+  deleteLabelFormat?(id: string): Promise<boolean>;
   scaleListLabelFormats?(scaleId: string): Promise<LabelFormat[]>;
   scaleWriteLabelFormat?(scaleId: string, fmt: LabelFormat): Promise<LabelFormat>;
   syncMasterTables?(scaleId: string): Promise<number>;
@@ -572,6 +573,12 @@ export class HttpWsTransport implements OpenScaleTransport {
         body: JSON.stringify(fmt),
       },
     );
+  }
+
+  deleteLabelFormat(id: string): Promise<boolean> {
+    return this.request<boolean>(`/api/v1/master-tables/label-formats/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   }
 
   scaleListLabelFormats(scaleId: string): Promise<LabelFormat[]> {

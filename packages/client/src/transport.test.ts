@@ -763,6 +763,12 @@ describe("HttpWsTransport", () => {
       expect.objectContaining({ method: "PUT", body: JSON.stringify(lblFmt) }),
     );
 
+    await transport.deleteLabelFormat("lbl/1");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "http://localhost:8080/api/v1/master-tables/label-formats/lbl%2F1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+
     await transport.scaleListLabelFormats("sc-1");
     expect(fetchMock).toHaveBeenLastCalledWith(
       "http://localhost:8080/api/v1/scales/sc-1/label-formats",

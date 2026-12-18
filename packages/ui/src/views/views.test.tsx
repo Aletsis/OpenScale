@@ -105,6 +105,7 @@ describe("@openscale/ui shared views", () => {
 
     const xsReadLabelFormat = vi.fn().mockResolvedValue(sampleLabel);
     const xsWriteLabelFormat = vi.fn().mockResolvedValue(undefined);
+    const upsertLabelFormat = vi.fn().mockImplementation(async (fmt) => fmt);
     const onStatus = vi.fn();
 
     const createObjectURL = vi.fn().mockReturnValue("blob:label");
@@ -115,7 +116,11 @@ describe("@openscale/ui shared views", () => {
       revokeObjectURL,
     });
 
-    const transport = createBaseTransport({ xsReadLabelFormat, xsWriteLabelFormat });
+    const transport = createBaseTransport({
+      xsReadLabelFormat,
+      xsWriteLabelFormat,
+      upsertLabelFormat,
+    });
     renderWithProviders(transport, <LabelFormatsView scales={[sampleScale]} onStatus={onStatus} />);
 
     // Read PFID
@@ -132,6 +137,19 @@ describe("@openscale/ui shared views", () => {
     fireEvent.click(screen.getByRole("button", { name: /backup json/i }));
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:label");
+
+    // Save to local catalog
+    fireEvent.click(screen.getByRole("button", { name: /save to catalog/i }));
+    await waitFor(() => {
+      expect(upsertLabelFormat).toHaveBeenCalledWith(
+        expect.objectContaining({
+          family: "avery_berkel_xs",
+          pfid: 1,
+          name: "Standard 60x40",
+        }),
+      );
+      expect(onStatus).toHaveBeenCalledWith(expect.stringContaining("Saved PFID 1"));
+    });
 
     // Clone to target
     fireEvent.click(screen.getByRole("button", { name: /clone/i }));
