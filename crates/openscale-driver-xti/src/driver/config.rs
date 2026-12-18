@@ -77,10 +77,18 @@ impl XtiDriver {
     }
 
     /// Reads subsystem diagnostics (`DIAG:READONE`).
+    ///
+    /// Some XTi firmwares (e.g. `5.1.4.270`) respond with `STATUS=0` and zero records when
+    /// no active diagnostics exist; in that case an empty [`XtiDiagnostics`] is returned.
     pub async fn read_diagnostics(&mut self) -> Result<XtiDiagnostics, DriverError> {
         let batch = self.send_instruction("DIAG", "READONE", &[]).await?;
-        let rec = batch.records.first().ok_or(DriverError::NotFound)?;
-        Ok(parse_diagnostics_record(rec))
+        Ok(batch
+            .records
+            .first()
+            .map(parse_diagnostics_record)
+            .unwrap_or_else(|| XtiDiagnostics {
+                fields: BTreeMap::new(),
+            }))
     }
 
     // --- Individual Machine Configuration (`MACH`) ---
@@ -123,6 +131,24 @@ impl XtiDriver {
         }
         if let Some(serial) = self.banner.as_ref().and_then(|b| b.get("SerialNumber"))
             && let Some(found) = rows.iter().find(|m| m.machine_id() == Some(serial))
+        {
+            return Ok(found.clone());
+        }
+        if let Some(banner) = self.banner.as_ref() {
+            for mac_key in ["MACAddress", "WirelessMACAddress"] {
+                if let Some(mac) = banner.get(mac_key).filter(|s| !s.is_empty())
+                    && let Some(found) = rows.iter().find(|m| {
+                        m.machine_id()
+                            .is_some_and(|mid| mid.eq_ignore_ascii_case(mac))
+                    })
+                {
+                    return Ok(found.clone());
+                }
+            }
+        }
+        if let Some(found) = rows
+            .iter()
+            .find(|m| m.machine_id().is_some_and(|mid| !mid.trim().is_empty()))
         {
             return Ok(found.clone());
         }

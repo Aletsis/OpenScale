@@ -1050,3 +1050,63 @@ async fn xti_driver_falls_back_to_read_when_lfmt_and_dkyb_readone_return_status_
 
     driver.disconnect().await.unwrap();
 }
+
+#[tokio::test]
+async fn xti_driver_matches_mach_row_by_banner_mac_and_handles_empty_diag() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let banner = r#"<Response>
+            <Field name="Model">XTi</Field>
+            <Field name="ModelNumber">200</Field>
+            <Field name="SerialNumber">23290161</Field>
+            <Field name="MACAddress">00:10:F3:6C:82:72</Field>
+            <Field name="WirelessIPAddress">192.168.10.115</Field>
+            <Field name="Authenticate">0</Field>
+        </Response>"#;
+        let mut banner_buf = Vec::new();
+        encode_bytes(&mut banner_buf, banner.as_bytes());
+        socket.write_all(&banner_buf).await.unwrap();
+
+        while let Ok(meta) = read_map(&mut socket).await {
+            let inner_bytes = read_bytes(&mut socket).await.unwrap();
+            let mut cursor = std::io::Cursor::new(inner_bytes);
+            let _payload = read_map(&mut cursor).await.unwrap();
+            let table = String::from_utf8_lossy(meta.get("TABLE_ID").unwrap()).into_owned();
+            let action = String::from_utf8_lossy(meta.get("ACTION_ID").unwrap()).into_owned();
+
+            match (table.as_str(), action.as_str()) {
+                ("MACH", "READ") => {
+                    let empty_row = vec![
+                        ("MID".to_string(), Vec::new()),
+                        ("IPAD".to_string(), Vec::new()),
+                    ];
+                    let real_row = vec![
+                        ("MID".to_string(), b"00:10:F3:6C:82:72".to_vec()),
+                        ("IPAD".to_string(), b"192.168.0.1".to_vec()),
+                        ("BIDLD".to_string(), b"1".to_vec()),
+                    ];
+                    send_response(&mut socket, "0", &[empty_row, real_row]).await;
+                }
+                ("DIAG", "READONE") => send_response(&mut socket, "0", &[]).await,
+                _ => send_response(&mut socket, "1", &[]).await,
+            }
+        }
+    });
+
+    let mut cfg = XtiDriverConfig::new("127.0.0.1", new_id());
+    cfg.port = port;
+    let mut driver = XtiDriver::new(cfg);
+    driver.connect().await.unwrap();
+
+    let mach = driver.read_machine_params(None).await.unwrap();
+    assert_eq!(mach.machine_id(), Some("00:10:F3:6C:82:72"));
+    assert_eq!(mach.ip_address(), Some("192.168.0.1"));
+
+    let diag = driver.read_diagnostics().await.unwrap();
+    assert!(diag.fields.is_empty());
+
+    driver.disconnect().await.unwrap();
+}
