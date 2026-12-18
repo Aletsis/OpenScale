@@ -926,9 +926,7 @@ export class HttpWsTransport implements OpenScaleTransport {
     if (family) params.set("family", family);
     if (branchId) params.set("branch_id", branchId);
     const qs = params.toString();
-    return this.request<KeyboardDesignRecord[]>(
-      `/api/v1/keyboards${qs ? `?${qs}` : ""}`,
-    );
+    return this.request<KeyboardDesignRecord[]>(`/api/v1/keyboards${qs ? `?${qs}` : ""}`);
   }
 
   getKeyboardDesign(id: string): Promise<KeyboardDesignRecord | null> {

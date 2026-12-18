@@ -1070,9 +1070,7 @@ export function KeyboardDesignerView({
               .filter((d) => familyFilter === "all" || keyboardDesignFamily(d) === familyFilter)
               .map((d) => {
                 const famTag = keyboardDesignFamily(d) === "avery_berkel_xti" ? "XTi" : "XS";
-                const brName = d.branchId
-                  ? branches.find((b) => b.id === d.branchId)?.name
-                  : null;
+                const brName = d.branchId ? branches.find((b) => b.id === d.branchId)?.name : null;
                 return (
                   <option key={d.id} value={d.id}>
                     [{famTag}] {d.name} (#{d.menuId}){brName ? ` · ${brName}` : ""}

@@ -617,7 +617,10 @@ async fn xti_driver_full_lifecycle_against_mock_tcp() {
     assert_eq!(listed_kbs[0].menu_id, 2);
     assert_eq!(listed_kbs[0].name, "Carniceria XTi");
     assert_eq!(listed_kbs[0].keyboard_type, 60);
-    assert_eq!(listed_kbs[0].raw_xml.as_deref(), Some(kb_payload.xml.as_str()));
+    assert_eq!(
+        listed_kbs[0].raw_xml.as_deref(),
+        Some(kb_payload.xml.as_str())
+    );
 
     let single_kb = driver.read_keyboard_design(2).await.unwrap().unwrap();
     assert_eq!(single_kb.name, "Carniceria XTi");

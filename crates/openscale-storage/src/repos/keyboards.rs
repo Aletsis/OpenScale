@@ -375,34 +375,55 @@ mod tests {
         repo.upsert(&xs_global).await.unwrap();
 
         // All 4 coexist
-        assert_eq!(repo.list(DEFAULT_LOCAL_STORE_ID, None, None).await.unwrap().len(), 4);
+        assert_eq!(
+            repo.list(DEFAULT_LOCAL_STORE_ID, None, None)
+                .await
+                .unwrap()
+                .len(),
+            4
+        );
 
         // Filter by family
         assert_eq!(
-            repo.list(DEFAULT_LOCAL_STORE_ID, Some(ScaleFamily::AveryBerkelXs), None)
-                .await
-                .unwrap()
-                .len(),
+            repo.list(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXs),
+                None
+            )
+            .await
+            .unwrap()
+            .len(),
             3
         );
         assert_eq!(
-            repo.list(DEFAULT_LOCAL_STORE_ID, Some(ScaleFamily::AveryBerkelXti), None)
-                .await
-                .unwrap()
-                .len(),
+            repo.list(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXti),
+                None
+            )
+            .await
+            .unwrap()
+            .len(),
             1
         );
 
         // Filter by branch
         assert_eq!(
-            repo.list(DEFAULT_LOCAL_STORE_ID, None, Some(b1.id)).await.unwrap().len(),
-            2
-        );
-        assert_eq!(
-            repo.list(DEFAULT_LOCAL_STORE_ID, Some(ScaleFamily::AveryBerkelXs), Some(b1.id))
+            repo.list(DEFAULT_LOCAL_STORE_ID, None, Some(b1.id))
                 .await
                 .unwrap()
                 .len(),
+            2
+        );
+        assert_eq!(
+            repo.list(
+                DEFAULT_LOCAL_STORE_ID,
+                Some(ScaleFamily::AveryBerkelXs),
+                Some(b1.id)
+            )
+            .await
+            .unwrap()
+            .len(),
             1
         );
 
@@ -418,15 +439,41 @@ mod tests {
         let mut updated = xti_norte.clone();
         updated.name = "XTi Norte v2".to_string();
         repo.upsert(&updated).await.unwrap();
-        let fetched = repo.get_by_id(DEFAULT_LOCAL_STORE_ID, xti_norte.id).await.unwrap().unwrap();
+        let fetched = repo
+            .get_by_id(DEFAULT_LOCAL_STORE_ID, xti_norte.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(fetched.name, "XTi Norte v2");
         assert_eq!(fetched.meta.sync_version, 2);
+        assert_eq!(fetched.branch_id, Some(b1.id));
+        assert_eq!(fetched.source_scale_id, None);
         assert_eq!(fetched.raw_xml.as_deref(), Some("<menu id=\"1\"/>"));
 
         // Soft delete hides from list and get_by_id
-        assert!(repo.soft_delete(DEFAULT_LOCAL_STORE_ID, xs_sur.id).await.unwrap());
-        assert!(!repo.soft_delete(DEFAULT_LOCAL_STORE_ID, xs_sur.id).await.unwrap());
-        assert!(repo.get_by_id(DEFAULT_LOCAL_STORE_ID, xs_sur.id).await.unwrap().is_none());
-        assert_eq!(repo.list(DEFAULT_LOCAL_STORE_ID, None, None).await.unwrap().len(), 3);
+        assert!(
+            repo.soft_delete(DEFAULT_LOCAL_STORE_ID, xs_sur.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, xs_sur.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.get_by_id(DEFAULT_LOCAL_STORE_ID, xs_sur.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            repo.list(DEFAULT_LOCAL_STORE_ID, None, None)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
     }
 }

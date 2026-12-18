@@ -149,5 +149,11 @@ pub async fn read_keyboards_from_scale(
         .app
         .read_keyboards_from_scale(scale_id)
         .await
-        .map_err(|e| log_cmd_err("read_keyboards_from_scale", &format!("scale_id={scale_id}"), e))
+        .map_err(|e| {
+            log_cmd_err(
+                "read_keyboards_from_scale",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
 }

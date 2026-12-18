@@ -18,7 +18,7 @@ import {
   Monitor,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 interface ImportKeyboardDialogProps {
@@ -130,20 +130,22 @@ export function ImportKeyboardDialog({
 
   const normalizedBranchId = targetBranchId || null;
 
-  const findMatchingExisting = (snap: ScaleKeyboardSnapshot): KeyboardDesignModel | undefined =>
-    existingDesigns.find(
-      (d) =>
-        keyboardDesignFamily(d) === snap.family &&
-        (d.branchId ?? null) === normalizedBranchId &&
-        d.menuId === snap.menu_id,
-    );
+  const findMatchingExisting = useCallback(
+    (snap: ScaleKeyboardSnapshot): KeyboardDesignModel | undefined =>
+      existingDesigns.find(
+        (d) =>
+          keyboardDesignFamily(d) === snap.family &&
+          (d.branchId ?? null) === normalizedBranchId &&
+          d.menuId === snap.menu_id,
+      ),
+    [existingDesigns, normalizedBranchId],
+  );
 
   const conflictCount = useMemo(
     () =>
       snapshots.filter((s) => selectedMenuIds.has(s.menu_id) && Boolean(findMatchingExisting(s)))
         .length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snapshots, selectedMenuIds, existingDesigns, normalizedBranchId],
+    [snapshots, selectedMenuIds, findMatchingExisting],
   );
 
   const handleConfirmImport = async () => {
@@ -182,19 +184,19 @@ export function ImportKeyboardDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={t("keyboards.importFromScaleTitle")}
-    >
+    <Dialog open={open} onClose={onClose} title={t("keyboards.importFromScaleTitle")}>
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+            <label
+              htmlFor="import-kb-source-scale"
+              className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground"
+            >
               <Monitor className="h-3.5 w-3.5" />
               {t("keyboards.sourceScale")}
             </label>
             <select
+              id="import-kb-source-scale"
               className={INPUT_CLS}
               value={selectedScaleId}
               onChange={(e) => handleScaleChange(e.target.value)}
@@ -218,11 +220,15 @@ export function ImportKeyboardDialog({
           </div>
 
           <div>
-            <label className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+            <label
+              htmlFor="import-kb-target-branch"
+              className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground"
+            >
               <Building2 className="h-3.5 w-3.5" />
               {t("keyboards.targetBranch")}
             </label>
             <select
+              id="import-kb-target-branch"
               className={INPUT_CLS}
               value={targetBranchId}
               onChange={(e) => setTargetBranchId(e.target.value)}

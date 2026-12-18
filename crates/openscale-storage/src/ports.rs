@@ -1034,6 +1034,74 @@ mod tests {
             1
         );
 
+        // --- KeyboardDesignPort ---
+        let kb_port = ports.keyboards();
+        let kb_id = new_id();
+        kb_port
+            .upsert(&KeyboardDesign {
+                id: kb_id,
+                family: ScaleFamily::AveryBerkelXs,
+                branch_id: None,
+                menu_id: 1,
+                name: "XS Port Test".to_string(),
+                capability_id: "xs_9100_58key".to_string(),
+                keyboard_type: 54,
+                definition_json: "{}".to_string(),
+                raw_xml: None,
+                source_scale_id: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            kb_port
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "XS Port Test"
+        );
+        assert_eq!(
+            kb_port
+                .list(
+                    DEFAULT_LOCAL_STORE_ID,
+                    Some(ScaleFamily::AveryBerkelXs),
+                    None
+                )
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            kb_port
+                .find_by_scope(DEFAULT_LOCAL_STORE_ID, ScaleFamily::AveryBerkelXs, None, 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            kb_port
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !kb_port
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            kb_port
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
         // --- AuditPort ---
         let audit = ports.audit();
         audit

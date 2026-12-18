@@ -1218,8 +1218,7 @@ export function keyboardDesignToRecord(
   const id = ensureUuid(design.id);
   const family = keyboardDesignFamily(design);
   const normalized: KeyboardDesignModel = { ...design, id };
-  const rawXml =
-    family === "avery_berkel_xti" ? serializeKeyboardDesignToXml(normalized) : null;
+  const rawXml = family === "avery_berkel_xti" ? serializeKeyboardDesignToXml(normalized) : null;
 
   return {
     id,
