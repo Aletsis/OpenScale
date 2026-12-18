@@ -460,8 +460,7 @@ export function resolveBarcodeTemplate(
 
   const pluNum = plu?.key.plu ?? 1001;
   const unitPriceCents = plu?.price_1 ?? 7000;
-  const isByCount =
-    plu?.product_type === "by_count" || plu?.product_type === "negative_by_count";
+  const isByCount = plu?.product_type === "by_count" || plu?.product_type === "negative_by_count";
   const quantityValue = isByCount
     ? Math.max(1, Math.round(sampleWeightKg))
     : Math.round(sampleWeightKg * 1000);

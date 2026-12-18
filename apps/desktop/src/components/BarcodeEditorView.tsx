@@ -1084,7 +1084,11 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                         type="number"
                         step={previewIsByCount ? "1" : "0.05"}
                         min={previewIsByCount ? "1" : "0.05"}
-                        value={previewIsByCount ? Math.max(1, Math.round(sampleWeightKg)) : sampleWeightKg}
+                        value={
+                          previewIsByCount
+                            ? Math.max(1, Math.round(sampleWeightKg))
+                            : sampleWeightKg
+                        }
                         onChange={(ev) =>
                           setSampleWeightKg(
                             previewIsByCount
