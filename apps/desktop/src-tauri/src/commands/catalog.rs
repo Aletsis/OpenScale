@@ -1,6 +1,7 @@
 use openscale_app::{PriceChangeItem, PriceChangeReport};
 use openscale_domain::{
-    KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget, Plu, PluKey,
+    KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget, KeyboardDesign, Plu, PluKey,
+    ScaleFamily, ScaleKeyboardSnapshot,
 };
 use tauri::State;
 use uuid::Uuid;
@@ -83,4 +84,76 @@ pub async fn deploy_keyboard_design(
         .deploy_keyboard_design(target, payload)
         .await
         .map_err(|e| log_cmd_err("deploy_keyboard_design", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn list_keyboard_designs(
+    state: State<'_, DesktopState>,
+    family: Option<ScaleFamily>,
+    branch_id: Option<Uuid>,
+) -> Result<Vec<KeyboardDesign>, String> {
+    let ctx = format!("family={family:?} branch_id={branch_id:?}");
+    state
+        .app
+        .list_keyboard_designs(family, branch_id)
+        .await
+        .map_err(|e| log_cmd_err("list_keyboard_designs", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn get_keyboard_design(
+    state: State<'_, DesktopState>,
+    id: Uuid,
+) -> Result<Option<KeyboardDesign>, String> {
+    state
+        .app
+        .get_keyboard_design(id)
+        .await
+        .map_err(|e| log_cmd_err("get_keyboard_design", &format!("id={id}"), e))
+}
+
+#[tauri::command]
+pub async fn save_keyboard_design(
+    state: State<'_, DesktopState>,
+    design: KeyboardDesign,
+) -> Result<KeyboardDesign, String> {
+    let ctx = format!(
+        "id={} family={:?} branch_id={:?} menu_id={}",
+        design.id, design.family, design.branch_id, design.menu_id
+    );
+    state
+        .app
+        .save_keyboard_design(design)
+        .await
+        .map_err(|e| log_cmd_err("save_keyboard_design", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn delete_keyboard_design(
+    state: State<'_, DesktopState>,
+    id: Uuid,
+) -> Result<bool, String> {
+    state
+        .app
+        .delete_keyboard_design(id)
+        .await
+        .map_err(|e| log_cmd_err("delete_keyboard_design", &format!("id={id}"), e))
+}
+
+#[tauri::command]
+pub async fn read_keyboards_from_scale(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<Vec<ScaleKeyboardSnapshot>, String> {
+    state
+        .app
+        .read_keyboards_from_scale(scale_id)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "read_keyboards_from_scale",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
 }

@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod branches;
+pub mod keyboards;
 pub mod master_tables;
 pub mod operators;
 pub mod plus;
@@ -13,6 +14,7 @@ pub mod sync_state;
 
 pub use audit::AuditRepository;
 pub use branches::BranchRepository;
+pub use keyboards::KeyboardDesignRepository;
 pub use master_tables::MasterTablesRepository;
 pub use operators::OperatorRepository;
 pub use plus::PluRepository;

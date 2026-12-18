@@ -194,3 +194,20 @@ Extraído de `Asset Scanner.dll` (`Asset_Scanner.XMSeries`):
   </Response>
   ```
 - Implementado junto con XS en [scripts/discover_scales.ps1](file:///c:/Users/Alexis/Desktop/Desarrollo/AveryBerkel/scripts/discover_scales.ps1) y [descubrir_basculas.bat](file:///c:/Users/Alexis/Desktop/Desarrollo/AveryBerkel/descubrir_basculas.bat).
+
+---
+
+## 8. Lectura y Escritura de Teclados (`DKYB` — Verificado en `XMP5.1/5.3.0.0.DRI` y `KDE_Design.xsd`)
+
+Verificado contra `MXBusiness/SOLEDAD_5.3.4.3419/Drivers/MXAPI/XMP5.1.0.0.DRI`, `XMP5.3.0.0.DRI` y `Schemas/KDE_Design.xsd`:
+
+| Operación | `TABLE_ID` | `ACTION_ID` | Campos de entrada | Campos de respuesta |
+|---|---|---|---|---|
+| **Listar teclados** | `DKYB` | `READ` | *(vacío)* | `KID` (`0..999999`), `CLOB` (XML `<menu>`), `CLOBFILE` (opcional) |
+| **Leer 1 teclado** | `DKYB` | `READONE` | `F1` (`KID`, `0..999999`) | `KID`, `CLOB` (XML `<menu>`) |
+| **Crear / Actualizar** | `DKYB` | `WRITE` | `KID`, `CLOB` (XML `<menu>`), `CLOBFILE` (`keyboard_<KID>.xml`) | `STATUS = "0"` |
+| **Eliminar 1 teclado** | `DKYB` | `DELETEONE` | `F1` (`KID`) | `STATUS = "0"` |
+
+- **Esquema XML (`KDE_Design.xsd`):** Raíz `<menu id capability type name pages dynamic_keyboard_type?>` conteniendo uno o más `<keyboard reference name unassigned menu_image? media_id?>` (`<properties>`, `<overlay>`, `<keys>`, `<thumbnail>`, `<images>?`) y bloque opcional `<images>` a nivel de `<menu>`.
+- **Perfiles `XM Series` (`5100`/`5200`):** `60` = Main Screen, `61` = More Bar, `62` = Fixed Keys, `63` = Payment, `64` = User Functions, `65` = Operators.
+- **Teclado activo en máquina:** `MACH.PKID` (`product_keyboard_id`) referencia el `KID` activo en la báscula.

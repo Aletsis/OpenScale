@@ -16,14 +16,14 @@ use crate::label_formats::{LABEL_FORMAT_LEN, LabelField, LabelFormatRecord};
 use crate::master_tables::XS_OPERATOR_RECORD_LEN;
 use crate::network_params::NetworkParameters;
 use crate::protocol::{
-    ACTION_CLEAR, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ADVERT_ASSIGN, CMD_ASSETINFO,
-    CMD_AUDIT_CONFIG, CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME, CMD_DEPT_ASSIGN,
-    CMD_DEPT_NAMES, CMD_DEPT_TOTALS, CMD_GRAND_TOTALS, CMD_GROUP_TOTALS, CMD_KEY_PROGRAM,
-    CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS, CMD_MACHNETCONFIG, CMD_MEDIA,
-    CMD_NETWORK_PARAMETERS, CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD, CMD_PLU_TOTALS,
-    CMD_SCALE_REPORT_HEADER, CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES, CMD_VERSION_DETAILS,
-    HEADER_LEN, KIND_RESPONSE, STATUS_NO_TOTALS_FOUND, STATUS_PLU_LAST_PLU, STATUS_PLU_NOT_FOUND,
-    STATUS_SUCCESS, build_atomic_blocks,
+    ACTION_CLEAR, ACTION_DOWNLOAD, ACTION_REQUEST, ACTION_UPDATE, AbCmdHeader, CMD_ADVERT_ASSIGN,
+    CMD_ASSETINFO, CMD_AUDIT_CONFIG, CMD_BARCODE_FORMATS, CMD_CHANGE_PRICE, CMD_DATE_AND_TIME,
+    CMD_DEPT_ASSIGN, CMD_DEPT_NAMES, CMD_DEPT_TOTALS, CMD_GRAND_TOTALS, CMD_GROUP_TOTALS,
+    CMD_KEY_PROGRAM, CMD_LABEL_FORMATS, CMD_MACH_TOTALS, CMD_MACHINE_PARAMETERS, CMD_MACHNETCONFIG,
+    CMD_MEDIA, CMD_NETWORK_PARAMETERS, CMD_OPERATOR_TOTALS, CMD_OPERATORS, CMD_PLU_RECORD,
+    CMD_PLU_TOTALS, CMD_SCALE_REPORT_HEADER, CMD_STORED_TARE, CMD_STORED_TEXT, CMD_TAX_RATES,
+    CMD_VERSION_DETAILS, HEADER_LEN, KIND_RESPONSE, STATUS_NO_TOTALS_FOUND, STATUS_PLU_LAST_PLU,
+    STATUS_PLU_NOT_FOUND, STATUS_SUCCESS, build_atomic_blocks,
 };
 
 async fn spawn_mock_xs_server() -> u16 {
@@ -35,6 +35,7 @@ async fn spawn_mock_xs_server() -> u16 {
         let store_id = new_id();
         let mut plus: BTreeMap<PluKey, Vec<u8>> = BTreeMap::new();
         let mut label_formats: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
+        let mut keyboard_keys: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
 
         // Pre-populate PFID 1 (active) and PFID 2 (inactive empty) for label format tests
         let pfid1 = LabelFormatRecord {
@@ -407,11 +408,27 @@ async fn spawn_mock_xs_server() -> u16 {
                         (STATUS_NO_TOTALS_FOUND, vec![])
                     }
                 }
-                (CMD_KEY_PROGRAM, ACTION_UPDATE) => {
+                (CMD_KEY_PROGRAM, ACTION_DOWNLOAD) => {
                     if payload.len() == 56 && u16::from_be_bytes([payload[5], payload[6]]) == 99 {
                         (-1117, vec![])
-                    } else {
+                    } else if payload.len() == 56 {
+                        let wire_kp = u16::from_be_bytes([payload[5], payload[6]]);
+                        keyboard_keys.insert(wire_kp, payload.clone());
                         (STATUS_SUCCESS, vec![])
+                    } else {
+                        (-1117, vec![])
+                    }
+                }
+                (CMD_KEY_PROGRAM, ACTION_REQUEST) => {
+                    if payload.len() == 56 {
+                        let wire_kp = u16::from_be_bytes([payload[5], payload[6]]);
+                        if let Some(stored) = keyboard_keys.get(&wire_kp) {
+                            (STATUS_SUCCESS, stored.clone())
+                        } else {
+                            (-1203, vec![])
+                        }
+                    } else {
+                        (-1117, vec![])
                     }
                 }
                 _ => (-1117, vec![]),
@@ -628,7 +645,7 @@ async fn xs_driver_full_lifecycle_against_mock_tcp() {
     assert_eq!(all_ops[0].scale_name, "10452");
     assert_eq!(all_ops[98].operator_id, 99);
 
-    // Keyboard design upload (CMD=68, CVN=8000)
+    // Keyboard design upload (CMD=119, ACTION='D', CVN=8000) and readback (ACTION='Q')
     let kb_payload = KeyboardDeployPayload {
         design_id: "d1".to_string(),
         design_name: "Test".to_string(),
@@ -659,6 +676,12 @@ async fn xs_driver_full_lifecycle_against_mock_tcp() {
         ],
     };
     assert_eq!(driver.upload_keyboard_design(&kb_payload).await.unwrap(), 2);
+
+    let read_back = driver.list_keyboard_designs().await.unwrap();
+    assert_eq!(read_back.len(), 1);
+    assert_eq!(read_back[0].menu_id, 1);
+    assert_eq!(read_back[0].keyboard_type, 54);
+    assert_eq!(read_back[0].keys, kb_payload.keys);
 
     let err_kb_payload = KeyboardDeployPayload {
         design_id: "d2".to_string(),

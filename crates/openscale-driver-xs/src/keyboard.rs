@@ -1,8 +1,8 @@
 use openscale_domain::KeyboardKeyProgram;
 use openscale_driver::DriverError;
 
-/// Exact payload size of Avery Berkel XS `KEY:WRITE` (`CMD = 68 / 0x44`, `CVN = 8000`).
-/// Verified against `XsKeyProgramP8000::Format()` and `ConvertToNetwork()` in `mos.dll`.
+/// Exact payload size of Avery Berkel XS `KEY:WRITE` / `KEY:READONE` (`CMD = 119 / 0x77`, `CVN = 8000`).
+/// Verified against `XsKeyProgramP8000::Format()`, `BuildHeader()`, and `ConvertToNetwork()` in `mos.dll`.
 pub const KEY_PROGRAM_PAYLOAD_LEN: usize = 56;
 
 /// MXBusiness keyboard type for Avery Berkel XS 58-key dedicated keyboard.
@@ -17,7 +17,7 @@ pub const KTY_DYNAMIC_SECONDARY: u8 = 17;
 const XS_STANDARD_KP_OFFSET: u16 = 24;
 
 /// Encodes a single `KeyboardKeyProgram` into the 56-byte big-endian wire payload for
-/// Avery Berkel XS / M-Series `CMD_KEY_PROGRAM` (`CMD = 68`, `CVN = 8000`, `ACTION = 'U'`).
+/// Avery Berkel XS / M-Series `CMD_KEY_PROGRAM` (`CMD = 119`, `CVN = 8000`, `ACTION = 'D'`).
 ///
 /// Layout (relative to payload start, after the 51-byte `ABcmdheader`):
 /// - `0x00..0x04` (`u32 BE`): `KID` (`1` for physical XS `KTY=54/55`, else `keyboard_id`)
@@ -110,6 +110,165 @@ pub fn encode_key_program_payload(
     // 0x11..0x30 (TRID) and 0x30..0x38 (GTIN) remain zeroed.
 
     Ok(out)
+}
+
+/// Encodes a 56-byte big-endian wire payload for `KEY:READONE` (`CMD = 119`, `ACTION = 'Q'`, `CVN = 8000`).
+pub fn encode_key_read_request(
+    keyboard_id: u32,
+    keyboard_type: u8,
+    key_position: u16,
+) -> Result<[u8; KEY_PROGRAM_PAYLOAD_LEN], DriverError> {
+    let key = KeyboardKeyProgram {
+        keyboard_id,
+        keyboard_type,
+        key_position,
+        operation_id: 0,
+        xs_scale_code: None,
+        reference1: 0,
+        reference2: 0,
+        active: false,
+    };
+    encode_key_program_payload(&key)
+}
+
+/// Maps an Avery Berkel XS simple `scale_fn` code back to its MXBusiness operation ID.
+///
+/// Verified against `MXBusiness/SOLEDAD_5.3.4.3419/Drivers/MXAPI/xskeyp9100.def`.
+/// Note: `scale_code = 40` (`SUBTOT_DISP_PRINT`) maps to both `157` and `213`; `157` is used canonically.
+pub fn xs_scale_code_to_operation_id(scale_code: u8) -> Option<u16> {
+    let op = match scale_code {
+        6 => 145,  // DUAL_CAP
+        8 => 132,  // REWRAP
+        10 => 131, // WRAPPER
+        11 => 105, // RETURN
+        12 => 212, // HASH
+        13 => 139, // LOG_ON_OFF
+        14 => 211, // REFUND
+        15 => 147, // PIN_CHANGE
+        16 => 214, // TAX_CHANGE
+        17 => 215, // TAX_PRINT
+        21 => 210, // NO_SALE
+        22 => 207, // FLOAT
+        23 => 208, // PICK_UP
+        24 => 206, // PAID_OUT
+        25 => 205, // REC_ON_ACC
+        26 => 135, // UP_PLU
+        27 => 136, // POS_NON_WEIGH
+        28 => 137, // NEG_NON_WEIGH
+        30 => 133, // CODE
+        31 => 221, // STOCK
+        32 => 141, // WEIGHT_OVERRIDE
+        33 => 149, // CARCASS_PASSPORT
+        34 => 150, // EDIT_CARCASS
+        35 => 151, // PRE_WEIGH
+        36 => 153, // REPRICE
+        37 => 154, // PACK_RUN_MODE
+        38 => 155, // PACK_RUN_REVIEW
+        39 => 156, // CONSECUTIVE_NUM
+        40 => 157, // SUBTOT_DISP_PRINT (also 213)
+        41 => 158, // CUSTOMER_NUM
+        42 => 159, // X2_KEY
+        43 => 127, // X4_KEY
+        44 => 164, // REPACK
+        45 => 163, // PLU_SEARCH
+        46 => 107, // ADD
+        47 => 114, // CLEAR
+        48 => 113, // SALES_ENTER
+        49 => 102, // FIX / HOLD
+        51 => 10,  // DOUBLE ZERO
+        52 => 12,  // TRIPLE ZERO
+        53 => 104, // PRICE_OVERRIDE
+        54 => 115, // ZERO
+        55 => 103, // VOID
+        56 => 116, // TEST
+        57 => 101, // MANUAL_TARE
+        58 => 111, // PRICE_BASE
+        59 => 117, // UP_ARROW
+        60 => 118, // DOWN_ARROW
+        61 => 108, // TOTAL
+        62 => 109, // YES
+        64 => 170, // PAPER_TYPE
+        65 => 171, // FIXED_PRICE
+        66 => 225, // REOPEN_RECEIPT
+        67 => 224, // PRINTER_DISABLE
+        68 => 226, // PACKRUN QUICK UPDATE
+        71 => 227, // Quick Price Promo
+        _ => return None,
+    };
+    Some(op)
+}
+
+/// Decodes a 56-byte big-endian response payload from `KEY:READONE` (`CMD = 119`, `ACTION = 'Q'`, `CVN = 8000`)
+/// into a [`KeyboardKeyProgram`].
+pub fn decode_key_program_payload(
+    raw: &[u8],
+    keyboard_type: u8,
+) -> Result<KeyboardKeyProgram, DriverError> {
+    if raw.len() < KEY_PROGRAM_PAYLOAD_LEN {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "KEY:READONE payload too short: {} bytes (expected {KEY_PROGRAM_PAYLOAD_LEN})",
+                raw.len()
+            ),
+        });
+    }
+
+    let wire_kid = u32::from_be_bytes([raw[0x00], raw[0x01], raw[0x02], raw[0x03]]);
+    let wire_kp = u16::from_be_bytes([raw[0x05], raw[0x06]]);
+    let scale_fn = raw[0x07];
+    let key_status = raw[0x08];
+    let key_data = u64::from_be_bytes([
+        raw[0x09], raw[0x0A], raw[0x0B], raw[0x0C], raw[0x0D], raw[0x0E], raw[0x0F], raw[0x10],
+    ]);
+
+    let key_position = match keyboard_type {
+        KTY_XS_STANDARD => {
+            if wire_kp <= XS_STANDARD_KP_OFFSET {
+                return Err(DriverError::Protocol {
+                    code: None,
+                    message: format!(
+                        "XS standard wire key position {wire_kp} below offset {XS_STANDARD_KP_OFFSET}"
+                    ),
+                });
+            }
+            wire_kp - XS_STANDARD_KP_OFFSET
+        }
+        _ => wire_kp,
+    };
+
+    let (operation_id, xs_scale_code, reference1, reference2) = match scale_fn {
+        0x00 => (0, None, 0, 0),
+        0x01 => {
+            let did = (key_data >> 56) as u32;
+            let plu = key_data & 0x00FF_FFFF_FFFF_FFFF;
+            (300, None, did, plu)
+        }
+        0x02 => (301, None, key_data as u32, 0),
+        0x03 => (302, None, key_data as u32, 0),
+        0x04 => (303, None, key_data as u32, 0),
+        0x05 => (144, None, key_data as u32, 0),
+        0x12 => (209, None, key_data as u32, 0),
+        0x14 => (146, None, key_data as u32, 0),
+        0x3F => (500, None, key_data as u32, 0),
+        code => (
+            xs_scale_code_to_operation_id(code).unwrap_or(0),
+            Some(code),
+            0,
+            0,
+        ),
+    };
+
+    Ok(KeyboardKeyProgram {
+        keyboard_id: wire_kid.max(1),
+        keyboard_type,
+        key_position,
+        operation_id,
+        xs_scale_code,
+        reference1,
+        reference2,
+        active: key_status != 0 && scale_fn != 0,
+    })
 }
 
 #[cfg(test)]
@@ -295,5 +454,146 @@ mod tests {
             active: true,
         };
         assert!(encode_key_program_payload(&bad).is_err());
+    }
+
+    #[test]
+    fn round_trips_encode_and_decode_for_parameterized_and_simple_keys() {
+        let cases = vec![
+            KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_STANDARD,
+                key_position: 1,
+                operation_id: 300,
+                xs_scale_code: None,
+                reference1: 3,
+                reference2: 450,
+                active: true,
+            },
+            KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_STANDARD,
+                key_position: 14,
+                operation_id: 301,
+                xs_scale_code: None,
+                reference1: 5,
+                reference2: 0,
+                active: true,
+            },
+            KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_STANDARD,
+                key_position: 22,
+                operation_id: 302,
+                xs_scale_code: None,
+                reference1: 7,
+                reference2: 0,
+                active: true,
+            },
+            KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_STANDARD,
+                key_position: 30,
+                operation_id: 101,
+                xs_scale_code: Some(57),
+                reference1: 0,
+                reference2: 0,
+                active: true,
+            },
+            KeyboardKeyProgram {
+                keyboard_id: 1,
+                keyboard_type: KTY_XS_TK,
+                key_position: 88,
+                operation_id: 500,
+                xs_scale_code: None,
+                reference1: 4,
+                reference2: 0,
+                active: true,
+            },
+        ];
+
+        for expected in cases {
+            let wire = encode_key_program_payload(&expected).unwrap();
+            let decoded = decode_key_program_payload(&wire, expected.keyboard_type).unwrap();
+            assert_eq!(decoded, expected);
+        }
+
+        let req = encode_key_read_request(1, KTY_XS_STANDARD, 5).unwrap();
+        assert_eq!(u32::from_be_bytes([req[0], req[1], req[2], req[3]]), 1);
+        assert_eq!(req[4], 1);
+        assert_eq!(u16::from_be_bytes([req[5], req[6]]), 29);
+        assert_eq!(req[7], 0);
+        assert_eq!(req[8], 0);
+        assert!(decode_key_program_payload(&req[..10], KTY_XS_STANDARD).is_err());
+    }
+
+    #[test]
+    fn maps_every_xskeyp9100_scale_code_to_expected_operation_id() {
+        let all_codes: &[(u8, u16)] = &[
+            (6, 145),
+            (8, 132),
+            (10, 131),
+            (11, 105),
+            (12, 212),
+            (13, 139),
+            (14, 211),
+            (15, 147),
+            (16, 214),
+            (17, 215),
+            (21, 210),
+            (22, 207),
+            (23, 208),
+            (24, 206),
+            (25, 205),
+            (26, 135),
+            (27, 136),
+            (28, 137),
+            (30, 133),
+            (31, 221),
+            (32, 141),
+            (33, 149),
+            (34, 150),
+            (35, 151),
+            (36, 153),
+            (37, 154),
+            (38, 155),
+            (39, 156),
+            (40, 157),
+            (41, 158),
+            (42, 159),
+            (43, 127),
+            (44, 164),
+            (45, 163),
+            (46, 107),
+            (47, 114),
+            (48, 113),
+            (49, 102),
+            (51, 10),
+            (52, 12),
+            (53, 104),
+            (54, 115),
+            (55, 103),
+            (56, 116),
+            (57, 101),
+            (58, 111),
+            (59, 117),
+            (60, 118),
+            (61, 108),
+            (62, 109),
+            (64, 170),
+            (65, 171),
+            (66, 225),
+            (67, 224),
+            (68, 226),
+            (71, 227),
+        ];
+        for &(scale_code, expected_op) in all_codes {
+            assert_eq!(
+                xs_scale_code_to_operation_id(scale_code),
+                Some(expected_op),
+                "scale_code={scale_code}"
+            );
+        }
+        assert_eq!(xs_scale_code_to_operation_id(0), None);
+        assert_eq!(xs_scale_code_to_operation_id(255), None);
     }
 }

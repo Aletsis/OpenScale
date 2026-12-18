@@ -10,18 +10,19 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use openscale_domain::{
-    AuditLog, BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, LabelFormat,
-    MoneyCents, Plu, PluKey, SalesSnapshot, Scale, ScaleFamily, ScalePluSyncState, ScaleStatus,
-    StoredText, Tare, TaxRate,
+    AuditLog, BarcodeFormat, Branch, BranchOperator, BranchPluPrice, Department, KeyboardDesign,
+    LabelFormat, MoneyCents, Plu, PluKey, SalesSnapshot, Scale, ScaleFamily, ScalePluSyncState,
+    ScaleStatus, StoredText, Tare, TaxRate,
 };
 use uuid::Uuid;
 
 use crate::error::StorageError;
 use crate::pool::Database;
 use crate::repos::{
-    AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
-    SalesSnapshotRepository, ScaleConfigProfile, ScaleRepository, ScaleSyncStateRepository,
-    SettingsRepository, SyncJobItemRecord, SyncJobRecord, SyncJobRepository,
+    AuditRepository, BranchRepository, KeyboardDesignRepository, MasterTablesRepository,
+    OperatorRepository, PluRepository, SalesSnapshotRepository, ScaleConfigProfile,
+    ScaleRepository, ScaleSyncStateRepository, SettingsRepository, SyncJobItemRecord,
+    SyncJobRecord, SyncJobRepository,
 };
 
 #[async_trait]
@@ -250,9 +251,34 @@ pub trait ScaleSyncStatePort: Send + Sync {
 
 /// Unified hexagonal storage facade implemented by concrete persistence backends
 /// (SQLite [`Database`] today; PostgreSQL or in-memory backends in the future).
+#[async_trait]
+pub trait KeyboardDesignPort: Send + Sync {
+    async fn upsert(&self, design: &KeyboardDesign) -> Result<(), StorageError>;
+    async fn get_by_id(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<KeyboardDesign>, StorageError>;
+    async fn list(
+        &self,
+        store_id: Uuid,
+        family: Option<ScaleFamily>,
+        branch_id: Option<Uuid>,
+    ) -> Result<Vec<KeyboardDesign>, StorageError>;
+    async fn find_by_scope(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        branch_id: Option<Uuid>,
+        menu_id: u32,
+    ) -> Result<Vec<KeyboardDesign>, StorageError>;
+    async fn soft_delete(&self, store_id: Uuid, id: Uuid) -> Result<bool, StorageError>;
+}
+
 pub trait StoragePorts: Send + Sync {
     fn audit(&self) -> Arc<dyn AuditPort>;
     fn branches(&self) -> Arc<dyn BranchPort>;
+    fn keyboards(&self) -> Arc<dyn KeyboardDesignPort>;
     fn master_tables(&self) -> Arc<dyn MasterTablesPort>;
     fn operators(&self) -> Arc<dyn OperatorPort>;
     fn plus(&self) -> Arc<dyn PluPort>;
@@ -696,6 +722,44 @@ impl ScaleSyncStatePort for ScaleSyncStateRepository {
     }
 }
 
+#[async_trait]
+impl KeyboardDesignPort for KeyboardDesignRepository {
+    async fn upsert(&self, design: &KeyboardDesign) -> Result<(), StorageError> {
+        KeyboardDesignRepository::upsert(self, design).await
+    }
+
+    async fn get_by_id(
+        &self,
+        store_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<KeyboardDesign>, StorageError> {
+        KeyboardDesignRepository::get_by_id(self, store_id, id).await
+    }
+
+    async fn list(
+        &self,
+        store_id: Uuid,
+        family: Option<ScaleFamily>,
+        branch_id: Option<Uuid>,
+    ) -> Result<Vec<KeyboardDesign>, StorageError> {
+        KeyboardDesignRepository::list(self, store_id, family, branch_id).await
+    }
+
+    async fn find_by_scope(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        branch_id: Option<Uuid>,
+        menu_id: u32,
+    ) -> Result<Vec<KeyboardDesign>, StorageError> {
+        KeyboardDesignRepository::find_by_scope(self, store_id, family, branch_id, menu_id).await
+    }
+
+    async fn soft_delete(&self, store_id: Uuid, id: Uuid) -> Result<bool, StorageError> {
+        KeyboardDesignRepository::soft_delete(self, store_id, id).await
+    }
+}
+
 impl StoragePorts for Database {
     fn audit(&self) -> Arc<dyn AuditPort> {
         Arc::new(AuditRepository::new(self.pool().clone()))
@@ -703,6 +767,10 @@ impl StoragePorts for Database {
 
     fn branches(&self) -> Arc<dyn BranchPort> {
         Arc::new(BranchRepository::new(self.pool().clone()))
+    }
+
+    fn keyboards(&self) -> Arc<dyn KeyboardDesignPort> {
+        Arc::new(KeyboardDesignRepository::new(self.pool().clone()))
     }
 
     fn master_tables(&self) -> Arc<dyn MasterTablesPort> {
@@ -964,6 +1032,74 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+
+        // --- KeyboardDesignPort ---
+        let kb_port = ports.keyboards();
+        let kb_id = new_id();
+        kb_port
+            .upsert(&KeyboardDesign {
+                id: kb_id,
+                family: ScaleFamily::AveryBerkelXs,
+                branch_id: None,
+                menu_id: 1,
+                name: "XS Port Test".to_string(),
+                capability_id: "xs_9100_58key".to_string(),
+                keyboard_type: 54,
+                definition_json: "{}".to_string(),
+                raw_xml: None,
+                source_scale_id: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            kb_port
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "XS Port Test"
+        );
+        assert_eq!(
+            kb_port
+                .list(
+                    DEFAULT_LOCAL_STORE_ID,
+                    Some(ScaleFamily::AveryBerkelXs),
+                    None
+                )
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            kb_port
+                .find_by_scope(DEFAULT_LOCAL_STORE_ID, ScaleFamily::AveryBerkelXs, None, 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            kb_port
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !kb_port
+                .soft_delete(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            kb_port
+                .get_by_id(DEFAULT_LOCAL_STORE_ID, kb_id)
+                .await
+                .unwrap()
+                .is_none()
         );
 
         // --- AuditPort ---

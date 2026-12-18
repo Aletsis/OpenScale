@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
     LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
-    ScaleFamily, ScaleOperatorRecord, StoredText, Tare, TaxRate,
+    ScaleFamily, ScaleKeyboardSnapshot, ScaleOperatorRecord, StoredText, Tare, TaxRate,
 };
 use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver, ScaleInfo};
 use tokio::io::AsyncWriteExt;
@@ -14,9 +14,9 @@ use crate::codec::{plu_to_xti_fields, xti_record_to_plu};
 use crate::control::{XtiDateTimeOptions, XtiRebootType, parse_xti_datetime};
 use crate::master_tables::{
     barcode_from_xti_record, barcode_to_xti_fields, dept_from_xti_record, dept_to_xti_fields,
-    label_from_xti_record, label_to_xti_fields, map_xti_text_table, media_from_xti_record,
-    stored_text_from_xti_record, stored_text_to_xti_fields, tare_from_xti_record,
-    tare_to_xti_fields, tax_from_xti_record, tax_to_xti_fields,
+    keyboard_from_xti_record, label_from_xti_record, label_to_xti_fields, map_xti_text_table,
+    media_from_xti_record, stored_text_from_xti_record, stored_text_to_xti_fields,
+    tare_from_xti_record, tare_to_xti_fields, tax_from_xti_record, tax_to_xti_fields,
 };
 use crate::operators::{operator_from_xti_record, operator_to_xti_fields};
 use crate::protocol::read_banner;
@@ -219,6 +219,38 @@ impl ScaleDriver for XtiDriver {
         ];
         let _ = self.send_instruction("DKYB", "WRITE", &fields).await?;
         Ok(payload.keys.len().max(1))
+    }
+
+    async fn read_keyboard_design(
+        &mut self,
+        menu_id: u32,
+    ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
+        let kid = menu_id.max(1);
+        let fields = vec![("F1".to_string(), kid.to_string().into_bytes())];
+        let batch = self.send_instruction("DKYB", "READONE", &fields).await?;
+        match batch.records.first() {
+            Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn list_keyboard_designs(&mut self) -> Result<Vec<ScaleKeyboardSnapshot>, DriverError> {
+        let batch = self.send_instruction("DKYB", "READ", &[]).await?;
+        let mut out = Vec::with_capacity(batch.records.len());
+        for rec in &batch.records {
+            let mut snapshot = keyboard_from_xti_record(rec)?;
+            if snapshot.raw_xml.is_none()
+                && let Some(full) = self.read_keyboard_design(snapshot.menu_id).await?
+            {
+                snapshot.raw_xml = full.raw_xml;
+                if snapshot.name.starts_with("XTi Keyboard ") {
+                    snapshot.name = full.name;
+                }
+                snapshot.keyboard_type = full.keyboard_type;
+            }
+            out.push(snapshot);
+        }
+        Ok(out)
     }
 
     // --- Master Tables (`DEPT`, `CONT`, `TAX`, `MSG`, `BCODE`, `LFMT`, `MEDIA`) ---

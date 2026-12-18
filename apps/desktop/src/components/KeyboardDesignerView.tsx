@@ -37,6 +37,9 @@ import {
   keyAlignmentFlexCss,
   keyBackgroundCss,
   keyBorderStyleCss,
+  keyboardDesignFamily,
+  keyboardDesignFromRecord,
+  keyboardDesignToRecord,
   parseKeyboardDesignFromXml,
   pasteKeyProperties,
   removeKeyboardColumn,
@@ -57,6 +60,7 @@ import {
   Columns3,
   Copy,
   Download,
+  DownloadCloud,
   Eraser,
   Eye,
   EyeOff,
@@ -100,6 +104,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ImportKeyboardDialog } from "./ImportKeyboardDialog.js";
 import { SendKeyboardDialog } from "./SendKeyboardDialog.js";
 
 const STORAGE_KEY = "openscale.keyboardDesigns";
@@ -243,6 +248,10 @@ export function KeyboardDesignerView({
   const [showSubMenuDialog, setShowSubMenuDialog] = useState(false);
   const [newSubMenuName, setNewSubMenuName] = useState("");
   const [showSendDialog, setShowSendDialog] = useState(false);
+  const [showImportScaleDialog, setShowImportScaleDialog] = useState(false);
+  const [familyFilter, setFamilyFilter] = useState<"all" | "avery_berkel_xs" | "avery_berkel_xti">(
+    "all",
+  );
 
   // Marquee selection
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -256,11 +265,61 @@ export function KeyboardDesignerView({
     curY: number;
   } | null>(null);
 
-  // Load saved designs from SQLite app_settings on mount
+  // Load saved designs from SQLite `keyboard_designs` table on mount (with one-time migration from app_settings/localStorage)
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        if (transport.listKeyboardDesigns) {
+          const records = await transport.listKeyboardDesigns();
+          if (!cancelled && records.length > 0) {
+            const list = records.map(keyboardDesignFromRecord);
+            const first = list[0];
+            if (first) {
+              setSavedDesigns(list);
+              setDesign(first);
+              setActiveKeyboardRef(first.keyboards[0]?.reference ?? 1);
+              saveLocalDesigns(list);
+            }
+            return;
+          }
+
+          // One-time migration from legacy app_settings or localStorage into SQLite
+          let legacy: KeyboardDesignModel[] = [];
+          try {
+            const raw = transport.getAppSetting
+              ? await transport.getAppSetting(APP_SETTING_KEY)
+              : null;
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) legacy = parsed as KeyboardDesignModel[];
+            }
+          } catch {
+            // Ignore legacy parse errors
+          }
+          if (legacy.length === 0) {
+            legacy = loadLocalDesigns();
+          }
+          if (!cancelled && legacy.length > 0 && transport.saveKeyboardDesign) {
+            const migrated: KeyboardDesignModel[] = [];
+            for (const item of legacy) {
+              const savedRec = await transport.saveKeyboardDesign(keyboardDesignToRecord(item));
+              migrated.push(keyboardDesignFromRecord(savedRec));
+            }
+            if (!cancelled && migrated.length > 0) {
+              const first = migrated[0];
+              if (first) {
+                setSavedDesigns(migrated);
+                setDesign(first);
+                setActiveKeyboardRef(first.keyboards[0]?.reference ?? 1);
+                saveLocalDesigns(migrated);
+              }
+            }
+            return;
+          }
+        }
+
+        // Fallback for non-SQLite browser preview
         const raw = transport.getAppSetting ? await transport.getAppSetting(APP_SETTING_KEY) : null;
         if (!cancelled && raw) {
           const parsed = JSON.parse(raw);
@@ -391,18 +450,40 @@ export function KeyboardDesignerView({
   }, [design]);
 
   const persistAllDesigns = useCallback(
-    async (nextList: KeyboardDesignModel[], statusMessage: string) => {
-      setSavedDesigns(nextList);
-      saveLocalDesigns(nextList);
+    async (
+      nextList: KeyboardDesignModel[],
+      statusMessage: string,
+      changedDesigns?: KeyboardDesignModel[],
+      deletedId?: string,
+    ) => {
+      let resolvedList = nextList;
       try {
-        await transport.setAppSetting?.(APP_SETTING_KEY, JSON.stringify(nextList));
+        if (deletedId && transport.deleteKeyboardDesign) {
+          await transport.deleteKeyboardDesign(deletedId);
+        }
+        if (transport.saveKeyboardDesign && changedDesigns && changedDesigns.length > 0) {
+          const updatedByOldId = new Map<string, KeyboardDesignModel>();
+          for (const item of changedDesigns) {
+            const savedRec = await transport.saveKeyboardDesign(keyboardDesignToRecord(item));
+            updatedByOldId.set(item.id, keyboardDesignFromRecord(savedRec));
+          }
+          resolvedList = nextList.map((d) => updatedByOldId.get(d.id) ?? d);
+          if (updatedByOldId.has(design.id)) {
+            const updatedCurrent = updatedByOldId.get(design.id);
+            if (updatedCurrent) setDesign(updatedCurrent);
+          }
+        } else if (!transport.saveKeyboardDesign) {
+          await transport.setAppSetting?.(APP_SETTING_KEY, JSON.stringify(nextList));
+        }
       } catch {
         // Non-Tauri browser preview: localStorage already updated
       }
+      setSavedDesigns(resolvedList);
+      saveLocalDesigns(resolvedList);
       setIsDirty(false);
       onStatus(statusMessage);
     },
-    [onStatus, transport],
+    [design.id, onStatus, transport],
   );
 
   const handleSave = useCallback(async () => {
@@ -432,13 +513,17 @@ export function KeyboardDesignerView({
     await persistAllDesigns(
       nextList,
       isEs ? `Diseño "${design.name}" guardado.` : `Design "${design.name}" saved.`,
+      [design],
     );
   }, [design, plus, departments, savedDesigns, persistAllDesigns, onStatus, isEs]);
 
   const handleDuplicateDesign = useCallback(async () => {
     const copy: KeyboardDesignModel = {
       ...JSON.parse(JSON.stringify(design)),
-      id: `kbd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      id:
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `kbd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name: `${design.name} (Copia)`,
       updatedAt: new Date().toISOString(),
     };
@@ -449,6 +534,7 @@ export function KeyboardDesignerView({
     await persistAllDesigns(
       nextList,
       isEs ? `Diseño duplicado como "${copy.name}".` : `Duplicated as "${copy.name}".`,
+      [copy],
     );
   }, [design, savedDesigns, persistAllDesigns, isEs]);
 
@@ -461,7 +547,8 @@ export function KeyboardDesignerView({
       );
       return;
     }
-    const nextList = savedDesigns.filter((d) => d.id !== design.id);
+    const deletedId = design.id;
+    const nextList = savedDesigns.filter((d) => d.id !== deletedId);
     const nextFirst = nextList[0];
     if (!nextFirst) return;
     setDesign(nextFirst);
@@ -470,8 +557,37 @@ export function KeyboardDesignerView({
     await persistAllDesigns(
       nextList,
       isEs ? `Diseño "${design.name}" eliminado.` : `Design "${design.name}" deleted.`,
+      undefined,
+      deletedId,
     );
   }, [savedDesigns, design, persistAllDesigns, onStatus, isEs]);
+
+  const handleImportedFromScale = useCallback(
+    async (importedDesigns: KeyboardDesignModel[]) => {
+      if (importedDesigns.length === 0) return;
+      const byId = new Map(savedDesigns.map((d) => [d.id, d]));
+      for (const imp of importedDesigns) {
+        byId.set(imp.id, imp);
+      }
+      const nextList = Array.from(byId.values());
+      const first = importedDesigns[0];
+      if (first) {
+        setDesign(first);
+        setActiveKeyboardRef(first.keyboards[0]?.reference ?? 1);
+        setSelectedKeyIds([]);
+        setUndoStack([]);
+        setRedoStack([]);
+      }
+      await persistAllDesigns(
+        nextList,
+        isEs
+          ? `Se guardaron ${importedDesigns.length} diseño(s) importado(s).`
+          : `Saved ${importedDesigns.length} imported keyboard design(s).`,
+        importedDesigns,
+      );
+    },
+    [savedDesigns, persistAllDesigns, isEs],
+  );
 
   const handleCreateNewDesign = useCallback(() => {
     const created = createKeyboardDesign(newCapabilityId, newDesignName, newMenuId);
@@ -485,6 +601,7 @@ export function KeyboardDesignerView({
     void persistAllDesigns(
       nextList,
       isEs ? `Nuevo diseño "${created.name}" creado.` : `Created "${created.name}".`,
+      [created],
     );
   }, [newCapabilityId, newDesignName, newMenuId, savedDesigns, persistAllDesigns, isEs]);
 
@@ -678,6 +795,7 @@ export function KeyboardDesignerView({
         await persistAllDesigns(
           nextList,
           isEs ? `Diseño "${imported.name}" importado.` : `Imported "${imported.name}".`,
+          [imported],
         );
       } catch (err) {
         onStatus(
@@ -922,6 +1040,18 @@ export function KeyboardDesignerView({
           <Keyboard className="h-4 w-4 text-primary" />
           <span className="text-sm font-semibold">{t("keyboards.title")}</span>
           <select
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+            value={familyFilter}
+            onChange={(e) =>
+              setFamilyFilter(e.target.value as "all" | "avery_berkel_xs" | "avery_berkel_xti")
+            }
+            title={isEs ? "Filtrar por familia de báscula" : "Filter by scale family"}
+          >
+            <option value="all">{isEs ? "Todas las familias" : "All families"}</option>
+            <option value="avery_berkel_xs">XS / M-Series</option>
+            <option value="avery_berkel_xti">XTi / XTRA</option>
+          </select>
+          <select
             className="rounded-md border border-border bg-background px-2 py-1 text-xs font-medium"
             value={design.id}
             onChange={(e) => {
@@ -936,9 +1066,36 @@ export function KeyboardDesignerView({
               }
             }}
           >
-            {savedDesigns.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} (#{d.menuId})
+            {savedDesigns
+              .filter((d) => familyFilter === "all" || keyboardDesignFamily(d) === familyFilter)
+              .map((d) => {
+                const famTag = keyboardDesignFamily(d) === "avery_berkel_xti" ? "XTi" : "XS";
+                const brName = d.branchId ? branches.find((b) => b.id === d.branchId)?.name : null;
+                return (
+                  <option key={d.id} value={d.id}>
+                    [{famTag}] {d.name} (#{d.menuId}){brName ? ` · ${brName}` : ""}
+                  </option>
+                );
+              })}
+          </select>
+          <select
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+            value={design.branchId ?? ""}
+            onChange={(e) => {
+              const nextBranch = e.target.value || null;
+              setDesign((prev) => ({
+                ...prev,
+                branchId: nextBranch,
+                updatedAt: new Date().toISOString(),
+              }));
+              setIsDirty(true);
+            }}
+            title={isEs ? "Sucursal asignada al diseño" : "Branch assigned to design"}
+          >
+            <option value="">{isEs ? "Global (tienda)" : "Global (store)"}</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
               </option>
             ))}
           </select>
@@ -979,6 +1136,15 @@ export function KeyboardDesignerView({
           >
             <Send className="mr-1 h-3.5 w-3.5" />
             {t("keyboards.sendToScales")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={scales.length === 0}
+            onClick={() => setShowImportScaleDialog(true)}
+          >
+            <DownloadCloud className="mr-1 h-3.5 w-3.5" />
+            {t("keyboards.importFromScale")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleDuplicateDesign()}>
             <Copy className="mr-1 h-3.5 w-3.5" />
@@ -2938,6 +3104,7 @@ export function KeyboardDesignerView({
                   isEs
                     ? `Convertido (${res.mappedKeys} teclas mapeadas, ${res.warnings.length} aviso(s)).`
                     : `Converted (${res.mappedKeys} keys mapped, ${res.warnings.length} warning(s)).`,
+                  [res.design],
                 );
               }}
             >
@@ -3051,6 +3218,18 @@ export function KeyboardDesignerView({
         departments={departments}
         plus={plus}
         onClose={() => setShowSendDialog(false)}
+        onStatus={onStatus}
+      />
+
+      <ImportKeyboardDialog
+        open={showImportScaleDialog}
+        scales={scales}
+        branches={branches}
+        plus={plus}
+        departments={departments}
+        existingDesigns={savedDesigns}
+        onImported={handleImportedFromScale}
+        onClose={() => setShowImportScaleDialog(false)}
         onStatus={onStatus}
       />
     </div>

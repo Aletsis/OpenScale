@@ -48,6 +48,7 @@ async fn spawn_mock_xti_server() -> u16 {
         socket.write_all(&banner_buf).await.unwrap();
 
         let mut store: BTreeMap<(u32, u64), FieldPairs> = BTreeMap::new();
+        let mut dkyb_store: BTreeMap<u32, (String, String)> = BTreeMap::new();
         let mut current_dt = "2026-12-06T23:30:00.000-0600".to_string();
         let mut mach_store: BTreeMap<String, String> = BTreeMap::from([
             ("MID".to_string(), "12345678".to_string()),
@@ -128,10 +129,42 @@ async fn spawn_mock_xti_server() -> u16 {
                     send_response(&mut socket, "0", &[]).await;
                 }
                 ("DKYB", "WRITE") => {
-                    assert!(payload.contains_key("KID"));
-                    assert!(payload.contains_key("CLOB"));
-                    assert!(payload.contains_key("CLOBFILE"));
+                    let kid: u32 = String::from_utf8_lossy(payload.get("KID").unwrap())
+                        .parse()
+                        .unwrap();
+                    let xml = String::from_utf8_lossy(payload.get("CLOB").unwrap()).into_owned();
+                    let file =
+                        String::from_utf8_lossy(payload.get("CLOBFILE").unwrap()).into_owned();
+                    dkyb_store.insert(kid, (xml, file));
                     send_response(&mut socket, "0", &[]).await;
+                }
+                ("DKYB", "READ") => {
+                    let recs: Vec<FieldPairs> = dkyb_store
+                        .iter()
+                        .map(|(kid, (xml, file))| {
+                            vec![
+                                ("KID".to_string(), kid.to_string().into_bytes()),
+                                ("CLOB".to_string(), xml.as_bytes().to_vec()),
+                                ("CLOBFILE".to_string(), file.as_bytes().to_vec()),
+                            ]
+                        })
+                        .collect();
+                    send_response(&mut socket, "0", &recs).await;
+                }
+                ("DKYB", "READONE") => {
+                    let kid: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
+                        .parse()
+                        .unwrap();
+                    if let Some((xml, file)) = dkyb_store.get(&kid) {
+                        let rec = vec![
+                            ("KID".to_string(), kid.to_string().into_bytes()),
+                            ("CLOB".to_string(), xml.as_bytes().to_vec()),
+                            ("CLOBFILE".to_string(), file.as_bytes().to_vec()),
+                        ];
+                        send_response(&mut socket, "0", &[rec]).await;
+                    } else {
+                        send_response(&mut socket, "0", &[]).await;
+                    }
                 }
                 ("DT", "READONE") => {
                     let rec = vec![("DT".to_string(), current_dt.clone().into_bytes())];
@@ -552,12 +585,12 @@ async fn xti_driver_full_lifecycle_against_mock_tcp() {
         design_id: "d1".to_string(),
         design_name: "Test".to_string(),
         menu_id: 2,
-        keyboard_type: 54,
-        xml: "<keyboard/>".to_string(),
+        keyboard_type: 60,
+        xml: r#"<menu id="2" capability="XM Series_XX_5200_Main Screen.xml" type="60" name="Carniceria XTi" pages="1"><keyboard reference="2" name="Carniceria XTi" unassigned="false"/></menu>"#.to_string(),
         keys: vec![
             openscale_domain::KeyboardKeyProgram {
                 keyboard_id: 2,
-                keyboard_type: 54,
+                keyboard_type: 60,
                 key_position: 1,
                 operation_id: 300,
                 xs_scale_code: None,
@@ -567,7 +600,7 @@ async fn xti_driver_full_lifecycle_against_mock_tcp() {
             },
             openscale_domain::KeyboardKeyProgram {
                 keyboard_id: 2,
-                keyboard_type: 54,
+                keyboard_type: 60,
                 key_position: 2,
                 operation_id: 300,
                 xs_scale_code: None,
@@ -578,6 +611,20 @@ async fn xti_driver_full_lifecycle_against_mock_tcp() {
         ],
     };
     assert_eq!(driver.upload_keyboard_design(&kb_payload).await.unwrap(), 2);
+
+    let listed_kbs = driver.list_keyboard_designs().await.unwrap();
+    assert_eq!(listed_kbs.len(), 1);
+    assert_eq!(listed_kbs[0].menu_id, 2);
+    assert_eq!(listed_kbs[0].name, "Carniceria XTi");
+    assert_eq!(listed_kbs[0].keyboard_type, 60);
+    assert_eq!(
+        listed_kbs[0].raw_xml.as_deref(),
+        Some(kb_payload.xml.as_str())
+    );
+
+    let single_kb = driver.read_keyboard_design(2).await.unwrap().unwrap();
+    assert_eq!(single_kb.name, "Carniceria XTi");
+    assert!(driver.read_keyboard_design(99).await.unwrap().is_none());
 
     driver.delete_plu(key).await.unwrap();
     assert!(driver.read_plu(key).await.unwrap().is_none());

@@ -732,6 +732,30 @@ export interface KeyboardDeployReport {
   results: KeyboardScaleDeployResult[];
 }
 
+export interface KeyboardDesignRecord {
+  id: string;
+  family: ScaleFamily;
+  branch_id: string | null;
+  menu_id: number;
+  name: string;
+  capability_id: string;
+  keyboard_type: number;
+  definition_json: string;
+  raw_xml: string | null;
+  source_scale_id: string | null;
+  meta: SyncMetadata;
+}
+
+export interface ScaleKeyboardSnapshot {
+  family: ScaleFamily;
+  menu_id: number;
+  name: string;
+  keyboard_type: number;
+  keys: KeyboardKeyProgram[];
+  raw_xml: string | null;
+  clob_file: string | null;
+}
+
 // --- XTi / XTRA (`XtraDataPort` TCP 3002) DTOs ---
 
 export interface XtiMachineParamsDto {

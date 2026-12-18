@@ -14,8 +14,9 @@ use openscale_domain::types::new_id;
 use openscale_domain::{AuditLog, MoneyCents, Permission, PluKey};
 use openscale_driver::ScaleDriverFactory;
 use openscale_storage::repos::{
-    AuditRepository, BranchRepository, MasterTablesRepository, OperatorRepository, PluRepository,
-    SalesSnapshotRepository, ScaleRepository, SettingsRepository, SyncJobRepository,
+    AuditRepository, BranchRepository, KeyboardDesignRepository, MasterTablesRepository,
+    OperatorRepository, PluRepository, SalesSnapshotRepository, ScaleRepository,
+    SettingsRepository, SyncJobRepository,
 };
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
 use serde::{Deserialize, Serialize};
@@ -218,6 +219,10 @@ impl OpenScaleApp {
 
     pub fn plu_repo(&self) -> PluRepository {
         PluRepository::new(self.db.pool().clone())
+    }
+
+    pub fn keyboards_repo(&self) -> KeyboardDesignRepository {
+        KeyboardDesignRepository::new(self.db.pool().clone())
     }
 
     pub fn master_tables_repo(&self) -> MasterTablesRepository {

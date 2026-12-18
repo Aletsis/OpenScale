@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use openscale_domain::{
     BarcodeFormat, Department, DeptTotals, GrandTotals, GroupTotals, KeyboardDeployPayload,
     LabelFormat, MachTotals, MediaAsset, MoneyCents, OperatorTotals, Plu, PluKey, PluTotals,
-    ScaleOperatorRecord, StoredText, Tare, TaxRate,
+    ScaleKeyboardSnapshot, ScaleOperatorRecord, StoredText, Tare, TaxRate,
 };
 
 use crate::capabilities::DriverCapabilities;
@@ -229,6 +229,23 @@ pub trait ScaleDriver: Send + Sync {
         _payload: &KeyboardDeployPayload,
     ) -> Result<usize, DriverError> {
         Err(DriverError::Unsupported("upload_keyboard_design"))
+    }
+
+    /// Reads a single keyboard design from the scale by its menu / keyboard ID (`KID`).
+    ///
+    /// The default implementation reports `Unsupported`.
+    async fn read_keyboard_design(
+        &mut self,
+        _menu_id: u32,
+    ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
+        Err(DriverError::Unsupported("read_keyboard_design"))
+    }
+
+    /// Lists all keyboard designs currently stored on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
+    async fn list_keyboard_designs(&mut self) -> Result<Vec<ScaleKeyboardSnapshot>, DriverError> {
+        Err(DriverError::Unsupported("list_keyboard_designs"))
     }
 
     // --- Operators (1..=99) ---
@@ -652,6 +669,14 @@ mod tests {
         assert!(matches!(
             block_on(drv.upload_keyboard_design(&kb_payload)),
             Err(DriverError::Unsupported("upload_keyboard_design"))
+        ));
+        assert!(matches!(
+            block_on(drv.read_keyboard_design(1)),
+            Err(DriverError::Unsupported("read_keyboard_design"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_keyboard_designs()),
+            Err(DriverError::Unsupported("list_keyboard_designs"))
         ));
         assert!(matches!(
             block_on(drv.read_operator(1)),

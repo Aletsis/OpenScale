@@ -362,3 +362,32 @@ Extraído de `XsServicePort.class` / `XsServicePortCommand.class` (`ScaleDriver.
 | `62` / `63` | **`READ/WRITE_CONFIGURATION`** (`#748 Scale Settings`) | `ver,b1,b2,b3,b4` | `0001,8610011020214130,0020020110111000,0110110100111000,0100130010003200` (4 bancos × 16 switches: `CAPF=8` 15kg×5g, `PM=2` Etiqueta, `DSM=1` PLU Pesado, `DPPF=2`, `CSY=02` \$, `LNR=01` Español, `CRE=32` México) |
 
 - Cliente interactivo listo para usar: [xs_service_port.bat](file:///c:/Users/Alexis/Desktop/Desarrollo/AveryBerkel/xs_service_port.bat) + [scripts/xs_service_port.ps1](file:///c:/Users/Alexis/Desktop/Desarrollo/AveryBerkel/scripts/xs_service_port.ps1).
+
+---
+
+## 11. Programación y Lectura de Teclados (`XsKeyProgramP8000` — Verificado en `mos.dll` y `xsp8000.dri`)
+
+Verificado directamente contra `XsKeyProgramP8000::Format()`, `XsKeyProgramP8000::Update()`, `ConvertToNetwork()` y `BuildHeader()` en `MXBusiness/SOLEDAD_5.3.4.3419/Drivers/MXAPI/mos.dll`, junto con `xsp8000.dri` y `xskeyp9100.def`:
+
+- **Cabecera `ABcmdheader` (51 B):**
+  - `command_type` (`bytes[39..41]`): **`119` (`0x77`)** *(nota: no confundir con `0x44 = 68 = 'D'`, que es el byte de acción para escritura)*.
+  - `cvn` (`bytes[30..32]`): **`8000` (`0x1F40`)**.
+  - `action` (`byte[41]`):
+    - `'D'` (`0x44`) = **`KEY:WRITE`** (`#124` — escribir tecla)
+    - `'Q'` (`0x51`) = **`KEY:READONE`** (`#125` — leer tecla individual)
+    - `'L'` (`0x4C`) = **`KEY:DELETEONE`** (`#126` — borrar tecla)
+- **Payload fijo (56 bytes = `0x38`, Big-Endian):**
+
+| Offset | Bytes | Tipo | Campo | Descripción |
+|---:|---:|---|---|---|
+| `0x00..0x03` | 4 | `uint32 BE` | `KID` | `1` para teclados físicos XS (`KTY=54/55`), o `keyboard_id` (`1..999999`) para dinámicos (`KTY=16/17`). |
+| `0x04` | 1 | `uint8` | `physical_flag` | `1` físico (`KTY != 16 && KTY != 17`), `0` dinámico (`KTY = 16/17`). |
+| `0x05..0x06` | 2 | `uint16 BE` | `KP` | Posición en cable: `kp + 24` para XS 58 teclas (`KTY=54`, lógico `1..58` → cable `25..82`), `kp` directo para XS TK (`KTY=55`, `1..104`). |
+| `0x07` | 1 | `uint8` | `scale_fn` | Función XS: `0x00`=libre, `0x01`=PLU (`Op 300`), `0x02`=Depto (`301/316`), `0x03`=Operador (`302`), `0x04`=Tara (`303`), `0x05`=Tara prop. (`144`), `0x12`=Descuento (`209`), `0x14`=Pago (`146`), `0x3F`=Submenú (`500`), o código simple de `xskeyp9100.def` (57 códigos). |
+| `0x08` | 1 | `uint8` | `KS` | Estado: `1` = activa, `0` = inactiva / sin asignar. |
+| `0x09..0x10` | 8 | `uint64 BE` | `key_data` | `((DID << 56) | PLU)` para `0x01` (PLU), o ID numérico para resto de operaciones parametrizadas (`0` en funciones simples). |
+| `0x11..0x2F` | 31 | `char[31]` | `TRID` | Cadena CP1252 terminada en `\0` (relleno con `0x00`). |
+| `0x30..0x37` | 8 | `uint64 BE` | `GTIN` | GTIN (0 si no aplica). |
+
+- **Lectura completa de un teclado XS:** En `KEY:READONE` (`CMD=119`, `ACTION='Q'`, `CVN=8000`) se envían los 56 bytes con `KID`, `physical_flag` y `KP` poblados y el resto en cero; la báscula responde los mismos 56 bytes con `scale_fn`, `KS`, `key_data`, `TRID` y `GTIN`. Para importar todo el teclado físico se barren `1..=58` (`KTY=54`) o `1..=104` (`KTY=55`).
+- **Nota de mapeo inverso (`xskeyp9100.def`):** Todos los 57 códigos simples son biyectivos excepto `scale_code = 40` (`SUBTOT_DISP_PRINT`), que corresponde tanto a `Op 157` como a `Op 213` en MXBusiness.
