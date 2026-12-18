@@ -118,8 +118,8 @@ export const XTI_BARCODE_BLOCK_KINDS: readonly XtiBarcodeBlockMeta[] = [
   },
   {
     kind: "weight",
-    label: "Peso Neto (TRNLN_TQ)",
-    shortLabel: "Peso",
+    label: "Peso / Cantidad (TRNLN_TQ)",
+    shortLabel: "Peso / Cant.",
     color: "#059669",
     defaultLength: 5,
   },
@@ -617,9 +617,13 @@ export function resolveXtiBarcode(
   const pluNum = plu?.key.plu ?? 1001;
   const deptId = plu?.key.did ?? 1;
   const unitPriceCents = plu?.price_1 ?? 7000;
-  const weightGrams = Math.round(sampleWeightKg * 1000);
+  const isByCount = plu?.product_type === "by_count" || plu?.product_type === "negative_by_count";
+  const quantityValue = isByCount
+    ? Math.max(1, Math.round(sampleWeightKg))
+    : Math.round(sampleWeightKg * 1000);
+  const effectiveUnits = isByCount ? Math.max(1, Math.round(sampleWeightKg)) : sampleWeightKg;
   const divisor = def.bpd > 0 ? def.bpd : 1;
-  const totalPriceScaled = Math.round((unitPriceCents * sampleWeightKg) / divisor);
+  const totalPriceScaled = Math.round((unitPriceCents * effectiveUnits) / divisor);
   const unitPriceScaled = Math.round(unitPriceCents / divisor);
   const operatorId = context?.operatorId ?? 1;
   const operatorPayroll = (context?.operatorPayroll ?? "").trim();
@@ -665,7 +669,7 @@ export function resolveXtiBarcode(
       upper.includes("TRNLN_WT") ||
       /\+10\.1\.2\b/.test(upper)
     ) {
-      const formatted = applyXtiModifiers(String(weightGrams), expr);
+      const formatted = applyXtiModifiers(String(quantityValue), expr);
       if (hasPv) {
         segments.push({
           token: "PV",

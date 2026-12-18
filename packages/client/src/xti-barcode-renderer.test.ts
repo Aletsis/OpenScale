@@ -244,5 +244,20 @@ describe("xti-barcode-renderer", () => {
       ...DEFAULT_XTI_BARCODE_DEF,
       bfd: "{invalid-json",
     });
+
+    // by_count PLUs use TRNLN_TQ for integer piece quantity instead of grams
+    const byCountResolved = resolveXtiBarcode(
+      {
+        family: "avery_berkel_xti",
+        bmc: 3,
+        bt: 0,
+        bpd: 1,
+        bfd: "26%%+.PLU_EAN!X2,5!AR,5,0!T5%%%%+.TRNLN_TQ!AR,5,0!T5!FB%%",
+      },
+      { ...samplePlu, product_type: "by_count" },
+      4,
+    );
+    expect(byCountResolved.valid).toBe(true);
+    expect(byCountResolved.segments.find((s) => s.token === "PESO")?.value).toBe("00004");
   });
 });

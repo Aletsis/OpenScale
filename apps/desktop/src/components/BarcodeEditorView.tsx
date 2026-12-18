@@ -217,6 +217,8 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
     () => plus.find((p) => p.id === previewPluId) ?? plus[0] ?? null,
     [plus, previewPluId],
   );
+  const previewIsByCount =
+    previewPlu?.product_type === "by_count" || previewPlu?.product_type === "negative_by_count";
 
   const blocks = useMemo(() => parseTemplateToBlocks(def.template), [def.template]);
   const mxDefinition = useMemo(
@@ -1071,18 +1073,28 @@ export function BarcodeEditorView({ branches, scales, plus, onStatus }: BarcodeE
                       ))}
                     </select>
 
-                    {/* Weight Input */}
+                    {/* Weight / Quantity Input */}
                     <label className="flex items-center gap-1">
                       <span className="text-muted-foreground">
-                        {t("barcodes.preview.weightLabel")}
+                        {previewIsByCount
+                          ? t("barcodes.preview.quantityLabel")
+                          : t("barcodes.preview.weightLabel")}
                       </span>
                       <input
                         type="number"
-                        step="0.05"
-                        min="0.05"
-                        value={sampleWeightKg}
+                        step={previewIsByCount ? "1" : "0.05"}
+                        min={previewIsByCount ? "1" : "0.05"}
+                        value={
+                          previewIsByCount
+                            ? Math.max(1, Math.round(sampleWeightKg))
+                            : sampleWeightKg
+                        }
                         onChange={(ev) =>
-                          setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))
+                          setSampleWeightKg(
+                            previewIsByCount
+                              ? Math.max(1, Math.round(Number(ev.target.value) || 1))
+                              : Math.max(0.01, Number(ev.target.value) || 0.5),
+                          )
                         }
                         className="w-20 rounded border border-border bg-background px-2 py-1 font-mono"
                       />
