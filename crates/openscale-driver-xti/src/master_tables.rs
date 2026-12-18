@@ -448,11 +448,42 @@ fn extract_xml_attr(xml: &str, attr: &str) -> Option<String> {
     Some(xml[start..end].to_string())
 }
 
+fn extract_root_tag_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
+    let open_prefix = format!("<{tag}");
+    let tag_start = xml.find(&open_prefix)?;
+    let after_name = &xml[tag_start + open_prefix.len()..];
+    let tag_end = after_name.find('>')?;
+    let attrs = &after_name[..tag_end];
+    let needle = format!("{attr}=\"");
+    let mut search_start = 0;
+    while let Some(rel) = attrs[search_start..].find(&needle) {
+        let pos = search_start + rel;
+        let preceded_by_ws = pos == 0
+            || attrs[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if preceded_by_ws {
+            let val_start = pos + needle.len();
+            let val_end = val_start + attrs[val_start..].find('"')?;
+            return Some(attrs[val_start..val_end].to_string());
+        }
+        search_start = pos + needle.len();
+    }
+    None
+}
+
 pub fn label_from_xti_record(
     rec: &BTreeMap<String, Vec<u8>>,
     store_id: Uuid,
 ) -> Result<LabelFormat, DriverError> {
-    let pfid = get_u16(rec, "PFID");
+    let xml = get_str(rec, "CLOB").unwrap_or_default();
+    let pfid = match get_u16(rec, "PFID") {
+        id if id >= 1 => id,
+        _ => extract_root_tag_attr(&xml, "SCALE_LABEL", "label_id")
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .unwrap_or(0),
+    };
     if pfid == 0 {
         return Err(DriverError::Protocol {
             code: None,
@@ -462,9 +493,9 @@ pub fn label_from_xti_record(
     let ft2 = get_u16(rec, "FT2");
     let gap = get_u32(rec, "GAP");
     let clobfile = get_str(rec, "CLOBFILE").unwrap_or_else(|| format!("label_{pfid}.awx"));
-    let xml = get_str(rec, "CLOB").unwrap_or_default();
 
-    let name = extract_xml_attr(&xml, "name")
+    let name = extract_root_tag_attr(&xml, "SCALE_LABEL", "name")
+        .or_else(|| extract_xml_attr(&xml, "name"))
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("XTi Label {pfid}"));
     // `.awx` stores ROLL_WIDTH / LABEL_HEIGHT in hundredths of mm (e.g. 4800 = 48.0mm = 480 tenths_mm)

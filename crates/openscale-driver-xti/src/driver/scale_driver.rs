@@ -43,6 +43,13 @@ fn config_patch_from_json(
     })
 }
 
+/// Returns true when XTi firmware (e.g. 5.1.4.270) rejects `READONE` with `STATUS=5`
+/// (`Unknown ACTION_ID 'READONE'`), as happens for `LFMT` and `DKYB`.
+fn is_unsupported_readone(err: &DriverError) -> bool {
+    matches!(err, DriverError::Protocol { code: Some(5), .. })
+        || matches!(err, DriverError::Protocol { message, .. } if message.contains("Unknown ACTION_ID"))
+}
+
 #[async_trait]
 impl ScaleDriver for XtiDriver {
     fn capabilities(&self) -> DriverCapabilities {
@@ -421,10 +428,17 @@ impl ScaleDriver for XtiDriver {
 
     async fn read_label_format(&mut self, pfid: u16) -> Result<Option<LabelFormat>, DriverError> {
         let fields = vec![("F1".to_string(), pfid.to_string().into_bytes())];
-        let batch = self.send_instruction("LFMT", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(label_from_xti_record(rec, self.config.store_id)?)),
-            None => Ok(None),
+        match self.send_instruction("LFMT", "READONE", &fields).await {
+            Ok(batch) => match batch.records.first() {
+                Some(rec) => Ok(Some(label_from_xti_record(rec, self.config.store_id)?)),
+                None => Ok(None),
+            },
+            Err(err) if is_unsupported_readone(&err) => Ok(self
+                .list_label_formats()
+                .await?
+                .into_iter()
+                .find(|fmt| fmt.pfid == pfid)),
+            Err(err) => Err(err),
         }
     }
 
