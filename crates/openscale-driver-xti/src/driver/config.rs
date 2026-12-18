@@ -134,6 +134,24 @@ impl XtiDriver {
         {
             return Ok(found.clone());
         }
+        if let Some(banner) = self.banner.as_ref() {
+            for mac_key in ["MACAddress", "WirelessMACAddress"] {
+                if let Some(mac) = banner.get(mac_key).filter(|s| !s.is_empty())
+                    && let Some(found) = rows.iter().find(|m| {
+                        m.machine_id()
+                            .is_some_and(|mid| mid.eq_ignore_ascii_case(mac))
+                    })
+                {
+                    return Ok(found.clone());
+                }
+            }
+        }
+        if let Some(found) = rows
+            .iter()
+            .find(|m| m.machine_id().is_some_and(|mid| !mid.trim().is_empty()))
+        {
+            return Ok(found.clone());
+        }
         rows.into_iter().next().ok_or(DriverError::NotFound)
     }
 
