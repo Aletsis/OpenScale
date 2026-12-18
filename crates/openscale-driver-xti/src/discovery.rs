@@ -67,9 +67,7 @@ pub fn parse_xti_discovery_xml(xml: &str, fallback_ip: IpAddr) -> Option<Discove
         .map(String::as_str)
         .filter(|s| !s.is_empty());
     let model = match (model_prefix, fields.get("ModelNumber").map(String::as_str)) {
-        (Some(prefix), Some(num))
-            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) =>
-        {
+        (Some(prefix), Some(num)) if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) => {
             Some(format!("{prefix}{num}"))
         }
         (_, Some(m)) if !m.is_empty() => Some(m.to_string()),
@@ -156,8 +154,8 @@ mod tests {
             <Field name="HostPort">3002</Field>
         </Response>"#;
 
-        let parsed = parse_xti_discovery_xml(xml, IpAddr::V4(Ipv4Addr::new(192, 168, 10, 115)))
-            .unwrap();
+        let parsed =
+            parse_xti_discovery_xml(xml, IpAddr::V4(Ipv4Addr::new(192, 168, 10, 115))).unwrap();
         assert_eq!(parsed.ip_address, "192.168.10.115");
         assert_eq!(parsed.mac_address.as_deref(), Some("3C:78:95:94:C0:26"));
         assert_eq!(parsed.model.as_deref(), Some("XTi200"));
