@@ -1271,10 +1271,9 @@
       "op_name": "Nombre Operador (Nómina)",
       "N": "Operador (ID 1–99)",
       "A": "Artículo / PLU",
-      "W": "Peso (g)",
+      "W": "Peso (g) / Cantidad (pz)",
       "P": "Precio Total",
       "U": "Precio Unit.",
-      "Q": "Cantidad / Pz",
       "V": "Verif. interno",
       "C": "Checksum EAN",
       "custom": "Personalizado"
@@ -1282,7 +1281,7 @@
     "quickAdd": {
       "prefix": "Prefijo",
       "plu": "PLU",
-      "weight": "Peso",
+      "weight": "Peso / Cant.",
       "price": "Precio",
       "opPayroll": "Nómina Operador",
       "opId": "ID Operador",
@@ -1293,7 +1292,7 @@
       "opPayroll": "Nómina Operador",
       "opId": "ID Operador",
       "plu": "PLU",
-      "weight": "Peso",
+      "weight": "Peso / Cant.",
       "price": "Precio Total",
       "checksum": "Checksum",
       "fallback": "Token {{token}}"
@@ -1324,6 +1323,7 @@
       "payrollAria": "Número de nómina de prueba",
       "samplePlu": "PLU ejemplo ($70.00/kg)",
       "weightLabel": "Peso (kg):",
+      "quantityLabel": "Cantidad (pz):",
       "svgAria": "Código de barras {{code}}"
     },
     "deploy": {

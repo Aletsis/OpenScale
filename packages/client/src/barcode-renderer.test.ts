@@ -146,14 +146,41 @@ describe("barcode-renderer", () => {
     expect(resolved.segments.some((s) => s.token === "C")).toBe(true);
 
     const extra = resolveBarcodeTemplate(
-      { bmc: 0, bt: 99, bpd: 0, subtype: 3, template: "UUUQQVX" },
+      { bmc: 0, bt: 99, bpd: 0, subtype: 3, template: "UUUVX" },
       plu,
       2.4,
     );
     expect(extra.symbology).toBe("BT 99");
     expect(extra.valid).toBe(true);
     expect(extra.segments.some((s) => s.token === "U")).toBe(true);
-    expect(extra.segments.some((s) => s.token === "Q")).toBe(true);
+
+    // On Avery Berkel XS, 'Q' is printed literally ('QQ'); 'W' (TRNLN_TQ) encodes pieces for by_count PLUs
+    const literalQSimple = resolveBarcodeTemplate(
+      { bmc: 0, bt: 7, bpd: 1, subtype: 3, template: "2AAAAAAQQ" },
+      { ...plu, product_type: "by_count" },
+      3,
+    );
+    expect(literalQSimple.valid).toBe(false);
+    expect(literalQSimple.code).toContain("QQ");
+    expect(literalQSimple.warnings.some((w) => w.includes("'Q'") && w.includes("'W'"))).toBe(true);
+
+    const literalQHybrid = resolveBarcodeTemplate(
+      { bmc: 0, bt: 7, bpd: 1, subtype: 3, template: "2AAAAAAQQ%%+3.2%%" },
+      { ...plu, product_type: "by_count" },
+      3,
+      { operatorPayroll: "0847" },
+    );
+    expect(literalQHybrid.valid).toBe(false);
+    expect(literalQHybrid.code).toBe("2000042QQ0847");
+    expect(literalQHybrid.warnings.some((w) => w.includes("'Q'") && w.includes("'W'"))).toBe(true);
+
+    const byCountWeightToken = resolveBarcodeTemplate(
+      { bmc: 0, bt: 3, bpd: 1, subtype: 3, template: "2AAAAAAWWWWWC" },
+      { ...plu, product_type: "by_count" },
+      3,
+    );
+    expect(byCountWeightToken.valid).toBe(true);
+    expect(byCountWeightToken.code.startsWith("200004200003")).toBe(true);
   });
 
   it("reports warnings when template length mismatches fixed-length symbology", () => {

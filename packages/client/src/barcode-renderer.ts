@@ -34,10 +34,9 @@ export const BARCODE_SYMBOLOGIES = [
 export const BARCODE_TEMPLATE_TOKENS = [
   { token: "N", label: "Operador (ID 1–99)", color: "#9333ea" },
   { token: "A", label: "Artículo / PLU", color: "#2563eb" },
-  { token: "W", label: "Peso (g)", color: "#059669" },
+  { token: "W", label: "Peso (g) / Cantidad (pz)", color: "#059669" },
   { token: "P", label: "Precio Total", color: "#d97706" },
   { token: "U", label: "Precio Unit.", color: "#7c3aed" },
-  { token: "Q", label: "Cantidad / Pz", color: "#0d9488" },
   { token: "V", label: "Verif. interno", color: "#db2777" },
   { token: "C", label: "Checksum EAN", color: "#dc2626" },
 ] as const;
@@ -461,17 +460,36 @@ export function resolveBarcodeTemplate(
 
   const pluNum = plu?.key.plu ?? 1001;
   const unitPriceCents = plu?.price_1 ?? 7000;
-  const weightGrams = Math.round(sampleWeightKg * 1000);
+  const isByCount =
+    plu?.product_type === "by_count" || plu?.product_type === "negative_by_count";
+  const quantityValue = isByCount
+    ? Math.max(1, Math.round(sampleWeightKg))
+    : Math.round(sampleWeightKg * 1000);
+  const effectiveUnits = isByCount ? Math.max(1, Math.round(sampleWeightKg)) : sampleWeightKg;
   const divisor = def.bpd > 0 ? def.bpd : 1;
-  const totalPriceScaled = Math.round((unitPriceCents * sampleWeightKg) / divisor);
+  const totalPriceScaled = Math.round((unitPriceCents * effectiveUnits) / divisor);
   const unitPriceScaled = Math.round(unitPriceCents / divisor);
   const operatorId = context?.operatorId ?? 1;
   const operatorPayroll = context?.operatorPayroll;
 
   if (isMacroBarcodeTemplate(rawTemplate)) {
     const segments: ResolvedBarcodeSegment[] = [];
+    let warnedLiteralQ = false;
+    let warnedLiteralO = false;
     const appendPlainChunk = (chunk: string) => {
       const upper = chunk.toUpperCase();
+      if (!warnedLiteralO && upper.includes("O")) {
+        warnedLiteralO = true;
+        warnings.push(
+          "En básculas Avery Berkel XS el token 'O' se imprime literal ('OO'); usa 'NN' para el ID numérico de operador (01–99).",
+        );
+      }
+      if (!warnedLiteralQ && upper.includes("Q")) {
+        warnedLiteralQ = true;
+        warnings.push(
+          "En básculas Avery Berkel XS el token 'Q' se imprime literal ('QQ'); usa 'W' (TRNLN_TQ), que codifica peso en artículos pesados y cantidad en piezas en artículos por pieza.",
+        );
+      }
       const runs: Array<{ token: string; len: number }> = [];
       for (const ch of upper) {
         const last = runs[runs.length - 1];
@@ -491,16 +509,13 @@ export function resolveBarcodeTemplate(
             value = padRightSlice(pluNum, run.len);
             break;
           case "W":
-            value = padRightSlice(weightGrams, run.len);
+            value = padRightSlice(quantityValue, run.len);
             break;
           case "P":
             value = padRightSlice(totalPriceScaled, run.len);
             break;
           case "U":
             value = padRightSlice(unitPriceScaled, run.len);
-            break;
-          case "Q":
-            value = padRightSlice(Math.max(1, Math.round(sampleWeightKg)), run.len);
             break;
           case "V":
           case "C":
@@ -537,7 +552,7 @@ export function resolveBarcodeTemplate(
       } else if (upperExpr.includes("TRNLN_TQ") || /\+10\.1\.2\b/.test(upperExpr)) {
         segments.push({
           token: "PESO",
-          value: applyMacroModifiers(String(weightGrams), expr),
+          value: applyMacroModifiers(String(quantityValue), expr),
           color: "#059669",
         });
       } else if (upperExpr.includes("TRNLN_TP")) {
@@ -620,6 +635,11 @@ export function resolveBarcodeTemplate(
       "En básculas Avery Berkel XS el token 'O' se imprime literal ('OO'); usa 'NN' para el ID numérico de operador (01–99).",
     );
   }
+  if (template.includes("Q")) {
+    warnings.push(
+      "En básculas Avery Berkel XS el token 'Q' se imprime literal ('QQ'); usa 'W' (TRNLN_TQ), que codifica peso en artículos pesados y cantidad en piezas en artículos por pieza.",
+    );
+  }
 
   // Group consecutive identical tokens
   const runs: Array<{ token: string; len: number }> = [];
@@ -646,16 +666,13 @@ export function resolveBarcodeTemplate(
         value = padRightSlice(pluNum, run.len);
         break;
       case "W":
-        value = padRightSlice(weightGrams, run.len);
+        value = padRightSlice(quantityValue, run.len);
         break;
       case "P":
         value = padRightSlice(totalPriceScaled, run.len);
         break;
       case "U":
         value = padRightSlice(unitPriceScaled, run.len);
-        break;
-      case "Q":
-        value = padRightSlice(Math.max(1, Math.round(sampleWeightKg)), run.len);
         break;
       case "V":
       case "C":

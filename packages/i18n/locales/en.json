@@ -1271,10 +1271,9 @@
       "op_name": "Operator Name (Payroll)",
       "N": "Operator (ID 1–99)",
       "A": "Item / PLU",
-      "W": "Weight (g)",
+      "W": "Weight (g) / Quantity (pcs)",
       "P": "Total Price",
       "U": "Unit Price",
-      "Q": "Quantity / Pcs",
       "V": "Internal check",
       "C": "EAN Checksum",
       "custom": "Custom"
@@ -1282,7 +1281,7 @@
     "quickAdd": {
       "prefix": "Prefix",
       "plu": "PLU",
-      "weight": "Weight",
+      "weight": "Weight / Qty",
       "price": "Price",
       "opPayroll": "Operator Payroll",
       "opId": "Operator ID",
@@ -1293,7 +1292,7 @@
       "opPayroll": "Operator Payroll",
       "opId": "Operator ID",
       "plu": "PLU",
-      "weight": "Weight",
+      "weight": "Weight / Qty",
       "price": "Total Price",
       "checksum": "Checksum",
       "fallback": "Token {{token}}"
@@ -1324,6 +1323,7 @@
       "payrollAria": "Sample payroll number",
       "samplePlu": "Sample PLU ($70.00/kg)",
       "weightLabel": "Weight (kg):",
+      "quantityLabel": "Quantity (pcs):",
       "svgAria": "Barcode {{code}}"
     },
     "deploy": {

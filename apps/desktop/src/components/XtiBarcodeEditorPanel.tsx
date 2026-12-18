@@ -63,7 +63,14 @@ const QUICK_ADD_XTI_BLOCKS: Array<{
     extractStart: 2,
     color: "#2563eb",
   },
-  { label: "Peso", kind: "weight", value: "", length: 5, priceVerifier: false, color: "#059669" },
+  {
+    label: "Peso / Cant.",
+    kind: "weight",
+    value: "",
+    length: 5,
+    priceVerifier: false,
+    color: "#059669",
+  },
   {
     label: "Precio",
     kind: "total_price",
@@ -88,7 +95,7 @@ function xtiTokenLabel(token: string): string {
     case "PLU_PLU":
       return "Número PLU";
     case "PESO":
-      return "Peso";
+      return "Peso / Cantidad";
     case "PRECIO":
       return "Precio Total";
     case "P.UNIT":
@@ -217,6 +224,8 @@ export function XtiBarcodeEditorPanel({
     () => plus.find((p) => p.id === previewPluId) ?? plus[0] ?? null,
     [plus, previewPluId],
   );
+  const previewIsByCount =
+    previewPlu?.product_type === "by_count" || previewPlu?.product_type === "negative_by_count";
 
   const blocks = useMemo(() => parseXtiBfdToBlocks(def.bfd), [def.bfd]);
 
@@ -994,16 +1003,24 @@ export function XtiBarcodeEditorPanel({
                   ))}
                 </select>
 
-                {/* Weight Input */}
+                {/* Weight / Quantity Input */}
                 <label className="flex items-center gap-1">
-                  <span className="text-muted-foreground">Peso (kg):</span>
+                  <span className="text-muted-foreground">
+                    {previewIsByCount ? "Cantidad (pz):" : "Peso (kg):"}
+                  </span>
                   <input
                     type="number"
-                    step="0.05"
-                    min="0.05"
-                    value={sampleWeightKg}
+                    step={previewIsByCount ? "1" : "0.05"}
+                    min={previewIsByCount ? "1" : "0.05"}
+                    value={
+                      previewIsByCount ? Math.max(1, Math.round(sampleWeightKg)) : sampleWeightKg
+                    }
                     onChange={(ev) =>
-                      setSampleWeightKg(Math.max(0.01, Number(ev.target.value) || 0.5))
+                      setSampleWeightKg(
+                        previewIsByCount
+                          ? Math.max(1, Math.round(Number(ev.target.value) || 1))
+                          : Math.max(0.01, Number(ev.target.value) || 0.5),
+                      )
                     }
                     className="w-20 rounded border border-border bg-background px-2 py-1 font-mono"
                   />
