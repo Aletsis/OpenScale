@@ -233,10 +233,17 @@ impl ScaleDriver for XtiDriver {
     ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
         let kid = menu_id.max(1);
         let fields = vec![("F1".to_string(), kid.to_string().into_bytes())];
-        let batch = self.send_instruction("DKYB", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
-            None => Ok(None),
+        match self.send_instruction("DKYB", "READONE", &fields).await {
+            Ok(batch) => match batch.records.first() {
+                Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
+                None => Ok(None),
+            },
+            Err(err) if is_unsupported_readone(&err) => Ok(self
+                .list_keyboard_designs()
+                .await?
+                .into_iter()
+                .find(|kb| kb.menu_id == kid)),
+            Err(err) => Err(err),
         }
     }
 

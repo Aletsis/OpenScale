@@ -602,22 +602,29 @@ pub fn label_to_xti_fields(fmt: &LabelFormat) -> Result<Vec<(String, Vec<u8>)>, 
 pub fn keyboard_from_xti_record(
     rec: &BTreeMap<String, Vec<u8>>,
 ) -> Result<ScaleKeyboardSnapshot, DriverError> {
-    let kid = get_u32(rec, "KID");
+    let xml = get_str(rec, "CLOB").unwrap_or_default();
+    let kid = match get_u32(rec, "KID") {
+        id if id >= 1 => id,
+        _ => extract_root_tag_attr(&xml, "menu", "id")
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0),
+    };
     if kid == 0 {
         return Err(DriverError::Protocol {
             code: None,
             message: "XTi DKYB record missing valid KID >= 1".to_string(),
         });
     }
-    let xml = get_str(rec, "CLOB").unwrap_or_default();
     let clob_file = get_str(rec, "CLOBFILE").filter(|s| !s.trim().is_empty());
 
-    let name = extract_xml_attr(&xml, "name")
+    let name = extract_root_tag_attr(&xml, "menu", "name")
+        .or_else(|| extract_xml_attr(&xml, "name"))
         .filter(|s| !s.trim().is_empty())
         .or_else(|| get_str(rec, "DESC").filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| format!("XTi Keyboard {kid}"));
 
-    let keyboard_type = extract_xml_attr(&xml, "type")
+    let keyboard_type = extract_root_tag_attr(&xml, "menu", "type")
+        .or_else(|| extract_xml_attr(&xml, "type"))
         .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(60);
 
