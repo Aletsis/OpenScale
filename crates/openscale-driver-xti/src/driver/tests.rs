@@ -957,3 +957,24 @@ async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
 
     driver.disconnect().await.unwrap();
 }
+
+#[test]
+fn xti_read_timeout_widens_for_bulk_tables() {
+    let driver = XtiDriver::new(XtiDriverConfig::new("127.0.0.1", new_id()));
+    assert_eq!(
+        driver.read_timeout_for("DT", "READONE"),
+        std::time::Duration::from_secs(5)
+    );
+    assert_eq!(
+        driver.read_timeout_for("DEPT", "READ"),
+        std::time::Duration::from_secs(30)
+    );
+    assert_eq!(
+        driver.read_timeout_for("PLU", "READ"),
+        std::time::Duration::from_secs(90)
+    );
+    assert_eq!(
+        driver.read_timeout_for("MEDIA", "READ"),
+        std::time::Duration::from_secs(90)
+    );
+}
