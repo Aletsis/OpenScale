@@ -2,14 +2,18 @@ import type {
   Department,
   KeyboardDeployPayload,
   KeyboardDeployTarget,
+  KeyboardDesignRecord,
   KeyboardKeyProgram,
   Plu,
   Scale,
+  ScaleFamily,
+  ScaleKeyboardSnapshot,
 } from "../types.js";
 import {
   argbIntToHex,
   computeKeyRects,
   createDefaultKey,
+  createKeyboardDesign,
   createKeyboardPage,
   getOverlayCanvasBounds,
   hexToArgbInt,
@@ -528,6 +532,40 @@ function parseColorOr(value: string | undefined, fallback: string): string {
   return Number.isNaN(num) ? fallback : argbIntToHex(num);
 }
 
+function extractOuterKeyBlocks(keysBody: string): Array<{ attrs: string; body: string }> {
+  const blocks: Array<{ attrs: string; body: string }> = [];
+  const tagRe = /<(\/?)key\b([^>]*?)(\/?)>/gi;
+  let depth = 0;
+  let openAttrs = "";
+  let bodyStart = 0;
+  let match: RegExpExecArray | null = tagRe.exec(keysBody);
+  while (match !== null) {
+    const isClose = match[1] === "/";
+    const attrs = match[2] ?? "";
+    const isSelfClose = match[3] === "/";
+    if (isClose) {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          blocks.push({ attrs: openAttrs, body: keysBody.slice(bodyStart, match.index) });
+        }
+      }
+    } else if (isSelfClose) {
+      if (depth === 0) {
+        blocks.push({ attrs, body: "" });
+      }
+    } else {
+      if (depth === 0) {
+        openAttrs = attrs;
+        bodyStart = tagRe.lastIndex;
+      }
+      depth += 1;
+    }
+    match = tagRe.exec(keysBody);
+  }
+  return blocks;
+}
+
 /**
  * Parses an MXBusiness `KDE_Design.xsd` XML string into a KeyboardDesignModel.
  */
@@ -595,12 +633,10 @@ export function parseKeyboardDesignFromXml(xml: string): KeyboardDesignModel {
     const keysMatch = kbBody.match(/<keys\b[^>]*>([\s\S]*?)<\/keys>/i);
     const keysBody = keysMatch?.[1];
     if (keysBody !== undefined) {
-      // Match outer <key id="N">...</key> without breaking on nested <contains><key id="M"/></contains>
-      const keyRe = /<key\b([^>]*)>([\s\S]*?)<\/key>/gi;
-      let kMatch: RegExpExecArray | null = keyRe.exec(keysBody);
-      while (kMatch !== null) {
-        const keyId = parseIntOr(readXmlAttr(kMatch[1] ?? "", "id"), keys.length + 1);
-        const keyBody = kMatch[2] ?? "";
+      // Depth-aware scan handles both `<key id="M"/>` and `<key id="M"></key>` inside `<contains>`
+      for (const block of extractOuterKeyBlocks(keysBody)) {
+        const keyId = parseIntOr(readXmlAttr(block.attrs, "id"), keys.length + 1);
+        const keyBody = block.body;
         const props = parsePropertiesMap(keyBody);
         const base = createDefaultKey(keyId, capability);
 
@@ -666,8 +702,6 @@ export function parseKeyboardDesignFromXml(xml: string): KeyboardDesignModel {
           soundFilename: props.get("sound:filename") ?? base.soundFilename,
           contains,
         });
-
-        kMatch = keyRe.exec(keysBody);
       }
     }
 
@@ -1039,4 +1073,215 @@ export function applyOperatorKeysToDesign(
   };
 
   return { design: nextDesign, appliedCount, skippedCount };
+}
+
+// ---------------------------------------------------------------------------
+// Scale Snapshot Reconstruction & SQLite Persistence Conversion
+// ---------------------------------------------------------------------------
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function ensureUuid(raw: string | undefined | null): string {
+  if (raw && UUID_RE.test(raw)) return raw;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/**
+ * Returns the compatible `ScaleFamily` for a `KeyboardDesignModel`.
+ * XM touchscreen designs target `avery_berkel_xti`; XS/M/IM designs target `avery_berkel_xs`.
+ */
+export function keyboardDesignFamily(design: KeyboardDesignModel): ScaleFamily {
+  const cap = getKeyboardCapabilityProfile(design.capabilityId);
+  return cap.scaleFamily === "XM" ? "avery_berkel_xti" : "avery_berkel_xs";
+}
+
+export interface BuildFromScaleSnapshotOptions extends KeyboardReferenceContext {
+  branchId?: string | null;
+  sourceScaleId?: string | null;
+  nameOverride?: string;
+  idOverride?: string;
+}
+
+/**
+ * Reconstructs a full visual `KeyboardDesignModel` from a `ScaleKeyboardSnapshot` read from
+ * either an XTi scale (`DKYB:READ` XML) or an XS scale (`CMD 119` `KEY:READONE` key list).
+ */
+export function buildKeyboardDesignFromScaleSnapshot(
+  snapshot: ScaleKeyboardSnapshot,
+  options?: BuildFromScaleSnapshotOptions,
+): KeyboardDesignModel {
+  const id = ensureUuid(options?.idOverride);
+
+  if (snapshot.raw_xml?.trim()) {
+    const parsed = parseKeyboardDesignFromXml(snapshot.raw_xml);
+    return {
+      ...parsed,
+      id,
+      menuId: snapshot.menu_id || parsed.menuId,
+      name: options?.nameOverride?.trim() || parsed.name || snapshot.name,
+      branchId: options?.branchId ?? null,
+      sourceScaleId: options?.sourceScaleId ?? null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  const capId = snapshot.keyboard_type === 55 ? "xs_9100_tk" : "xs_9100_58key";
+  const base = createKeyboardDesign(
+    capId,
+    options?.nameOverride?.trim() || snapshot.name || `XS KID ${snapshot.menu_id}`,
+    snapshot.menu_id || 1,
+  );
+  const primary = base.keyboards[0];
+  if (!primary) {
+    return {
+      ...base,
+      id,
+      branchId: options?.branchId ?? null,
+      sourceScaleId: options?.sourceScaleId ?? null,
+    };
+  }
+
+  const pluMap = new Map<string, Plu>();
+  for (const p of options?.plus ?? []) {
+    pluMap.set(`${p.key.did}:${p.key.plu}`, p);
+  }
+  const deptMap = new Map<number, Department>();
+  for (const d of options?.departments ?? []) {
+    deptMap.set(d.did, d);
+  }
+
+  const byPos = new Map<number, KeyboardKeyProgram>();
+  for (const kp of snapshot.keys) {
+    byPos.set(kp.key_position, kp);
+  }
+
+  const nextKeys = primary.keys.map((k) => {
+    const prog = byPos.get(k.id);
+    if (!prog || !prog.active || prog.operation_id === 0) return k;
+
+    let mainText = k.mainText;
+    let pluNumber = k.pluNumber;
+
+    if (prog.operation_id === 300) {
+      const matched = pluMap.get(`${prog.reference1}:${prog.reference2}`);
+      mainText = matched?.button_text || matched?.description || `PLU ${prog.reference2}`;
+      pluNumber = String(prog.reference2);
+    } else if (prog.operation_id === 301 || prog.operation_id === 316) {
+      const dept = deptMap.get(prog.reference1);
+      mainText = dept?.name || `Dept ${prog.reference1}`;
+    } else if (prog.operation_id === 302) {
+      mainText = `Op. ${prog.reference1}`;
+    } else if (prog.operation_id === 303) {
+      mainText = `Tara ${prog.reference1}`;
+    } else {
+      const opDef = getKeyboardOperation(prog.operation_id);
+      if (opDef) {
+        mainText = opDef.nameEs || opDef.name;
+      }
+    }
+
+    return {
+      ...k,
+      enabled: prog.active,
+      operationId: prog.operation_id,
+      reference1: prog.reference1,
+      reference2: prog.reference2,
+      mainText,
+      pluNumber,
+    };
+  });
+
+  return {
+    ...base,
+    id,
+    branchId: options?.branchId ?? null,
+    sourceScaleId: options?.sourceScaleId ?? null,
+    keyboards: [{ ...primary, keys: nextKeys }],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Converts a UI `KeyboardDesignModel` into a SQLite `KeyboardDesignRecord` for persistence.
+ */
+export function keyboardDesignToRecord(
+  design: KeyboardDesignModel,
+  storeId = "00000000-0000-0000-0000-000000000001",
+): KeyboardDesignRecord {
+  const id = ensureUuid(design.id);
+  const family = keyboardDesignFamily(design);
+  const normalized: KeyboardDesignModel = { ...design, id };
+  const rawXml =
+    family === "avery_berkel_xti" ? serializeKeyboardDesignToXml(normalized) : null;
+
+  return {
+    id,
+    family,
+    branch_id: design.branchId ?? null,
+    menu_id: Math.max(1, design.menuId || 1),
+    name: design.name.trim() || `Keyboard ${design.menuId || 1}`,
+    capability_id: design.capabilityId,
+    keyboard_type: design.keyboardType,
+    definition_json: JSON.stringify(normalized),
+    raw_xml: rawXml,
+    source_scale_id: design.sourceScaleId ?? null,
+    meta: {
+      store_id: storeId,
+      sync_version: 1,
+      updated_at: design.updatedAt || new Date().toISOString(),
+      deleted_at: null,
+    },
+  };
+}
+
+/**
+ * Hydrates a UI `KeyboardDesignModel` from a persisted SQLite `KeyboardDesignRecord`.
+ */
+export function keyboardDesignFromRecord(record: KeyboardDesignRecord): KeyboardDesignModel {
+  try {
+    const parsed = JSON.parse(record.definition_json) as KeyboardDesignModel;
+    if (parsed && Array.isArray(parsed.keyboards) && parsed.keyboards.length > 0) {
+      return {
+        ...parsed,
+        id: record.id,
+        menuId: record.menu_id,
+        name: record.name,
+        capabilityId: record.capability_id,
+        keyboardType: record.keyboard_type,
+        branchId: record.branch_id ?? null,
+        sourceScaleId: record.source_scale_id ?? null,
+        updatedAt: record.meta.updated_at || parsed.updatedAt,
+      };
+    }
+  } catch {
+    // Fall back to XML or fresh design below
+  }
+
+  if (record.raw_xml?.trim()) {
+    const fromXml = parseKeyboardDesignFromXml(record.raw_xml);
+    return {
+      ...fromXml,
+      id: record.id,
+      menuId: record.menu_id,
+      name: record.name,
+      branchId: record.branch_id ?? null,
+      sourceScaleId: record.source_scale_id ?? null,
+      updatedAt: record.meta.updated_at,
+    };
+  }
+
+  return {
+    ...createKeyboardDesign(record.capability_id, record.name, record.menu_id),
+    id: record.id,
+    branchId: record.branch_id ?? null,
+    sourceScaleId: record.source_scale_id ?? null,
+    updatedAt: record.meta.updated_at,
+  };
 }

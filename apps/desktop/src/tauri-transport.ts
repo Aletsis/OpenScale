@@ -20,6 +20,7 @@ import type {
   KeyboardDeployPayload,
   KeyboardDeployReport,
   KeyboardDeployTarget,
+  KeyboardDesignRecord,
   LabelFormat,
   LabelFormatModel,
   LcdFrameDto,
@@ -44,6 +45,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScaleKeyboardSnapshot,
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
@@ -411,6 +413,32 @@ export class TauriIpcTransport implements OpenScaleTransport {
     payload: KeyboardDeployPayload,
   ): Promise<KeyboardDeployReport> {
     return invoke<KeyboardDeployReport>("deploy_keyboard_design", { target, payload });
+  }
+
+  listKeyboardDesigns(
+    family?: ScaleFamily | null,
+    branchId?: string | null,
+  ): Promise<KeyboardDesignRecord[]> {
+    return invoke<KeyboardDesignRecord[]>("list_keyboard_designs", {
+      family: family ?? null,
+      branchId: branchId ?? null,
+    });
+  }
+
+  getKeyboardDesign(id: string): Promise<KeyboardDesignRecord | null> {
+    return invoke<KeyboardDesignRecord | null>("get_keyboard_design", { id });
+  }
+
+  saveKeyboardDesign(design: KeyboardDesignRecord): Promise<KeyboardDesignRecord> {
+    return invoke<KeyboardDesignRecord>("save_keyboard_design", { design });
+  }
+
+  deleteKeyboardDesign(id: string): Promise<boolean> {
+    return invoke<boolean>("delete_keyboard_design", { id });
+  }
+
+  readKeyboardsFromScale(scaleId: string): Promise<ScaleKeyboardSnapshot[]> {
+    return invoke<ScaleKeyboardSnapshot[]>("read_keyboards_from_scale", { scaleId });
   }
 
   applyPriceChanges(

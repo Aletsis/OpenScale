@@ -25,6 +25,7 @@ import type {
   KeyboardDeployPayload,
   KeyboardDeployReport,
   KeyboardDeployTarget,
+  KeyboardDesignRecord,
   LabelFormat,
   LcdFrameDto,
   LogInfoDto,
@@ -44,6 +45,7 @@ import type {
   ScaleImportApplyRequest,
   ScaleImportPreview,
   ScaleImportResult,
+  ScaleKeyboardSnapshot,
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
@@ -192,6 +194,14 @@ export interface OpenScaleTransport {
     target: KeyboardDeployTarget,
     payload: KeyboardDeployPayload,
   ): Promise<KeyboardDeployReport>;
+  listKeyboardDesigns?(
+    family?: ScaleFamily | null,
+    branchId?: string | null,
+  ): Promise<KeyboardDesignRecord[]>;
+  getKeyboardDesign?(id: string): Promise<KeyboardDesignRecord | null>;
+  saveKeyboardDesign?(design: KeyboardDesignRecord): Promise<KeyboardDesignRecord>;
+  deleteKeyboardDesign?(id: string): Promise<boolean>;
+  readKeyboardsFromScale?(scaleId: string): Promise<ScaleKeyboardSnapshot[]>;
 
   // XS Hardware Configuration, Raw Labels & Service Port (TCP 3001 / 28822)
   xsReadMachineParams?(host: string, port?: number | null): Promise<MachineParametersWireDto>;
@@ -906,6 +916,40 @@ export class HttpWsTransport implements OpenScaleTransport {
       method: "POST",
       body: JSON.stringify({ target, payload }),
     });
+  }
+
+  listKeyboardDesigns(
+    family?: ScaleFamily | null,
+    branchId?: string | null,
+  ): Promise<KeyboardDesignRecord[]> {
+    const params = new URLSearchParams();
+    if (family) params.set("family", family);
+    if (branchId) params.set("branch_id", branchId);
+    const qs = params.toString();
+    return this.request<KeyboardDesignRecord[]>(
+      `/api/v1/keyboards${qs ? `?${qs}` : ""}`,
+    );
+  }
+
+  getKeyboardDesign(id: string): Promise<KeyboardDesignRecord | null> {
+    return this.request<KeyboardDesignRecord | null>(`/api/v1/keyboards/${id}`);
+  }
+
+  saveKeyboardDesign(design: KeyboardDesignRecord): Promise<KeyboardDesignRecord> {
+    return this.request<KeyboardDesignRecord>("/api/v1/keyboards", {
+      method: "PUT",
+      body: JSON.stringify(design),
+    });
+  }
+
+  deleteKeyboardDesign(id: string): Promise<boolean> {
+    return this.request<boolean>(`/api/v1/keyboards/${id}`, {
+      method: "DELETE",
+    });
+  }
+
+  readKeyboardsFromScale(scaleId: string): Promise<ScaleKeyboardSnapshot[]> {
+    return this.request<ScaleKeyboardSnapshot[]>(`/api/v1/scales/${scaleId}/keyboards`);
   }
 
   // --- XS Hardware Configuration, Raw Labels & Service Port ---

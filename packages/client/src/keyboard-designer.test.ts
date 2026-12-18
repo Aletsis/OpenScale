@@ -14,6 +14,7 @@ import {
   assignSubMenuToKey,
   autoFitKeyFontSize,
   buildKeyboardDeployPayload,
+  buildKeyboardDesignFromScaleSnapshot,
   canGroupKeys,
   clearKeyOperation,
   clearKeyStyle,
@@ -33,6 +34,9 @@ import {
   keyAlignmentFlexCss,
   keyBackgroundCss,
   keyBorderStyleCss,
+  keyboardDesignFamily,
+  keyboardDesignFromRecord,
+  keyboardDesignToRecord,
   parseKeyboardDesignFromXml,
   pasteKeyProperties,
   removeKeyboardColumn,
@@ -582,5 +586,122 @@ describe("keyboard-designer", () => {
     expect(k12?.operationId).toBe(302);
     expect(k12?.reference1).toBe(7);
     expect(k12?.mainText).toBe("Op. 7");
+  });
+
+  it("reconstructs XS and XTi designs from scale snapshots and round-trips records", () => {
+    const meta = { store_id: "s1", sync_version: 1, updated_at: "", deleted_at: null };
+    const plus: Plu[] = [
+      {
+        id: "plu-1",
+        key: { did: 2, plu: 105 },
+        description: "Pierna de Pollo",
+        button_text: "Pierna",
+        price_1: 6800,
+        price_2: 0,
+        price_3: 0,
+        product_type: "by_weight",
+        ean: null,
+        sku: null,
+        group_id: 0,
+        barcode_format_id: 1,
+        label_format_id: 1,
+        tare_id: null,
+        tare_grams: null,
+        date_offset_1: 0,
+        date_print_control_1: 0,
+        date_offset_2: 0,
+        date_print_control_2: 0,
+        tax_rate_id_1: 0,
+        tax_rate_id_2: 0,
+        text_areas: [],
+        delta_hash: "",
+        meta,
+      },
+    ];
+    const departments: Department[] = [{ id: "d1", did: 4, name: "Carniceria", meta }];
+
+    const xsDesign = buildKeyboardDesignFromScaleSnapshot(
+      {
+        family: "avery_berkel_xs",
+        menu_id: 1,
+        name: "XS Norte",
+        keyboard_type: 54,
+        raw_xml: null,
+        clob_file: null,
+        keys: [
+          {
+            keyboard_id: 1,
+            keyboard_type: 54,
+            key_position: 1,
+            operation_id: 300,
+            xs_scale_code: null,
+            reference1: 2,
+            reference2: 105,
+            active: true,
+          },
+          {
+            keyboard_id: 1,
+            keyboard_type: 54,
+            key_position: 2,
+            operation_id: 301,
+            xs_scale_code: null,
+            reference1: 4,
+            reference2: 0,
+            active: true,
+          },
+        ],
+      },
+      { plus, departments, branchId: "branch-norte", sourceScaleId: "scale-1" },
+    );
+
+    expect(keyboardDesignFamily(xsDesign)).toBe("avery_berkel_xs");
+    expect(xsDesign.branchId).toBe("branch-norte");
+    expect(xsDesign.sourceScaleId).toBe("scale-1");
+    expect(xsDesign.keyboards[0]?.keys.find((k) => k.id === 1)?.mainText).toBe("Pierna");
+    expect(xsDesign.keyboards[0]?.keys.find((k) => k.id === 2)?.mainText).toBe("Carniceria");
+
+    const xsRecord = keyboardDesignToRecord(xsDesign);
+    expect(xsRecord.family).toBe("avery_berkel_xs");
+    expect(xsRecord.branch_id).toBe("branch-norte");
+    expect(xsRecord.raw_xml).toBeNull();
+    const hydratedXs = keyboardDesignFromRecord(xsRecord);
+    expect(hydratedXs.id).toBe(xsRecord.id);
+    expect(hydratedXs.branchId).toBe("branch-norte");
+    expect(hydratedXs.keyboards[0]?.keys.find((k) => k.id === 1)?.mainText).toBe("Pierna");
+
+    // Non-self-closing nested <key id="2"></key> inside <contains>
+    const xtiXml = `<?xml version="1.0" encoding="UTF-8"?>
+<menu id="3" capability="XM Series_XX_5200_Main Screen.xml" type="60" name="XTi Sur" pages="1">
+  <keyboard reference="3" name="XTi Sur" unassigned="false">
+    <overlay></overlay>
+    <keys>
+      <key id="1">
+        <property type="behaviour" name="operation_id">300</property>
+        <property type="behaviour" name="reference_1">1</property>
+        <property type="behaviour" name="reference_2">50</property>
+        <property type="text" name="main_text">Bistec</property>
+        <contains><key id="2"></key></contains>
+      </key>
+    </keys>
+  </keyboard>
+</menu>`;
+    const xtiDesign = buildKeyboardDesignFromScaleSnapshot(
+      {
+        family: "avery_berkel_xti",
+        menu_id: 3,
+        name: "XTi Sur",
+        keyboard_type: 60,
+        keys: [],
+        raw_xml: xtiXml,
+        clob_file: "keyboard_3.xml",
+      },
+      { branchId: "branch-sur", sourceScaleId: "scale-xti" },
+    );
+    expect(keyboardDesignFamily(xtiDesign)).toBe("avery_berkel_xti");
+    expect(xtiDesign.keyboards[0]?.keys[0]?.contains).toEqual([2]);
+    expect(xtiDesign.keyboards[0]?.keys[0]?.mainText).toBe("Bistec");
+    const xtiRecord = keyboardDesignToRecord(xtiDesign);
+    expect(xtiRecord.family).toBe("avery_berkel_xti");
+    expect(xtiRecord.raw_xml).toContain("<menu");
   });
 });

@@ -100,6 +100,10 @@ export interface KeyboardDesignModel {
   keyboardType: number;
   pages: number;
   dynamicKeyboardType?: string;
+  /** Optional branch scope (`null` / `undefined` = global store template). */
+  branchId?: string | null;
+  /** Optional source scale ID when imported from a scale. */
+  sourceScaleId?: string | null;
   keyboards: KeyboardPageModel[];
   /** Embedded images keyed by filename (data URLs). */
   images: Record<string, string>;

@@ -9,7 +9,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use openscale_domain::{
     BarcodeFormat, Department, KeyboardDeployPayload, LabelFormat, MoneyCents, Plu, PluKey, Scale,
-    ScaleFamily, ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare, TaxRate,
+    ScaleFamily, ScaleKeyboardSnapshot, ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare,
+    TaxRate,
 };
 use openscale_driver::{
     ConnectionState, DiscoveredScale, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver,
@@ -55,6 +56,11 @@ enum ScaleCommand {
         KeyboardDeployPayload,
         oneshot::Sender<Result<usize, DriverError>>,
     ),
+    ReadKeyboardDesign(
+        u32,
+        oneshot::Sender<Result<Option<ScaleKeyboardSnapshot>, DriverError>>,
+    ),
+    ListKeyboardDesigns(oneshot::Sender<Result<Vec<ScaleKeyboardSnapshot>, DriverError>>),
     ListDepartments(oneshot::Sender<Result<Vec<Department>, DriverError>>),
     ListTares(oneshot::Sender<Result<Vec<Tare>, DriverError>>),
     ListTaxRates(oneshot::Sender<Result<Vec<TaxRate>, DriverError>>),
@@ -324,6 +330,27 @@ impl ScaleHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(ScaleCommand::UploadKeyboardDesign(payload, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn read_keyboard_design(
+        &self,
+        menu_id: u32,
+    ) -> Result<Option<ScaleKeyboardSnapshot>, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ReadKeyboardDesign(menu_id, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_keyboard_designs(&self) -> Result<Vec<ScaleKeyboardSnapshot>, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListKeyboardDesigns(tx))
             .await
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
@@ -977,6 +1004,12 @@ async fn run_scale_actor(
             }
             ScaleCommand::UploadKeyboardDesign(payload, reply) => {
                 let _ = reply.send(driver.upload_keyboard_design(&payload).await);
+            }
+            ScaleCommand::ReadKeyboardDesign(menu_id, reply) => {
+                let _ = reply.send(driver.read_keyboard_design(menu_id).await);
+            }
+            ScaleCommand::ListKeyboardDesigns(reply) => {
+                let _ = reply.send(driver.list_keyboard_designs().await);
             }
             ScaleCommand::ListDepartments(reply) => {
                 let _ = reply.send(driver.list_departments().await);

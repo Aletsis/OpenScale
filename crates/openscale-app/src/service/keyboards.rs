@@ -1,15 +1,114 @@
+use chrono::Utc;
 use openscale_domain::{
-    KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget, KeyboardScaleDeployResult,
-    Permission, Scale,
+    KeyboardDeployPayload, KeyboardDeployReport, KeyboardDeployTarget, KeyboardDesign,
+    KeyboardScaleDeployResult, Permission, Scale, ScaleFamily, ScaleKeyboardSnapshot,
 };
 use serde_json::json;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use super::OpenScaleApp;
 use crate::error::AppError;
 use crate::sync_engine::classify_sync_error;
 
 impl OpenScaleApp {
+    /// Lists persisted keyboard designs for the active store, optionally filtered by
+    /// scale family and/or branch.
+    pub async fn list_keyboard_designs(
+        &self,
+        family: Option<ScaleFamily>,
+        branch_id: Option<Uuid>,
+    ) -> Result<Vec<KeyboardDesign>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        Ok(self
+            .keyboards_repo()
+            .list(self.store_id, family, branch_id)
+            .await?)
+    }
+
+    /// Gets a single active keyboard design by its persisted UUID.
+    pub async fn get_keyboard_design(&self, id: Uuid) -> Result<Option<KeyboardDesign>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        Ok(self.keyboards_repo().get_by_id(self.store_id, id).await?)
+    }
+
+    /// Inserts or updates a keyboard design in SQLite and returns the persisted record.
+    pub async fn save_keyboard_design(
+        &self,
+        mut design: KeyboardDesign,
+    ) -> Result<KeyboardDesign, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
+        if design.name.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Keyboard design name cannot be blank".to_string(),
+            ));
+        }
+        if design.menu_id == 0 {
+            return Err(AppError::Validation(
+                "Keyboard design menu_id must be >= 1".to_string(),
+            ));
+        }
+        design.meta.store_id = self.store_id;
+        design.meta.updated_at = Utc::now();
+        design.meta.deleted_at = None;
+        self.keyboards_repo().upsert(&design).await?;
+        let saved = self
+            .keyboards_repo()
+            .get_by_id(self.store_id, design.id)
+            .await?
+            .unwrap_or(design);
+        self.record_audit(
+            "save_keyboard_design",
+            "keyboard_design",
+            Some(saved.id.to_string()),
+            Some(json!({
+                "name": saved.name,
+                "family": saved.family,
+                "branch_id": saved.branch_id,
+                "menu_id": saved.menu_id,
+            })),
+        )
+        .await;
+        Ok(saved)
+    }
+
+    /// Soft-deletes a persisted keyboard design by its UUID.
+    pub async fn delete_keyboard_design(&self, id: Uuid) -> Result<bool, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
+        let deleted = self.keyboards_repo().soft_delete(self.store_id, id).await?;
+        if deleted {
+            self.record_audit(
+                "delete_keyboard_design",
+                "keyboard_design",
+                Some(id.to_string()),
+                None,
+            )
+            .await;
+        }
+        Ok(deleted)
+    }
+
+    /// Reads keyboard designs directly from a connected scale (XS `KEY:READONE` or XTi `DKYB:READ`).
+    pub async fn read_keyboards_from_scale(
+        &self,
+        scale_id: Uuid,
+    ) -> Result<Vec<ScaleKeyboardSnapshot>, AppError> {
+        self.authorize(Permission::RunSync)?;
+        let handle = self.scales.get(scale_id).await?;
+        if handle.ping().await.is_err() {
+            handle.connect().await?;
+        }
+        let snapshots = handle.list_keyboard_designs().await?;
+        self.record_audit(
+            "read_keyboards_from_scale",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({ "count": snapshots.len() })),
+        )
+        .await;
+        Ok(snapshots)
+    }
+
     /// Resolves which registered scales match a `KeyboardDeployTarget` scope
     /// (by Branch, Department, Branch + Department, or explicit Individual scale IDs).
     pub fn resolve_keyboard_target_scales(
