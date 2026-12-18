@@ -59,7 +59,7 @@ Ejemplo de estructura XML procesada por `XtraDataPortDriver.readBanner()` y `xtr
 
 - **`FirmwareNumber` conocidos:** `"ABR30-000341"` = **XT / XTi Series**; `"ABR30-000413"` = **XTi200 / XTB Series** (validado en `192.168.9.115`, donde el tag raíz del banner es `<Response>`, incluye `<Field name="Model">XTi</Field>` + `<Field name="ModelNumber">200</Field>` y `<Field name="Authenticate">0</Field>`).
 - **`Authenticate`:** `"0"` o `"No"` cuando está desactivada. Si una báscula XTi tiene habilitada seguridad de acceso en red (`"1"` / `"Yes"`), requerirá flujo de autenticación antes de aceptar comandos de escritura.
-- **Nota validada sobre `PING:READ`:** En firmware `5.1.4.270`, el servidor `XtraDataPort` ejecuta `select * from "<TABLE_ID>" order by 1;` directamente sobre SQLite y devuelve `STATUS=8` (`no such table: PING`). Para hacer *health check* / ping ligero compatible con todos los firmwares, usar `TABLE_ID="PLU"`, `ACTION_ID="READ"`, `SQLW="1=0"` (cero filas transferidas).
+- **Nota validada sobre `PING:READ` y `SQLW`:** En firmware `5.1.4.270`, el servidor `XtraDataPort` devuelve `STATUS=8` (`no such table: PING`) para `PING:READ`, e **ignora `SQLW="1=0"` en `PLU:READ`** (devolviendo el catálogo completo de PLUs, p. ej. 7,276 registros). Para *health check* / ping ligero compatible con todos los firmwares, usar **`DT:READONE`** (~90 ms, 1 solo registro). Para lecturas masivas de `PLU:READ` o `MEDIA:READ` por Wi-Fi conviene usar timeouts amplios (≥ 90 s).
 
 ---
 
