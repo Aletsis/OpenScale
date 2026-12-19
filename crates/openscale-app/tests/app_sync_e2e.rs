@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openscale_app::{
-    ImportCategory, ImportSelection, OpenScaleApp, ScaleImportApplyRequest, SyncMode,
-    ZeroDeptPolicy,
+    CatalogMigrationApplyRequest, ImportCategory, ImportSelection, OpenScaleApp, PluKeyRemap,
+    ScaleImportApplyRequest, SyncMode, ZeroDeptPolicy,
 };
 use openscale_domain::types::new_id;
 use openscale_domain::{
@@ -19,6 +19,7 @@ use openscale_driver::{
     ScaleInfo,
 };
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
+use uuid::Uuid;
 
 #[derive(Default)]
 struct InMemoryDriverState {
@@ -2130,4 +2131,99 @@ async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
         .unwrap();
     assert_eq!(third.deleted_plus, 2);
     assert!(state.lock().unwrap().plus.is_empty());
+}
+
+fn plu_at(did: u32, plu_num: u64, desc: &str) -> Plu {
+    let mut plu = sample_plu(plu_num, desc, 1000);
+    plu.key = PluKey::new(did, plu_num).unwrap();
+    plu
+}
+
+async fn add_xs_scale(app: &OpenScaleApp, driver: Box<dyn ScaleDriver>) -> Uuid {
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XS".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            ip_address: "192.168.9.121".to_string(),
+            data_port: 3001,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Unknown,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    app.scales.register_driver(scale_id, driver).await;
+    scale_id
+}
+
+type RawKey = (u32, u64);
+
+async fn move_plus(app: &OpenScaleApp, moves: &[(RawKey, RawKey)]) -> usize {
+    let key = |(did, plu)| PluKey::new(did, plu).unwrap();
+    app.apply_catalog_migration(
+        CatalogMigrationApplyRequest {
+            key_remaps: moves
+                .iter()
+                .map(|&(from, to)| PluKeyRemap {
+                    from: key(from),
+                    to: key(to),
+                })
+                .collect(),
+            ..Default::default()
+        },
+        None,
+        "test",
+    )
+    .await
+    .unwrap()
+    .stale_scale_copies
+}
+
+/// Moving 0 -> 5 while 5 -> 8 must leave every scale with the new keys only.
+#[tokio::test]
+async fn renumbered_plus_replace_their_old_copies_on_scales() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let state = Arc::new(Mutex::new(InMemoryDriverState::default()));
+    let scale_id = add_xs_scale(
+        &app,
+        Box::new(MockScaleDriver {
+            state: Arc::clone(&state),
+        }),
+    )
+    .await;
+    app.upsert_plu(plu_at(0, 100, "QUESO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 100, "CARNE")).await.unwrap();
+    app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+
+    let stale = move_plus(&app, &[((0, 100), (5, 100)), ((5, 100), (8, 100))]).await;
+    assert_eq!(stale, 2);
+
+    let report = app
+        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, ZeroDeptPolicy::Skip)
+        .await
+        .unwrap();
+    assert_eq!((report.sent_plus, report.deleted_plus), (2, 1));
+    let on_scale: Vec<_> = state
+        .lock()
+        .unwrap()
+        .plus
+        .values()
+        .map(|p| (p.key.did, p.key.plu, p.description.clone()))
+        .collect();
+    assert_eq!(
+        on_scale,
+        [(5, 100, "QUESO".to_string()), (8, 100, "CARNE".to_string())]
+    );
+    app.scales.unregister(scale_id).await;
 }

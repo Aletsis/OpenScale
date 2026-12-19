@@ -590,10 +590,8 @@ export function CatalogMigrationDialog({
                 </div>
               </div>
               <div className="rounded border border-border p-2.5">
-                <div className="text-muted-foreground">Estados de sync</div>
-                <div className="font-mono text-base font-semibold">
-                  {result.updated_sync_checksums}
-                </div>
+                <div className="text-muted-foreground">Copias antiguas en básculas</div>
+                <div className="font-mono text-base font-semibold">{result.stale_scale_copies}</div>
               </div>
               <div className="rounded border border-border p-2.5">
                 <div className="text-muted-foreground">Teclados actualizados</div>

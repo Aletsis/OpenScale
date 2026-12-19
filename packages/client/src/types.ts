@@ -75,7 +75,7 @@ export interface CatalogMigrationApplyResult {
   remapped_keys: number;
   updated_branch_plus: number;
   updated_branch_prices: number;
-  updated_sync_checksums: number;
+  stale_scale_copies: number;
   updated_keyboards: number;
   created_tares: number;
   updated_plus: number;
