@@ -385,6 +385,8 @@ pub fn run() {
             swap_scale_ips,
             get_fleet_mode_summary,
             set_initial_fleet_mode,
+            diagnose_catalog_migration,
+            apply_catalog_migration,
             get_app_setting,
             set_app_setting,
             get_scale_config_profile,

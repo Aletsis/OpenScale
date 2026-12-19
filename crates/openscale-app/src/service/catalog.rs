@@ -515,5 +515,49 @@ impl OpenScaleApp {
         })
     }
 
+    /// Diagnoses XS/XTi catalog compatibility issues for the requested migration direction.
+    pub async fn diagnose_catalog_migration(
+        &self,
+        direction: crate::migration_engine::MigrationDirection,
+    ) -> Result<crate::migration_engine::MigrationDiagnosticReport, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        crate::migration_engine::diagnose_catalog_migration(&self.db, self.store_id, direction)
+            .await
+    }
+
+    /// Applies a user-approved XS/XTi catalog migration plan transactionally, creating a
+    /// pre-migration database backup when `backups_dir` is provided.
+    pub async fn apply_catalog_migration(
+        &self,
+        req: crate::migration_engine::CatalogMigrationApplyRequest,
+        backups_dir: Option<&std::path::Path>,
+        app_version: &str,
+    ) -> Result<crate::migration_engine::CatalogMigrationApplyResult, AppError> {
+        self.authorize(Permission::EditPlu)?;
+        let res = crate::migration_engine::apply_catalog_migration(
+            self,
+            &self.db,
+            self.store_id,
+            req,
+            backups_dir,
+            app_version,
+        )
+        .await?;
+        self.record_audit(
+            "catalog_migration",
+            "catalog",
+            None,
+            Some(json!({
+                "backup_id": res.backup_id,
+                "remapped_keys": res.remapped_keys,
+                "created_tares": res.created_tares,
+                "updated_plus": res.updated_plus,
+                "updated_keyboards": res.updated_keyboards,
+            })),
+        )
+        .await;
+        Ok(res)
+    }
+
     // --- Master Tables (v0.2) ---
 }

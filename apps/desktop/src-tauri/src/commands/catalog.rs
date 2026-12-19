@@ -157,3 +157,34 @@ pub async fn read_keyboards_from_scale(
             )
         })
 }
+
+#[tauri::command]
+pub async fn diagnose_catalog_migration(
+    state: State<'_, DesktopState>,
+    direction: openscale_app::MigrationDirection,
+) -> Result<openscale_app::MigrationDiagnosticReport, String> {
+    state
+        .app
+        .diagnose_catalog_migration(direction)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "diagnose_catalog_migration",
+                &format!("direction={direction:?}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn apply_catalog_migration(
+    state: State<'_, DesktopState>,
+    request: openscale_app::CatalogMigrationApplyRequest,
+) -> Result<openscale_app::CatalogMigrationApplyResult, String> {
+    let dir = state.data_dir.join(openscale_app::BACKUPS_DIR_NAME);
+    state
+        .app
+        .apply_catalog_migration(request, Some(&dir), env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| log_cmd_err("apply_catalog_migration", "", e))
+}
