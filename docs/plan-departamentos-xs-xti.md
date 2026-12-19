@@ -133,6 +133,7 @@ recibe sincronizaciones** hasta resolverlo.
 | `plu_moves` | `0014` | movimiento, clave anterior, clave nueva | Reconocer `0:100` si reaparece en un Excel o en una báscula y proponer `5:100` |
 | `department_family_exclusions` | `0015` | tienda, familia, número | Recordar el "no" |
 | `scale_move_tasks` | `0015` | movimiento, báscula, clave, acción, estado | Completar básculas apagadas y bloquear otro movimiento |
+| `scale_department_reviews` | `0016` | báscula, fecha | Retener los envíos hasta terminar la revisión |
 
 ## 5. Fases
 
@@ -216,19 +217,34 @@ En [move_delivery.rs](../crates/openscale-app/src/move_delivery.rs).
   precios** hasta mover el departamento 0.
 - El nombre del departamento anterior permanece en la báscula: el driver aún no puede borrar departamentos.
 
-**Límite:** no hay pantalla para mover departamentos (fase 5). **No publicar una versión antes de terminarla.**
-
 ### Fase 5 — Asistente
-- [ ] Comandos de escritorio y tipos de cliente para revisar y aplicar movimientos.
-- [ ] Proponer la clave nueva cuando un Excel o una báscula traiga una anterior (`plu_moves`).
-- [ ] Sustituir `CatalogMigrationDialog` por el flujo de la sección 4, por departamento y no por producto.
-- [ ] Abrirlo en todos los casos de la tabla, antes del diálogo de importación.
-- [ ] Aviso fijo en la báscula para exclusiones, revisión incompleta y movimientos pendientes.
-- [ ] Textos en español e inglés.
-- [ ] Al confirmar, llamar a `deliver_department_moves` por báscula y mostrar el avance.
-- [ ] Sobrescribir en la báscula, con respaldo previo, los productos que la fase 4 deja rechazados.
-- [ ] No sincronizar una báscula agregada hasta terminar su revisión.
-- [ ] Pruebas de extremo a extremo de "no", "sí sin choque", "unir", "reemplazar" y "sobrescribir en la báscula".
+En [department_review.rs](../crates/openscale-app/src/department_review.rs) y
+[DepartmentReviewDialog.tsx](../apps/desktop/src/components/DepartmentReviewDialog.tsx).
+
+- [x] Migración `0016` con las básculas pendientes de revisar. Una báscula agregada, o a la que se le cambia la familia
+      o la dirección, no recibe datos ni se importa hasta terminar su revisión. Si nada choca, se cierra sola.
+- [x] Asistente por departamento, antes del diálogo de importación: pregunta, comprueba, resume, aplica y muestra el
+      avance de cada báscula.
+- [x] Se abre también cuando un producto nuevo, un Excel, una importación o una actualización de OpenScale deja fuera
+      un departamento sin decidir. Pregunta una vez por sesión; el aviso fijo permanece.
+- [x] Sobrescribir en la báscula, con respaldo previo, tanto en el asistente como en los productos rechazados.
+- [x] Aviso fijo para exclusiones, revisión incompleta y movimientos pendientes.
+- [x] Las claves anteriores de un Excel o de una báscula se reconocen y se propone la actual.
+- [x] Si se usaba "remapear el 0 a N", se propone N.
+- [x] Textos en español e inglés.
+- [x] Pruebas del motor con básculas simuladas y del asistente con un motor simulado: "no", "sí sin choque", "unir",
+      "reemplazar" y "sobrescribir en la báscula".
+- [ ] Probar con básculas reales (fase 0).
+
+**Cómo se comporta:**
+- `CatalogMigrationDialog` se conserva como "Compatibilidad XS/XTi" para EAN, taras, formatos y PLU de 14 dígitos. Ya no
+  cambia departamentos.
+- Dos departamentos son el mismo si coinciden sus nombres, aunque uno esté recortado. Si falta un nombre, se comparan los
+  productos con el mismo PLU.
+- Un departamento de la báscula solo puede moverse a un número libre; para unirlo con otro, primero se importa.
+- Al importar de una báscula se omiten los productos que el catálogo ya tiene con otro número. Su copia anterior
+  permanece en la báscula.
+- Corregir la dirección desde la alerta de identidad (misma serie) no repite la revisión.
 
 **Listo cuando:** agregar una XTi con 1 "CARNES" a una tienda con 1 "GENERAL" no mezcla productos sin confirmación.
 
