@@ -33,6 +33,8 @@ import type {
   MachineParametersWireDto,
   MigrationDiagnosticReport,
   MigrationDirection,
+  MoveDeliveryReport,
+  MovedKey,
   NetworkParametersWireDto,
   OpenScaleTransport,
   OperatorImportResult,
@@ -41,10 +43,13 @@ import type {
   PluKey,
   PriceChangeItem,
   PriceChangeReport,
+  ReviewDecisions,
   SalesSnapshot,
   Scale,
   ScaleBackupSelection,
   ScaleConfigProfile,
+  ScaleDepartmentNotice,
+  ScaleDepartmentReview,
   ScaleEvent,
   ScaleFamily,
   ScaleHealthCheckResult,
@@ -55,6 +60,9 @@ import type {
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
+  ScaleReviewApplyRequest,
+  ScaleReviewPlan,
+  ScaleReviewResult,
   ScaleSalesReport,
   ScaleSettings748,
   ScheduledBackupResult,
@@ -75,7 +83,6 @@ import type {
   XtiOperatorRoleDto,
   XtiPrinterRecordDto,
   XtiRebootType,
-  ZeroDeptPolicy,
 } from "@openscale/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -117,6 +124,40 @@ export class TauriIpcTransport implements OpenScaleTransport {
     request: CatalogMigrationApplyRequest,
   ): Promise<CatalogMigrationApplyResult> {
     return invoke<CatalogMigrationApplyResult>("apply_catalog_migration", { request });
+  }
+
+  reviewScaleDepartments(
+    scaleId: string,
+    includeAcknowledged: boolean,
+  ): Promise<ScaleDepartmentReview> {
+    return invoke<ScaleDepartmentReview>("review_scale_departments", {
+      scaleId,
+      includeAcknowledged,
+    });
+  }
+
+  planScaleReview(scaleId: string, decisions: ReviewDecisions): Promise<ScaleReviewPlan> {
+    return invoke<ScaleReviewPlan>("plan_scale_review", { scaleId, decisions });
+  }
+
+  applyScaleReview(scaleId: string, request: ScaleReviewApplyRequest): Promise<ScaleReviewResult> {
+    return invoke<ScaleReviewResult>("apply_scale_review", { scaleId, request });
+  }
+
+  deliverDepartmentMoves(scaleId: string): Promise<MoveDeliveryReport> {
+    return invoke<MoveDeliveryReport>("deliver_department_moves", { scaleId });
+  }
+
+  overwriteRefusedProducts(scaleId: string): Promise<MoveDeliveryReport> {
+    return invoke<MoveDeliveryReport>("overwrite_refused_products", { scaleId });
+  }
+
+  listDepartmentNotices(): Promise<ScaleDepartmentNotice[]> {
+    return invoke<ScaleDepartmentNotice[]>("list_department_notices");
+  }
+
+  findMovedKeys(keys: PluKey[]): Promise<MovedKey[]> {
+    return invoke<MovedKey[]>("find_moved_keys", { keys });
   }
 
   getAppSetting(key: string): Promise<string | null> {
@@ -381,10 +422,9 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<SyncReport>("sync_scale", { scaleId, mode });
   }
 
-  previewDeltaSync(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview> {
+  previewDeltaSync(scaleId: string): Promise<DeltaSyncPreview> {
     return invoke<DeltaSyncPreview>("preview_delta_sync", {
       scaleId,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 
@@ -392,13 +432,11 @@ export class TauriIpcTransport implements OpenScaleTransport {
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport> {
     return invoke<SyncReport>("sync_scale_with_options", {
       scaleId,
       mode,
       includeDeletes,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 
@@ -406,13 +444,11 @@ export class TauriIpcTransport implements OpenScaleTransport {
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]> {
     return invoke<SyncReport[]>("sync_scales_batch", {
       scaleIds,
       mode,
       includeDeletes,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 

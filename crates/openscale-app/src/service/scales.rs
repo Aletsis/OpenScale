@@ -248,7 +248,14 @@ impl OpenScaleApp {
     /// Persists a scale and registers or refreshes its serialized driver actor.
     pub async fn upsert_scale(&self, scale: Scale) -> Result<Scale, AppError> {
         self.authorize(Permission::ManageScales)?;
+        let previous = self.scale_repo().get_by_id(self.store_id, scale.id).await?;
         self.scale_repo().upsert(&scale).await?;
+        // It may be another device, so its departments are compared before sending anything.
+        if previous.is_none_or(|p| {
+            p.family != scale.family || p.ip_address.trim() != scale.ip_address.trim()
+        }) {
+            self.sync.set_review_pending(scale.id, true).await?;
+        }
         self.scales.register_scale(&scale).await;
         self.record_audit(
             "upsert_scale",

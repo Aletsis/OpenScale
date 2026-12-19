@@ -819,6 +819,20 @@ async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
     );
     assert_eq!(driver.list_departments().await.unwrap().len(), 1);
 
+    // Records without a usable DID are skipped; they must not hide the valid ones.
+    for did in ["0", "1000000"] {
+        let fields = vec![
+            ("DID".to_string(), did.as_bytes().to_vec()),
+            ("DESC".to_string(), b"Invalido".to_vec()),
+        ];
+        driver
+            .send_instruction("DEPT", "WRITE", &fields)
+            .await
+            .unwrap();
+    }
+    let listed = driver.list_departments().await.unwrap();
+    assert_eq!(listed.iter().map(|d| d.did).collect::<Vec<_>>(), [1]);
+
     // 2. CONT (Tares)
     let tare = Tare {
         id: new_id(),

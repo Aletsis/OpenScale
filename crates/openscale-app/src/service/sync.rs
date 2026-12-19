@@ -1,4 +1,6 @@
-use openscale_domain::Permission;
+use std::path::Path;
+
+use openscale_domain::{Permission, PluKey};
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
 use serde_json::json;
 use tokio::task::JoinSet;
@@ -6,14 +8,23 @@ use uuid::Uuid;
 
 use super::OpenScaleApp;
 use crate::audit_engine::{ScalePluAuditReport, audit_scale_plus as audit_scale_plus_impl};
+use crate::department_review::{
+    MovedKey, ReviewDecisions, ScaleDepartmentNotice, ScaleDepartmentReview,
+    ScaleReviewApplyRequest, ScaleReviewPlan, ScaleReviewResult,
+    apply_scale_review as apply_scale_review_impl, find_moved_keys as find_moved_keys_impl,
+    list_department_notices as list_department_notices_impl,
+    overwrite_refused_products as overwrite_refused_products_impl,
+    plan_scale_review as plan_scale_review_impl, review_scale,
+};
 use crate::error::AppError;
 use crate::import_engine::{
     ImportSelection, ScaleImportApplyRequest, ScaleImportPreview, ScaleImportResult,
     apply_scale_import as apply_scale_import_impl,
     preview_import_from_scale as preview_import_from_scale_impl,
 };
+use crate::move_delivery::{MoveDeliveryReport, ScaleMoveStatus};
 use crate::sync_engine::{
-    DeltaSyncPreview, SyncItemFailure, SyncMode, SyncReport, ZeroDeptPolicy, classify_sync_error,
+    DeltaSyncPreview, SyncItemFailure, SyncMode, SyncReport, classify_sync_error,
 };
 
 impl OpenScaleApp {
@@ -40,51 +51,21 @@ impl OpenScaleApp {
 
     /// Returns the pending PLU changes without writing to the target scale.
     pub async fn preview_delta_sync(&self, scale_id: Uuid) -> Result<DeltaSyncPreview, AppError> {
-        self.preview_delta_sync_with_policy(scale_id, ZeroDeptPolicy::Skip)
-            .await
-    }
-
-    /// Returns the pending PLU changes a sync with the same [`ZeroDeptPolicy`] would make.
-    pub async fn preview_delta_sync_with_policy(
-        &self,
-        scale_id: Uuid,
-        zero_dept_policy: ZeroDeptPolicy,
-    ) -> Result<DeltaSyncPreview, AppError> {
         self.authorize(Permission::ViewScales)?;
-        self.sync
-            .preview_delta_sync(self.store_id, scale_id, zero_dept_policy)
-            .await
+        self.sync.preview_delta_sync(self.store_id, scale_id).await
     }
 
-    /// Synchronizes one scale with the default safe policy for zero-department PLUs.
+    /// Synchronizes one scale, optionally deleting from it what the catalog no longer has.
     pub async fn sync_scale_with_options(
         &self,
         scale_id: Uuid,
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<SyncReport, AppError> {
-        self.sync_scale_with_policy(scale_id, mode, include_deletes, ZeroDeptPolicy::Skip)
-            .await
-    }
-
-    /// Synchronizes one scale with an explicit policy for XTi PLUs whose department ID is zero.
-    pub async fn sync_scale_with_policy(
-        &self,
-        scale_id: Uuid,
-        mode: SyncMode,
-        include_deletes: bool,
-        zero_dept_policy: ZeroDeptPolicy,
-    ) -> Result<SyncReport, AppError> {
         self.authorize(Permission::RunSync)?;
         let report = self
             .sync
-            .sync_to_scale_with_policy(
-                self.store_id,
-                scale_id,
-                mode,
-                include_deletes,
-                zero_dept_policy,
-            )
+            .sync_to_scale_with_options(self.store_id, scale_id, mode, include_deletes)
             .await?;
         self.record_audit(
             "sync_scale",
@@ -102,28 +83,14 @@ impl OpenScaleApp {
     }
 
     /// Synchronizes multiple scales concurrently, isolating failures per scale so an offline or
-    /// misconfigured scale never blocks or aborts the remaining scales.
-    /// Uses the default safe policy for zero-department PLUs and preserves the input order.
+    /// misconfigured scale never blocks or aborts the remaining scales. Preserves the input order.
+    ///
+    /// A scale-level error is returned as a failure in that scale's report.
     pub async fn sync_scales_batch(
         &self,
         scale_ids: Vec<Uuid>,
         mode: SyncMode,
         include_deletes: bool,
-    ) -> Result<Vec<SyncReport>, AppError> {
-        self.sync_scales_batch_with_policy(scale_ids, mode, include_deletes, ZeroDeptPolicy::Skip)
-            .await
-    }
-
-    /// Synchronizes multiple scales concurrently while preserving the input order in the result.
-    ///
-    /// A scale-level error is returned as a failure in that scale's report; it does not cancel
-    /// synchronization for other targets.
-    pub async fn sync_scales_batch_with_policy(
-        &self,
-        scale_ids: Vec<Uuid>,
-        mode: SyncMode,
-        include_deletes: bool,
-        zero_dept_policy: ZeroDeptPolicy,
     ) -> Result<Vec<SyncReport>, AppError> {
         self.authorize(Permission::RunSync)?;
         let requested_count = scale_ids.len();
@@ -133,13 +100,7 @@ impl OpenScaleApp {
             let store_id = self.store_id;
             join_set.spawn(async move {
                 let report = match sync
-                    .sync_to_scale_with_policy(
-                        store_id,
-                        scale_id,
-                        mode,
-                        include_deletes,
-                        zero_dept_policy,
-                    )
+                    .sync_to_scale_with_options(store_id, scale_id, mode, include_deletes)
                     .await
                 {
                     Ok(report) => report,
@@ -163,8 +124,7 @@ impl OpenScaleApp {
                                 error_kind,
                                 retryable,
                             }],
-                            skipped_zero_dept: 0,
-                            remapped_zero_dept: 0,
+                            excluded_plus: 0,
                             warnings: Vec::new(),
                         }
                     }
@@ -242,6 +202,119 @@ impl OpenScaleApp {
         Ok(report)
     }
 
+    /// Lists the scales that still have to finish a department move.
+    pub async fn list_scale_move_status(&self) -> Result<Vec<ScaleMoveStatus>, AppError> {
+        self.authorize(Permission::ViewScales)?;
+        self.sync.list_scale_move_status(self.store_id).await
+    }
+
+    /// Continues the department moves pending on a scale, repeating the steps it refused.
+    pub async fn deliver_department_moves(
+        &self,
+        scale_id: Uuid,
+    ) -> Result<MoveDeliveryReport, AppError> {
+        self.authorize(Permission::RunSync)?;
+        let report = self
+            .sync
+            .deliver_moves(self.store_id, scale_id, true)
+            .await?;
+        self.record_audit(
+            "deliver_department_moves",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "written_plus": report.written_plus,
+                "deleted_plus": report.deleted_plus,
+                "remaining": report.remaining,
+            })),
+        )
+        .await;
+        Ok(report)
+    }
+
+    /// Compares the departments of a scale with the catalog and reports what the user must decide.
+    ///
+    /// With `include_acknowledged`, also the departments the user already chose to leave out.
+    pub async fn review_scale_departments(
+        &self,
+        scale_id: Uuid,
+        include_acknowledged: bool,
+    ) -> Result<ScaleDepartmentReview, AppError> {
+        self.authorize(Permission::ViewScales)?;
+        review_scale(self, scale_id, include_acknowledged).await
+    }
+
+    /// Checks the answers to a review and previews their effects, without writing anything.
+    pub async fn plan_scale_review(
+        &self,
+        scale_id: Uuid,
+        decisions: &ReviewDecisions,
+    ) -> Result<ScaleReviewPlan, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        plan_scale_review_impl(self, scale_id, decisions).await
+    }
+
+    /// Applies the answers to a review. Use [`Self::deliver_department_moves`] on each scale with
+    /// pending moves afterwards; scales that do not answer catch up when they reconnect.
+    pub async fn apply_scale_review(
+        &self,
+        scale_id: Uuid,
+        request: ScaleReviewApplyRequest,
+        backups_dir: Option<&Path>,
+        app_version: &str,
+    ) -> Result<ScaleReviewResult, AppError> {
+        self.authorize(Permission::EditPlu)?;
+        self.authorize(Permission::ManageMasterTables)?;
+        let result =
+            apply_scale_review_impl(self, scale_id, &request, backups_dir, app_version).await?;
+        self.record_audit(
+            "scale_department_review",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({
+                "decisions": request.decisions,
+                "imported_plus": result.imported_plus,
+                "scale_backup_id": result.scale_backup_id,
+                "backup_id": result.moves.as_ref().and_then(|m| m.backup_id.clone()),
+            })),
+        )
+        .await;
+        Ok(result)
+    }
+
+    /// Backs a scale up, replaces the unknown products that stopped its department moves, and
+    /// continues them.
+    pub async fn overwrite_refused_products(
+        &self,
+        scale_id: Uuid,
+        backups_dir: &Path,
+        app_version: &str,
+    ) -> Result<MoveDeliveryReport, AppError> {
+        self.authorize(Permission::RunSync)?;
+        let backup_id =
+            overwrite_refused_products_impl(self, scale_id, backups_dir, app_version).await?;
+        self.record_audit(
+            "overwrite_refused_products",
+            "scale",
+            Some(scale_id.to_string()),
+            Some(json!({ "backup_id": backup_id })),
+        )
+        .await;
+        self.deliver_department_moves(scale_id).await
+    }
+
+    /// Scales with an unfinished review, departments left out, or a department move pending.
+    pub async fn list_department_notices(&self) -> Result<Vec<ScaleDepartmentNotice>, AppError> {
+        self.authorize(Permission::ViewScales)?;
+        list_department_notices_impl(self).await
+    }
+
+    /// Finds which of these keys changed in an earlier department move.
+    pub async fn find_moved_keys(&self, keys: &[PluKey]) -> Result<Vec<MovedKey>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        find_moved_keys_impl(self, keys).await
+    }
+
     /// Marks an unresolved sync item as dismissed so it is no longer pending.
     pub async fn dismiss_sync_item(&self, item_id: Uuid) -> Result<bool, AppError> {
         self.authorize(Permission::RunSync)?;
@@ -265,6 +338,8 @@ impl OpenScaleApp {
         selection: ImportSelection,
     ) -> Result<ScaleImportPreview, AppError> {
         self.authorize(Permission::ImportExportCatalog)?;
+        self.sync.require_reviewed(self.store_id, scale_id).await?;
+        self.sync.ensure_no_unfinished_moves(scale_id).await?;
         preview_import_from_scale_impl(&self.db, &self.scales, self.store_id, scale_id, &selection)
             .await
     }
@@ -276,6 +351,9 @@ impl OpenScaleApp {
     ) -> Result<ScaleImportResult, AppError> {
         self.authorize(Permission::ImportExportCatalog)?;
         let scale_id = request.scale_id;
+        // The scale still has the old numbers, and importing them would bring them back.
+        self.sync.require_reviewed(self.store_id, scale_id).await?;
+        self.sync.ensure_no_unfinished_moves(scale_id).await?;
         let result = apply_scale_import_impl(&self.db, request).await?;
         self.record_audit(
             "apply_scale_import",

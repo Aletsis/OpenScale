@@ -41,6 +41,65 @@ impl MasterTablesRepository {
         Self { pool }
     }
 
+    /// Lista los departamentos que el usuario decidió dejar fuera de una familia de básculas.
+    pub async fn list_department_exclusions(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<(ScaleFamily, u32)>, StorageError> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT family, did FROM department_family_exclusions \
+             WHERE store_id = ? ORDER BY family, did",
+        )
+        .bind(store_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(family, did)| Ok((str_to_family(&family)?, did as u32)))
+            .collect()
+    }
+
+    pub(crate) async fn exclude_department_with(
+        executor: impl SqliteExecutor<'_>,
+        store_id: Uuid,
+        family: ScaleFamily,
+        did: u32,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO department_family_exclusions \
+             (store_id, family, did, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(store_id.to_string())
+        .bind(family_to_str(family))
+        .bind(i64::from(did))
+        .bind(Utc::now().to_rfc3339())
+        .execute(executor)
+        .await?;
+        Ok(())
+    }
+
+    /// Recuerda u olvida que un departamento queda fuera de una familia de básculas.
+    pub async fn set_department_exclusion(
+        &self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        did: u32,
+        excluded: bool,
+    ) -> Result<(), StorageError> {
+        if excluded {
+            return Self::exclude_department_with(&self.pool, store_id, family, did).await;
+        }
+        sqlx::query(
+            "DELETE FROM department_family_exclusions \
+             WHERE store_id = ? AND family = ? AND did = ?",
+        )
+        .bind(store_id.to_string())
+        .bind(family_to_str(family))
+        .bind(i64::from(did))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Inserta o actualiza un departamento maestro.
     pub async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError> {
         Self::upsert_department_with(&self.pool, dept).await

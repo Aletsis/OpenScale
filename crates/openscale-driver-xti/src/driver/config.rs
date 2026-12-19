@@ -9,11 +9,11 @@ use crate::control::{
     parse_asset_record, parse_diagnostics_record,
 };
 use crate::machine_params::XtiMachineParams;
+use crate::master_tables::XTI_MAX_DID;
 use crate::network_params::XtiNetworkParams;
 use crate::operators::{XtiOperatorRole, role_from_xti_record};
 use crate::printer_params::{XtiLocalPrinterConfig, XtiPrinterRecord};
 
-const XTI_MAX_DID: u32 = 999_999;
 const XTI_MAX_PLU_NUMBER: u64 = 99_999_999_999_999;
 
 use super::XtiDriver;

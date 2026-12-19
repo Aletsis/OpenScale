@@ -1,6 +1,7 @@
 //! Builds scale-specific catalogs, calculates deltas, and coordinates durable synchronization.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::import_engine::merge_imported_plu;
+use crate::move_delivery::{MoveDeliveryReport, accepts_did};
 use crate::persistence_issues::PersistenceIssues;
 use crate::scale_manager::ScaleManager;
 
@@ -27,33 +29,6 @@ use crate::scale_manager::ScaleManager;
 pub enum SyncMode {
     Delta,
     Full,
-}
-
-/// Controls how `SyncEngine` handles catalog PLUs with `DID = 0` (valid on XS, unsupported on XTi)
-/// when synchronizing to an Avery Berkel XTi scale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum ZeroDeptPolicy {
-    /// Skip PLUs with `DID = 0` and record warnings (safe default; avoids key collisions).
-    #[default]
-    Skip,
-    /// Remap `DID = 0` to `target_did` (`>= 1`) in flight for XTi, warning on every remap and collision.
-    Remap { target_did: u32 },
-}
-
-impl ZeroDeptPolicy {
-    /// Key a catalog PLU occupies on the scale, or `None` when this policy skips it.
-    ///
-    /// The sync and its preview must both use this, so the preview announces what will be sent.
-    fn scale_key(self, is_xti: bool, key: PluKey) -> Result<Option<PluKey>, AppError> {
-        if !is_xti || key.did != 0 {
-            return Ok(Some(key));
-        }
-        match self {
-            Self::Skip => Ok(None),
-            Self::Remap { target_did } => Ok(Some(PluKey::new(target_did.max(1), key.plu)?)),
-        }
-    }
 }
 
 /// Classification used to decide whether a failed sync item can be retried automatically.
@@ -104,10 +79,9 @@ pub struct SyncReport {
     pub aborted_offline: bool,
     #[serde(default)]
     pub failures: Vec<SyncItemFailure>,
+    /// PLUs left out because the scale's family does not accept their department number.
     #[serde(default)]
-    pub skipped_zero_dept: usize,
-    #[serde(default)]
-    pub remapped_zero_dept: usize,
+    pub excluded_plus: usize,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -120,10 +94,64 @@ pub struct DeltaSyncPreview {
     pub modified_plus: Vec<Plu>,
     pub deleted_keys: Vec<PluKey>,
     pub unchanged_count: usize,
-    /// PLUs with `DID = 0` detected when previewing sync for an XTi scale (`DID >= 1` required).
-    /// Under [`ZeroDeptPolicy::Remap`] they are also classified above, with their remapped key.
+    /// Departments whose PLUs are not sent because the scale's family does not accept them.
     #[serde(default)]
-    pub zero_dept_plus: Vec<Plu>,
+    pub excluded_departments: Vec<ExcludedDepartment>,
+    /// PLUs left out of the counts above because a department move is still pending on the scale.
+    #[serde(default)]
+    pub moving_plus: usize,
+}
+
+/// A department a scale cannot hold, with the PLUs that therefore do not reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExcludedDepartment {
+    pub did: u32,
+    pub plus: usize,
+    /// The user chose to leave it out, so it is not reported as a problem.
+    pub acknowledged: bool,
+}
+
+/// Catalog of a scale: what it must hold and what its family leaves out.
+pub(crate) struct ScaleCatalog {
+    pub plus: Vec<Plu>,
+    excluded: Vec<Plu>,
+    pub excluded_departments: Vec<ExcludedDepartment>,
+}
+
+impl ScaleCatalog {
+    /// Copies on the scale that no longer belong to the catalog.
+    ///
+    /// Leaving a department out does not delete it. That includes the copies older versions sent
+    /// to XTi scales from department 0 under another number: they stay until the user moves it.
+    fn orphans<V>(&self, held: &HashMap<PluKey, V>) -> Vec<PluKey> {
+        let active: HashSet<PluKey> = self.plus.iter().map(|p| p.key).collect();
+        let excluded: HashSet<PluKey> = self.excluded.iter().map(|p| p.key).collect();
+        let from_zero: HashSet<u64> = excluded
+            .iter()
+            .filter(|k| k.did == 0)
+            .map(|k| k.plu)
+            .collect();
+        let mut orphans: Vec<PluKey> = held
+            .keys()
+            .copied()
+            .filter(|k| !active.contains(k) && !excluded.contains(k) && !from_zero.contains(&k.plu))
+            .collect();
+        orphans.sort();
+        orphans
+    }
+
+    /// One warning per department the user has not decided about yet.
+    fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.excluded_departments
+            .iter()
+            .filter(|d| !d.acknowledged)
+            .map(|d| {
+                format!(
+                    "El departamento {} no cabe en esta báscula: {} producto(s) no se enviaron",
+                    d.did, d.plus
+                )
+            })
+    }
 }
 
 /// Classifies an `AppError` into `(error_kind, retryable_on_reconnect)`.
@@ -159,12 +187,38 @@ pub fn is_transient_network_error(err: &AppError) -> bool {
 pub struct SyncEngine {
     db: Database,
     scales: ScaleManager,
+    /// One lock per scale, so a sync, a retry and a department move never overlap on it.
+    locks: Arc<std::sync::Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl SyncEngine {
     /// Creates a sync coordinator using the shared database and scale actor manager.
     pub fn new(db: Database, scales: ScaleManager) -> Self {
-        Self { db, scales }
+        Self {
+            db,
+            scales,
+            locks: Arc::default(),
+        }
+    }
+
+    pub(crate) fn db(&self) -> &Database {
+        &self.db
+    }
+
+    pub(crate) fn scales(&self) -> &ScaleManager {
+        &self.scales
+    }
+
+    /// Waits until nothing else is synchronizing this scale. Not reentrant.
+    pub(crate) async fn lock_scale(&self, scale_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = Arc::clone(
+            self.locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(scale_id)
+                .or_default(),
+        );
+        lock.lock_owned().await
     }
 
     pub fn job_repo(&self) -> SyncJobRepository {
@@ -174,6 +228,12 @@ impl SyncEngine {
     /// Reads all PLUs from a physical scale and imports them into the local SQLite Master Catalog,
     /// non-destructively preserving family-specific fields on PLUs that already exist locally.
     pub async fn import_from_scale(&self, scale_id: Uuid) -> Result<usize, AppError> {
+        if self.review_pending(scale_id).await? {
+            return Err(AppError::Validation(
+                "Falta revisar los departamentos de esta báscula antes de importar".to_string(),
+            ));
+        }
+        self.ensure_no_unfinished_moves(scale_id).await?;
         let handle = self.scales.get(scale_id).await?;
         let remote_plus = match handle.list_plus(None, None).await {
             Ok(list) => list,
@@ -282,28 +342,93 @@ impl SyncEngine {
 
     /// Resolves the effective PLU catalog for a scale, applying its branch's `catalog_mode`,
     /// any per-branch price overrides from `branch_plu_prices` (recomputing `delta_hash`), and
-    /// the tare weights that XTi scales need.
+    /// the tare weights that XTi scales need. Departments its family does not accept are left out.
     pub async fn effective_catalog_for_scale(
         &self,
         store_id: Uuid,
         scale_id: Uuid,
     ) -> Result<Vec<Plu>, AppError> {
-        let plu_repo = PluRepository::new(self.db.pool().clone());
-        let mut all_plus = plu_repo.list_active(store_id).await?;
+        Ok(self.scale_catalog(store_id, scale_id).await?.plus)
+    }
 
-        let scale_repo = ScaleRepository::new(self.db.pool().clone());
-        let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await? else {
-            return Ok(all_plus);
+    pub(crate) async fn scale_catalog(
+        &self,
+        store_id: Uuid,
+        scale_id: Uuid,
+    ) -> Result<ScaleCatalog, AppError> {
+        let plus = PluRepository::new(self.db.pool().clone())
+            .list_active(store_id)
+            .await?;
+        let Some(scale) = ScaleRepository::new(self.db.pool().clone())
+            .get_by_id(store_id, scale_id)
+            .await?
+        else {
+            return Ok(ScaleCatalog {
+                plus,
+                excluded: Vec::new(),
+                excluded_departments: Vec::new(),
+            });
         };
-        self.resolve_tares_for_scale(&scale, &mut all_plus).await?;
+        let plus = self.resolve_plus_for_scale(&scale, plus).await?;
+        let (plus, excluded): (Vec<Plu>, Vec<Plu>) = plus
+            .into_iter()
+            .partition(|p| accepts_did(scale.family, p.key.did));
+
+        let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+        for plu in &excluded {
+            *counts.entry(plu.key.did).or_default() += 1;
+        }
+        let acknowledged: HashSet<u32> = if counts.is_empty() {
+            HashSet::new()
+        } else {
+            MasterTablesRepository::new(self.db.pool().clone())
+                .list_department_exclusions(store_id)
+                .await?
+                .into_iter()
+                .filter(|(family, _)| *family == scale.family)
+                .map(|(_, did)| did)
+                .collect()
+        };
+        Ok(ScaleCatalog {
+            plus,
+            excluded,
+            excluded_departments: counts
+                .into_iter()
+                .map(|(did, plus)| ExcludedDepartment {
+                    did,
+                    plus,
+                    acknowledged: acknowledged.contains(&did),
+                })
+                .collect(),
+        })
+    }
+
+    /// Applies the tares, assortment and prices that `scale` uses to catalog PLUs.
+    async fn resolve_plus_for_scale(
+        &self,
+        scale: &Scale,
+        mut plus: Vec<Plu>,
+    ) -> Result<Vec<Plu>, AppError> {
+        self.resolve_tares_for_scale(scale, &mut plus).await?;
         let Some(branch_id) = scale.branch_id else {
-            return Ok(all_plus);
+            return Ok(plus);
+        };
+        let branch_repo = BranchRepository::new(self.db.pool().clone());
+        let Some(branch) = branch_repo
+            .get_by_id(scale.meta.store_id, branch_id)
+            .await?
+        else {
+            return Ok(plus);
         };
 
-        let branch_repo = BranchRepository::new(self.db.pool().clone());
-        let Some(branch) = branch_repo.get_by_id(store_id, branch_id).await? else {
-            return Ok(all_plus);
-        };
+        if branch.catalog_mode != BranchCatalogMode::All {
+            let allowed: HashSet<PluKey> = branch_repo
+                .list_plu_keys(branch_id)
+                .await?
+                .into_iter()
+                .collect();
+            plus.retain(|plu| allowed.contains(&plu.key));
+        }
 
         let price_overrides: HashMap<PluKey, BranchPluPrice> = branch_repo
             .list_plu_prices(branch_id)
@@ -311,40 +436,19 @@ impl SyncEngine {
             .into_iter()
             .map(|p| (p.key, p))
             .collect();
-
-        let filtered: Vec<Plu> = if branch.catalog_mode == BranchCatalogMode::All {
-            all_plus
-        } else {
-            let allowed: HashSet<PluKey> = branch_repo
-                .list_plu_keys(branch_id)
-                .await?
-                .into_iter()
-                .collect();
-            all_plus
-                .into_iter()
-                .filter(|plu| allowed.contains(&plu.key))
-                .collect()
-        };
-
-        if price_overrides.is_empty() {
-            return Ok(filtered);
+        for plu in &mut plus {
+            if let Some(ov) = price_overrides.get(&plu.key) {
+                plu.price_1 = ov.price_1;
+                plu.price_2 = ov.price_2;
+                plu.price_3 = ov.price_3;
+                plu.delta_hash = plu.compute_delta_hash();
+            }
         }
-
-        Ok(filtered
-            .into_iter()
-            .map(|mut plu| {
-                if let Some(ov) = price_overrides.get(&plu.key) {
-                    plu.price_1 = ov.price_1;
-                    plu.price_2 = ov.price_2;
-                    plu.price_3 = ov.price_3;
-                    plu.delta_hash = plu.compute_delta_hash();
-                }
-                plu
-            })
-            .collect())
+        Ok(plus)
     }
 
-    /// Resolves a single PLU as [`Self::effective_catalog_for_scale`] would send it to the scale.
+    /// Resolves a single PLU as [`Self::effective_catalog_for_scale`] would send it to the scale,
+    /// or `None` when the scale must not have it.
     pub async fn effective_plu_for_scale(
         &self,
         store_id: Uuid,
@@ -352,32 +456,19 @@ impl SyncEngine {
         key: PluKey,
     ) -> Result<Option<Plu>, AppError> {
         let plu_repo = PluRepository::new(self.db.pool().clone());
-        let Some(mut plu) = plu_repo.get_by_key(store_id, key).await? else {
+        let Some(plu) = plu_repo.get_by_key(store_id, key).await? else {
             return Ok(None);
         };
-
-        let scale_repo = ScaleRepository::new(self.db.pool().clone());
-        let Some(scale) = scale_repo.get_by_id(store_id, scale_id).await? else {
+        let Some(scale) = ScaleRepository::new(self.db.pool().clone())
+            .get_by_id(store_id, scale_id)
+            .await?
+        else {
             return Ok(Some(plu));
         };
-        self.resolve_tares_for_scale(&scale, std::slice::from_mut(&mut plu))
-            .await?;
-        if let Some(branch_id) = scale.branch_id {
-            let branch_repo = BranchRepository::new(self.db.pool().clone());
-            if let Some(ov) = branch_repo
-                .list_plu_prices(branch_id)
-                .await?
-                .into_iter()
-                .find(|p| p.key == key)
-            {
-                plu.price_1 = ov.price_1;
-                plu.price_2 = ov.price_2;
-                plu.price_3 = ov.price_3;
-                plu.delta_hash = plu.compute_delta_hash();
-            }
+        if !accepts_did(scale.family, key.did) {
+            return Ok(None);
         }
-
-        Ok(Some(plu))
+        Ok(self.resolve_plus_for_scale(&scale, vec![plu]).await?.pop())
     }
 
     /// Returns all recorded per-scale PLU sync states (hash + last synced prices) for active scales.
@@ -389,36 +480,26 @@ impl SyncEngine {
         Ok(repo.list_scale_plu_sync_states(store_id).await?)
     }
 
-    /// Previews which PLUs are new, modified, or removed for a specific scale before sending
-    /// with the same [`ZeroDeptPolicy`].
+    /// Previews which PLUs are new, modified, or removed for a specific scale before sending.
     pub async fn preview_delta_sync(
         &self,
         store_id: Uuid,
         scale_id: Uuid,
-        zero_dept_policy: ZeroDeptPolicy,
     ) -> Result<DeltaSyncPreview, AppError> {
-        let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
+        let catalog = self.scale_catalog(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
-        let is_xti = ScaleRepository::new(self.db.pool().clone())
-            .get_by_id(store_id, scale_id)
-            .await?
-            .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
+        let moving = self.keys_being_moved(scale_id).await?;
+
+        let mut deleted_keys = catalog.orphans(&existing_checksums);
+        deleted_keys.retain(|k| !moving.contains(k));
 
         let mut new_plus = Vec::new();
         let mut modified_plus = Vec::new();
-        let mut zero_dept_plus = Vec::new();
         let mut unchanged_count = 0usize;
-        let mut active_keys = HashSet::with_capacity(catalog.len());
-
-        for mut plu in catalog {
-            if is_xti && plu.key.did == 0 {
-                zero_dept_plus.push(plu.clone());
-            }
-            let Some(scale_key) = zero_dept_policy.scale_key(is_xti, plu.key)? else {
+        for plu in catalog.plus {
+            if moving.contains(&plu.key) {
                 continue;
-            };
-            plu.key = scale_key;
-            active_keys.insert(plu.key);
+            }
             match existing_checksums.get(&plu.key) {
                 None => new_plus.push(plu),
                 Some(hash) if hash != &plu.delta_hash => modified_plus.push(plu),
@@ -426,20 +507,14 @@ impl SyncEngine {
             }
         }
 
-        let mut deleted_keys: Vec<PluKey> = existing_checksums
-            .keys()
-            .copied()
-            .filter(|k| !active_keys.contains(k))
-            .collect();
-        deleted_keys.sort();
-
         Ok(DeltaSyncPreview {
             scale_id,
             new_plus,
             modified_plus,
             deleted_keys,
             unchanged_count,
-            zero_dept_plus,
+            excluded_departments: catalog.excluded_departments,
+            moving_plus: moving.len(),
         })
     }
 
@@ -470,39 +545,42 @@ impl SyncEngine {
         mode: SyncMode,
         include_deletes: bool,
     ) -> Result<SyncReport, AppError> {
-        self.sync_to_scale_with_policy(
-            store_id,
-            scale_id,
-            mode,
-            include_deletes,
-            ZeroDeptPolicy::Skip,
-        )
-        .await
+        let _guard = self.lock_scale(scale_id).await;
+        self.require_reviewed(store_id, scale_id).await?;
+        // Pending department moves go first. What they could not finish is left alone below.
+        let moves = self.deliver_moves_locked(store_id, scale_id, true).await?;
+        let mut report = self
+            .sync_catalog(
+                store_id,
+                scale_id,
+                mode,
+                include_deletes,
+                moves.offline_reason.clone(),
+            )
+            .await?;
+        add_move_results(&mut report, moves);
+        Ok(report)
     }
 
-    /// Synchronizes PLUs with explicit [`ZeroDeptPolicy`] for XTi scales (`DID >= 1` requirement)
-    /// and the tare weights resolved by [`Self::effective_catalog_for_scale`].
-    pub async fn sync_to_scale_with_policy(
+    /// Sends the catalog. With `offline_reason`, the scale already failed to answer, so everything
+    /// is queued without trying.
+    async fn sync_catalog(
         &self,
         store_id: Uuid,
         scale_id: Uuid,
         mode: SyncMode,
         include_deletes: bool,
-        zero_dept_policy: ZeroDeptPolicy,
+        offline_reason: Option<String>,
     ) -> Result<SyncReport, AppError> {
         let handle = self.scales.get(scale_id).await?;
         let is_xti = ScaleRepository::new(self.db.pool().clone())
             .get_by_id(store_id, scale_id)
             .await?
             .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
-        let catalog = self.effective_catalog_for_scale(store_id, scale_id).await?;
+        let catalog = self.scale_catalog(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
+        let moving = self.keys_being_moved(scale_id).await?;
         let job_repo = self.job_repo();
-
-        // Reject an invalid remap target before the job exists and anything reaches the scale.
-        if let Some(plu) = catalog.iter().find(|p| p.key.did == 0) {
-            zero_dept_policy.scale_key(is_xti, plu.key)?;
-        }
 
         let job_id = new_id();
         let now = Utc::now().to_rfc3339();
@@ -527,53 +605,16 @@ impl SyncEngine {
 
         let mut sent_plus = 0usize;
         let mut skipped_unchanged = 0usize;
-        let mut skipped_zero_dept = 0usize;
-        let mut remapped_zero_dept = 0usize;
         let mut failed_plus = 0usize;
         let mut deleted_plus = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
-        let mut warnings: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = catalog.warnings().collect();
         let mut issues = PersistenceIssues::new(scale_id);
-        let mut scale_unreachable_reason: Option<String> = None;
+        let mut scale_unreachable_reason = offline_reason;
 
-        let catalog_keys: HashSet<PluKey> = catalog.iter().map(|p| p.key).collect();
-        // Keys the catalog occupies on the scale itself, after any in-flight DID remap. Deletions
-        // must be computed from these, or a remapped PLU would look like an orphan and be removed.
-        let mut active_keys = catalog_keys.clone();
-
-        for plu in &catalog {
-            let mut outgoing = plu.clone();
-
-            if is_xti && outgoing.key.did == 0 {
-                match zero_dept_policy.scale_key(is_xti, outgoing.key)? {
-                    None => {
-                        skipped_zero_dept += 1;
-                        warnings.push(format!(
-                            "PLU 0:{} ({}) omitido en XTi: DID=0 no soportado (requiere DID >= 1)",
-                            outgoing.key.plu, outgoing.description
-                        ));
-                        continue;
-                    }
-                    Some(remapped_key) => {
-                        let safe_did = remapped_key.did;
-                        // Warn about collisions but preserve the explicitly requested remap;
-                        // operators can inspect the resulting warning in the sync report.
-                        if catalog_keys.contains(&remapped_key) {
-                            warnings.push(format!(
-                                "Colisión al remapear PLU 0:{} -> {}:{} en XTi: ya existe un PLU con esa llave en el catálogo",
-                                outgoing.key.plu, safe_did, outgoing.key.plu
-                            ));
-                        } else {
-                            warnings.push(format!(
-                                "PLU 0:{} ({}) remapeado en vuelo a {}:{} para XTi",
-                                outgoing.key.plu, outgoing.description, safe_did, outgoing.key.plu
-                            ));
-                        }
-                        active_keys.insert(remapped_key);
-                        outgoing.key = remapped_key;
-                        remapped_zero_dept += 1;
-                    }
-                }
+        for outgoing in &catalog.plus {
+            if moving.contains(&outgoing.key) {
+                continue;
             }
 
             let needs_send = match mode {
@@ -694,8 +735,8 @@ impl SyncEngine {
                     let err_msg = err.to_string();
                     tracing::error!(
                         scale_id = %scale_id,
-                        did = plu.key.did,
-                        plu = plu.key.plu,
+                        did = outgoing.key.did,
+                        plu = outgoing.key.plu,
                         error = %err_msg,
                         error_kind = ?error_kind,
                         retryable = retryable,
@@ -742,12 +783,8 @@ impl SyncEngine {
         }
 
         if include_deletes {
-            let mut keys_to_delete: Vec<PluKey> = existing_checksums
-                .keys()
-                .copied()
-                .filter(|k| !active_keys.contains(k))
-                .collect();
-            keys_to_delete.sort();
+            let mut keys_to_delete = catalog.orphans(&existing_checksums);
+            keys_to_delete.retain(|k| !moving.contains(k));
 
             for key in keys_to_delete {
                 let entity_key = format!("{}:{}", key.did, key.plu);
@@ -893,7 +930,7 @@ impl SyncEngine {
         Ok(SyncReport {
             scale_id,
             mode,
-            total_catalog_plus: catalog.len(),
+            total_catalog_plus: catalog.plus.len(),
             sent_plus,
             skipped_unchanged,
             failed_plus,
@@ -901,8 +938,7 @@ impl SyncEngine {
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
-            skipped_zero_dept,
-            remapped_zero_dept,
+            excluded_plus: catalog.excluded.len(),
             warnings,
         })
     }
@@ -918,10 +954,38 @@ impl SyncEngine {
         scale_id: Uuid,
         include_rejected: bool,
     ) -> Result<SyncReport, AppError> {
+        let _guard = self.lock_scale(scale_id).await;
+        self.require_reviewed(store_id, scale_id).await?;
+        let moves = self
+            .deliver_moves_locked(store_id, scale_id, include_rejected)
+            .await?;
+        let mut report = self
+            .retry_queue(
+                store_id,
+                scale_id,
+                include_rejected,
+                moves.offline_reason.clone(),
+            )
+            .await?;
+        add_move_results(&mut report, moves);
+        Ok(report)
+    }
+
+    /// Retries the queue, without trying anything if `offline_reason` says the scale is down.
+    async fn retry_queue(
+        &self,
+        store_id: Uuid,
+        scale_id: Uuid,
+        include_rejected: bool,
+        offline_reason: Option<String>,
+    ) -> Result<SyncReport, AppError> {
         let job_repo = self.job_repo();
-        let pending_items = job_repo
+        let moving = self.keys_being_moved(scale_id).await?;
+        let mut pending_items = job_repo
             .list_retryable_items_for_scale(scale_id, include_rejected)
             .await?;
+        pending_items
+            .retain(|i| !parse_plu_key(&i.entity_key).is_some_and(|k| moving.contains(&k)));
 
         if pending_items.is_empty() {
             return Ok(SyncReport {
@@ -935,8 +999,7 @@ impl SyncEngine {
                 job_id: None,
                 aborted_offline: false,
                 failures: Vec::new(),
-                skipped_zero_dept: 0,
-                remapped_zero_dept: 0,
+                excluded_plus: 0,
                 warnings: Vec::new(),
             });
         }
@@ -965,7 +1028,7 @@ impl SyncEngine {
         let mut failed_plus = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
         let mut issues = PersistenceIssues::new(scale_id);
-        let mut scale_unreachable_reason: Option<String> = None;
+        let mut scale_unreachable_reason = offline_reason;
 
         for item in &pending_items {
             if item.entity_type != "plu" {
@@ -1004,6 +1067,30 @@ impl SyncEngine {
 
             match item.action.as_str() {
                 "delete" => {
+                    // The key may belong to another PLU since this delete was queued.
+                    match self.effective_plu_for_scale(store_id, scale_id, key).await {
+                        Ok(None) => {}
+                        Ok(Some(_)) => {
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo.dismiss_item(item.id).await,
+                            );
+                            continue;
+                        }
+                        Err(err) => {
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err.to_string(),
+                                error_kind: SyncErrorKind::Other,
+                                retryable: item.retryable,
+                            });
+                            failed_plus += 1;
+                            continue;
+                        }
+                    }
+
                     let res = match handle.delete_plu(key).await {
                         Ok(()) => Ok(()),
                         Err(err) if is_transient_network_error(&err) => {
@@ -1311,8 +1398,7 @@ impl SyncEngine {
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
-            skipped_zero_dept: 0,
-            remapped_zero_dept: 0,
+            excluded_plus: 0,
             warnings,
         })
     }
@@ -1368,12 +1454,19 @@ impl SyncEngine {
         .await
     }
 
-    async fn delete_checksum(&self, scale_id: Uuid, key: PluKey) -> Result<(), AppError> {
+    pub(crate) async fn delete_checksum(
+        &self,
+        scale_id: Uuid,
+        key: PluKey,
+    ) -> Result<(), AppError> {
         let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
         Ok(repo.delete_plu_checksum(scale_id, key).await?)
     }
 
-    async fn load_checksums(&self, scale_id: Uuid) -> Result<HashMap<PluKey, String>, AppError> {
+    pub(crate) async fn load_checksums(
+        &self,
+        scale_id: Uuid,
+    ) -> Result<HashMap<PluKey, String>, AppError> {
         let repo = ScaleSyncStateRepository::new(self.db.pool().clone());
         Ok(repo.load_plu_checksums(scale_id).await?)
     }
@@ -1393,7 +1486,24 @@ impl SyncEngine {
     }
 }
 
-fn parse_plu_key(entity_key: &str) -> Option<PluKey> {
+/// Counts the work of the department moves in the report of the sync that ran them.
+fn add_move_results(report: &mut SyncReport, moves: MoveDeliveryReport) {
+    report.sent_plus += moves.written_plus;
+    report.deleted_plus += moves.deleted_plus;
+    report.failed_plus += moves.failures.len();
+    report.aborted_offline |= moves.offline_reason.is_some();
+    report.failures.splice(0..0, moves.failures);
+    if moves.remaining > 0 {
+        report.warnings.push(
+            "Hay un movimiento de departamento pendiente; mientras tanto la báscula conserva el \
+             número y el precio anteriores de esos productos"
+                .to_string(),
+        );
+    }
+    report.warnings.extend(moves.warnings);
+}
+
+pub(crate) fn parse_plu_key(entity_key: &str) -> Option<PluKey> {
     let (did_s, plu_s) = entity_key.split_once(':')?;
     let did = did_s.parse::<u32>().ok()?;
     let plu = plu_s.parse::<u64>().ok()?;

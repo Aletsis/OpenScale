@@ -89,6 +89,7 @@ const mockTransport: OpenScaleTransport = {
       label_formats: 0,
     },
     unsupported_categories: [],
+    missing_departments: [],
   }),
   applyScaleImport: async (req) => ({
     scale_id: req.scale_id,

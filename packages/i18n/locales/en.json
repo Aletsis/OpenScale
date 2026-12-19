@@ -204,6 +204,7 @@
       "matchingPlus": "Matching: {{count}}",
       "modifiedPlus": "Modified: {{count}}",
       "extraPlus": "Extra on scale: {{count}}",
+      "movingPlus": "Department move pending: {{count}} keys not compared",
       "missingPlus": "Missing on scale: {{count}}",
       "plusAllMatch": "All PLUs on the scale match the database exactly.",
       "configAllMatch": "All parameters in this section match the expected database configuration.",
@@ -236,6 +237,9 @@
       "newCount": "+{{count}} new",
       "modifiedCount": "~{{count}} modified",
       "deletedCount": "-{{count}} removed",
+      "excludedTitle": "Departments that will not reach these scales because they do not accept their number",
+      "excludedDepartment": "Department {{did}}: {{count}} products",
+      "movingCount": "Department move pending: {{count}} steps",
       "unchangedCount": "({{count}} unchanged)",
       "noReportError": "No sync report received"
     },
@@ -261,6 +265,11 @@
       "applying": "Saving imported data to local database...",
       "conflictsTitle": "Existing records do not match",
       "conflictsDescription": "For each conflicting record, choose whether to keep the current local value or overwrite it with the scale's value.",
+      "missingDepartmentsTitle": "Some products use departments that do not exist",
+      "missingDepartmentsDescription": "Products will be imported with their department number. Choose whether to create the missing departments too.",
+      "createMissingDepartments": "Create the missing departments ({{count}})",
+      "createMissingDepartmentsHint": "Used by products you are about to import: {{dids}}. They get a temporary name you can change in Master tables.",
+      "departmentRenameWarning": "“Use scale” renames this department across the whole catalog, including for your other scales. If the number means a different department on this scale, keep the local one.",
       "summaryNew": "{{count}} new",
       "summaryUnchanged": "{{count}} unchanged",
       "summaryConflicts": "{{count}} conflict(s)",
@@ -317,7 +326,12 @@
         "definition": "Definition",
         "width": "Width",
         "fields": "Fields"
-      }
+      },
+      "skipMoved_one": "Do not import {{count}} product the catalog already has in another department",
+      "skipMoved_other": "Do not import {{count}} products the catalog already has in another department",
+      "skipMovedHint": "The scale has them under the previous number: {{examples}}. If you import them, they will be duplicated.",
+      "movedTitle": "The scale uses previous department numbers",
+      "movedDescription": "Some products changed department in OpenScale."
     }
   },
   "catalog": {
@@ -507,7 +521,8 @@
       "productType": "Type",
       "ean": "EAN",
       "actions": "Actions"
-    }
+    },
+    "compatibilityCheck": "XS/XTi compatibility"
   },
   "syncHistory": {
     "title": "Synchronization & Activity",
@@ -575,7 +590,8 @@
     "exportedXlsx": "Exported {{count}} PLU(s) to Excel.",
     "invalidDidPlu": "Please enter a valid department (≥ 0) and PLU number (> 0).",
     "invalidPrice": "Please enter a valid non-negative price.",
-    "error": "Error: {{message}}"
+    "error": "Error: {{message}}",
+    "mixedFleetDifferences": "You now have XS and XTi scales. Review other catalog differences in Catalog > XS/XTi compatibility."
   },
   "common": {
     "save": "Save",
@@ -3011,5 +3027,113 @@
       "runningNow": "Running automatic backup...",
       "runNowDone": "Automatic backup completed."
     }
+  },
+  "departmentReview": {
+    "title": "Departments on {{name}}",
+    "description": "The scale receives nothing until you answer. If you close now, nothing changes.",
+    "descriptionLater": "If you close without applying, nothing changes.",
+    "reading": "Reading the departments on {{name}}...",
+    "readErrorPending": "The scale could not be read, so it has not been compared with the catalog. Check that it is on and try again. ({{error}})",
+    "readErrorOptional": "The scale could not be read. You can continue, but whether it already uses the number you choose was not checked. ({{error}})",
+    "retryRead": "Read again",
+    "nothing": "There is nothing to resolve on this scale.",
+    "products_one": "{{count}} product",
+    "products_other": "{{count}} products",
+    "question": {
+      "outOfRange": "Department {{department}} does not fit {{families}} scales. What do you want to do?",
+      "differentContent": "Number {{did}} is not the same on both sides: in OpenScale it is {{catalog}} and on the scale it is {{scale}}. What do you want to do?",
+      "unsupportedElsewhere": "The scale has department {{department}}, which does not fit your {{families}} scales. What do you want to do?"
+    },
+    "choice": {
+      "move_catalog": "Move the OpenScale department to another number",
+      "move_scale": "Move the scale's department to another number",
+      "leave_out": "Do not move it",
+      "same": "It is the same department",
+      "overwrite": "Replace the scale's department with the OpenScale one"
+    },
+    "hint": {
+      "move_catalog": "Changes in OpenScale and on every scale, with its products, prices, and keyboards.",
+      "move_scale": "Its products ({{count}}) enter the catalog under the new number, and also change on the scale.",
+      "leave_out": "Its products ({{count}}) will not reach {{families}} scales. You can move it later.",
+      "same": "The names stay as they are. Differences between products are reviewed when you import or sync.",
+      "overwrite": "The products the scale has under that number ({{count}}) are deleted from it, after backing it up."
+    },
+    "newNumber": "New number",
+    "invalidNumber": "Enter a different number, 1 or higher.",
+    "later": "Resolve later",
+    "continue": "Continue",
+    "back": "Back",
+    "apply": "Apply",
+    "finish": "Finish",
+    "planning": "Checking the changes...",
+    "moveTitle_one": "{{from}} moves to number {{to}} with {{count}} product",
+    "moveTitle_other": "{{from}} moves to number {{to}} with {{count}} products",
+    "occupied": "That number is already {{department}} ({{products}}) in OpenScale. Choose how to combine them, or go back to use another number.",
+    "merge": "Merge.",
+    "mergeHint": "The products of both departments are kept.",
+    "replace": "Replace.",
+    "replaceHint": "Every product already under that number is deleted from the catalog.",
+    "collisions_one": "{{count}} product uses the same PLU in both departments",
+    "collisions_other": "{{count}} products use the same PLU in both departments",
+    "keepAll": "Keep all existing",
+    "replaceAll": "Replace all",
+    "incoming": "Incoming",
+    "existing": "Existing",
+    "collisionAction": "What to do with PLU {{plu}}",
+    "choose": "Choose...",
+    "keepExisting": "Keep the existing one",
+    "replaceExisting": "Replace it with the incoming one",
+    "renumber": "Give the incoming one another PLU",
+    "newPlu": "New PLU for {{plu}}",
+    "unreachable": "Number {{did}} does not fit {{families}} scales either: the products will stop reaching them.",
+    "removed_one": "{{count}} product will be deleted from the catalog",
+    "removed_other": "{{count}} products will be deleted from the catalog",
+    "summary": {
+      "leave_out": "{{department}} keeps its number and will not reach {{families}} scales.",
+      "same": "{{department}} is treated as the same department in OpenScale and on {{scale}}.",
+      "move_scale": "{{department}}, from {{scale}}, enters the catalog under number {{target}}.",
+      "overwrite": "{{department}} replaces what {{scale}} has under that number."
+    },
+    "clash": "{{scale}} already has {{department}} under that number. Check this box to delete it from the scale, after backing it up, or go back to choose another number.",
+    "wholeStore": "The number changes for the whole store, in every branch.",
+    "barcodes": "If your labels or point of sale use the department number in the barcode, you will have to update them.",
+    "affectedScales": "Scales that change: {{scales}}.",
+    "keyboards_one": "{{count}} saved keyboard changes and must be sent to its scale again.",
+    "keyboards_other": "{{count}} saved keyboards change and must be sent to their scales again.",
+    "backupNote": "The database is backed up before anything changes.",
+    "scaleBackupNote": "The scale is backed up before anything is deleted. If the backup fails, nothing changes.",
+    "notReady": "Some decisions are missing before this can be applied.",
+    "applying": "Backing up and applying the changes...",
+    "sendingToScales": "Sending the changes to the scales...",
+    "applied": "The changes were applied in OpenScale.",
+    "pendingNote": "Scales with pending steps keep selling with the previous numbers and prices. Those that are off finish when they reconnect.",
+    "delivery": {
+      "sending": "Sending...",
+      "offline": "Not answering. {{count}} steps are left and will finish when it reconnects.",
+      "incomplete": "Some steps were not completed.",
+      "done": "Done: {{written}} products written and {{deleted}} deleted."
+    }
+  },
+  "departmentNotices": {
+    "title": "Departments to resolve",
+    "reviewPending": "Its departments have not been reviewed. It receives nothing until then.",
+    "excluded_one": "{{count}} product of department {{did}} does not reach this scale because it does not accept that number.",
+    "excluded_other": "{{count}} products of department {{did}} do not reach this scale because it does not accept that number.",
+    "moving": "Unfinished department change ({{count}} steps). Meanwhile it sells with the previous numbers and prices.",
+    "review": "Review",
+    "moveExcluded": "Move to another number",
+    "retry": "Retry",
+    "working": "Sending...",
+    "overwrite": "Overwrite on the scale",
+    "overwriteTitle": "Overwrite products on {{name}}?",
+    "overwriteDescription": "The products on the scale that take up the new numbers are replaced with the OpenScale ones. The scale is backed up first; if the backup fails, nothing is replaced."
+  },
+  "movedKeys": {
+    "title": "The file uses previous department numbers",
+    "description_one": "{{count}} product changed department after this file was saved.",
+    "description_other": "{{count}} products changed department after this file was saved.",
+    "useNew": "Use the new numbers",
+    "keep": "Import as is",
+    "keepHint": "If you import the file as is, the products are created again under the previous number."
   }
 }

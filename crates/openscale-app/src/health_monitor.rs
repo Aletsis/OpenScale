@@ -137,49 +137,55 @@ pub async fn check_scale_health(
                 };
                 app.scales
                     .emit_connection_changed(scale_id, conn_state, identity_conflict.clone());
+            }
 
-                // Automatically retry network-failed outbox items when a scale reconnects
-                // (never auto-retries protocol rejections, which stay queued for manual review).
-                if next_status == ScaleStatus::Online {
-                    let should_spawn = in_flight_retries()
-                        .lock()
-                        .map(|mut guard| guard.insert(scale_id))
-                        .unwrap_or(false);
-                    if should_spawn {
-                        let app_clone = app.clone();
-                        tokio::spawn(async move {
-                            match app_clone.retry_scale_pending_sync(scale_id, false).await {
-                                Ok(report)
-                                    if report.sent_plus + report.deleted_plus > 0
-                                        || report.failed_plus > 0 =>
-                                {
-                                    let delivered = report.sent_plus + report.deleted_plus;
-                                    tracing::info!(
-                                        scale_id = %scale_id,
-                                        delivered = delivered,
-                                        failed = report.failed_plus,
-                                        "Auto-retried pending sync items after scale reconnect"
-                                    );
-                                    app_clone.scales.emit_sync_retried(
-                                        scale_id,
-                                        delivered,
-                                        report.failed_plus,
-                                    );
-                                }
-                                Ok(_) => {}
-                                Err(err) => {
-                                    tracing::warn!(
-                                        scale_id = %scale_id,
-                                        error = %err,
-                                        "Auto-retry on reconnect failed"
-                                    );
-                                }
+            // Automatically retry network-failed outbox items when a scale reconnects (never
+            // auto-retries protocol rejections, which stay queued for manual review). Department
+            // moves are also resumed while the scale stays online: the app may have been closed
+            // halfway, or the scale may have been back before anyone noticed it was gone.
+            let resume = next_status == ScaleStatus::Online
+                && !app.sync.review_pending(scale_id).await?
+                && (previous_status != next_status
+                    || app.sync.has_runnable_moves(scale_id).await?);
+            if resume {
+                let should_spawn = in_flight_retries()
+                    .lock()
+                    .map(|mut guard| guard.insert(scale_id))
+                    .unwrap_or(false);
+                if should_spawn {
+                    let app_clone = app.clone();
+                    tokio::spawn(async move {
+                        match app_clone.retry_scale_pending_sync(scale_id, false).await {
+                            Ok(report)
+                                if report.sent_plus + report.deleted_plus > 0
+                                    || report.failed_plus > 0 =>
+                            {
+                                let delivered = report.sent_plus + report.deleted_plus;
+                                tracing::info!(
+                                    scale_id = %scale_id,
+                                    delivered = delivered,
+                                    failed = report.failed_plus,
+                                    "Auto-retried pending sync items after scale reconnect"
+                                );
+                                app_clone.scales.emit_sync_retried(
+                                    scale_id,
+                                    delivered,
+                                    report.failed_plus,
+                                );
                             }
-                            if let Ok(mut guard) = in_flight_retries().lock() {
-                                guard.remove(&scale_id);
+                            Ok(_) => {}
+                            Err(err) => {
+                                tracing::warn!(
+                                    scale_id = %scale_id,
+                                    error = %err,
+                                    "Auto-retry on reconnect failed"
+                                );
                             }
-                        });
-                    }
+                        }
+                        if let Ok(mut guard) = in_flight_retries().lock() {
+                            guard.remove(&scale_id);
+                        }
+                    });
                 }
             }
 

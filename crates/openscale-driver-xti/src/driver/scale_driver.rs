@@ -325,11 +325,21 @@ impl ScaleDriver for XtiDriver {
 
     async fn list_departments(&mut self) -> Result<Vec<Department>, DriverError> {
         let batch = self.send_instruction("DEPT", "READ", &[]).await?;
-        batch
+        // One malformed record must not hide the rest of the table.
+        let departments: Vec<Department> = batch
             .records
             .iter()
-            .map(|r| dept_from_xti_record(r, self.config.store_id))
-            .collect()
+            .filter_map(|r| dept_from_xti_record(r, self.config.store_id).ok())
+            .collect();
+        let skipped = batch.records.len() - departments.len();
+        if skipped > 0 {
+            tracing::warn!(
+                host = %self.config.host,
+                skipped,
+                "Skipped XTi DEPT records without a valid DID"
+            );
+        }
+        Ok(departments)
     }
 
     async fn read_tare(&mut self, cid: u16) -> Result<Option<Tare>, DriverError> {

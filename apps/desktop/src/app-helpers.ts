@@ -82,3 +82,19 @@ export function saveSyncHistory(entries: SyncHistoryEntry[]) {
     // Ignore storage quota errors
   }
 }
+
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Number the old "send department 0 as N" sync option used, if the user had turned it on. */
+export function legacyZeroTarget(): number | null {
+  try {
+    const raw = window.localStorage.getItem("openscale.sync.zeroDept.v1");
+    const saved = raw ? (JSON.parse(raw) as { mode?: unknown; targetDid?: unknown } | null) : null;
+    const did = saved?.mode === "remap" ? saved.targetDid : null;
+    return typeof did === "number" && Number.isInteger(did) && did >= 1 ? did : null;
+  } catch {
+    return null;
+  }
+}

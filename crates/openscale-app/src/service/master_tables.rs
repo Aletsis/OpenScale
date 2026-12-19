@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::{BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp};
 use crate::error::AppError;
+use crate::move_delivery::accepts_did;
 
 impl OpenScaleApp {
     pub async fn list_departments(&self) -> Result<Vec<Department>, AppError> {
@@ -446,8 +447,44 @@ impl OpenScaleApp {
         Ok(saved)
     }
 
+    /// Departments the user chose to leave out of a scale family.
+    pub async fn list_department_exclusions(&self) -> Result<Vec<(ScaleFamily, u32)>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        Ok(self
+            .master_tables_repo()
+            .list_department_exclusions(self.store_id)
+            .await?)
+    }
+
+    /// Remembers, or forgets, that a department stays out of a family that cannot hold its number.
+    pub async fn set_department_exclusion(
+        &self,
+        family: ScaleFamily,
+        did: u32,
+        excluded: bool,
+    ) -> Result<(), AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
+        if excluded && accepts_did(family, did) {
+            return Err(AppError::Validation(format!(
+                "El departamento {did} sí cabe en esas básculas; no hace falta dejarlo fuera"
+            )));
+        }
+        self.master_tables_repo()
+            .set_department_exclusion(self.store_id, family, did, excluded)
+            .await?;
+        self.record_audit(
+            "department_exclusion",
+            "department",
+            Some(did.to_string()),
+            Some(json!({ "family": family, "excluded": excluded })),
+        )
+        .await;
+        Ok(())
+    }
+
     /// Pushes all active local master tables to a target scale.
     ///
+    /// Skips departments the scale's family does not accept.
     /// Filters barcode formats by the target scale's family when known, preserves each
     /// stored text's `category_id` (`STTID`), and logs any item-level write failures.
     /// The returned count includes successful writes only.
@@ -468,6 +505,9 @@ impl OpenScaleApp {
 
         for dept in self.list_departments().await? {
             let did = dept.did;
+            if scale_family.is_some_and(|family| !accepts_did(family, did)) {
+                continue;
+            }
             match handle.upsert_department(dept).await {
                 Ok(()) => sent += 1,
                 Err(err) => {

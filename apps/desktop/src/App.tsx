@@ -5,7 +5,7 @@ import {
   type DepartmentTemplateScope,
   type DiscoveredScale,
   type DiscoveredScaleMatch,
-  type MigrationDirection,
+  type MovedKey,
   type Plu,
   type PluKey,
   ReleaseCheckError,
@@ -13,6 +13,7 @@ import {
   type ScaleImportResult,
   type SyncMode,
   applyBulkPriceAdjustment,
+  applyMovedKeys,
   buildPluDepartmentOptions,
   checkLatestGitHubRelease,
   configSourceBadgeVariant,
@@ -76,6 +77,7 @@ import {
   SIDEBAR_COLLAPSED_STORAGE_KEY,
   type SyncHistoryEntry,
   type Tab,
+  errorText,
   isScaleRegistered,
   loadSyncHistory,
   saveSyncHistory,
@@ -89,9 +91,12 @@ import { BranchesDialog } from "./components/BranchesDialog.js";
 import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
 import { CatalogMigrationDialog } from "./components/CatalogMigrationDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
+import { DepartmentNotices } from "./components/DepartmentNotices.js";
+import { DepartmentReviewDialog } from "./components/DepartmentReviewDialog.js";
 import { InitialFleetModeDialog } from "./components/InitialFleetModeDialog.js";
 import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
+import { MovedKeysDialog } from "./components/MovedKeysDialog.js";
 import { OperatorsView } from "./components/OperatorsView.js";
 import { PluFormDialog } from "./components/PluFormDialog.js";
 import { PriceChangeView } from "./components/PriceChangeView.js";
@@ -103,6 +108,9 @@ import { ScaleIndividualConfigDialog } from "./components/ScaleIndividualConfigD
 import { ScaleSettingsView } from "./components/ScaleSettingsView.js";
 import { ServiceConsoleView } from "./components/ServiceConsoleView.js";
 import { SyncHistoryView } from "./components/SyncHistoryView.js";
+
+/** How often the notices are refreshed while a scale finishes moving departments. */
+const MOVING_REFRESH_MS = 15_000;
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -139,6 +147,13 @@ export function App() {
   const [syncHistory, setSyncHistory] = useState<SyncHistoryEntry[]>(() => loadSyncHistory());
   const [importDialogScale, setImportDialogScale] = useState<Scale | null>(null);
   const [importDialogFromSave, setImportDialogFromSave] = useState(false);
+  const [reviewing, setReviewing] = useState<{ scaleId: string; thenImport: boolean } | null>(null);
+  const promptedExclusions = useRef(new Set<string>());
+  const [oldNumbersFile, setOldNumbersFile] = useState<{
+    name: string;
+    plus: Plu[];
+    moved: MovedKey[];
+  } | null>(null);
   const [pendingDeleteScale, setPendingDeleteScale] = useState<Scale | null>(null);
   const [isDeletingScale, setIsDeletingScale] = useState(false);
   const [showBranchesDialog, setShowBranchesDialog] = useState(false);
@@ -184,7 +199,6 @@ export function App() {
 
   const [isSavingInitialFleetMode, setIsSavingInitialFleetMode] = useState(false);
   const [showMigrationDialog, setShowMigrationDialog] = useState(false);
-  const [migrationDirection, setMigrationDirection] = useState<MigrationDirection>("mixed_audit");
   const prevFleetModeRef = useRef<CatalogFleetMode | null>(null);
 
   const branchesQuery = useQuery({
@@ -239,10 +253,50 @@ export function App() {
     const prev = prevFleetModeRef.current;
     prevFleetModeRef.current = currentMode;
     if (prev && prev !== "mixed" && currentMode === "mixed" && (plusQuery.data?.length ?? 0) > 0) {
-      setMigrationDirection(prev === "xs_only" ? "xs_to_mixed" : "xti_to_mixed");
-      setShowMigrationDialog(true);
+      toast({ variant: "info", message: t("notifications.mixedFleetDifferences") });
     }
-  }, [fleetModeQuery.data?.mode, plusQuery.data?.length]);
+  }, [fleetModeQuery.data?.mode, plusQuery.data?.length, t, toast]);
+
+  // Anything that changes the catalog or the fleet can leave a department out of a scale.
+  const departmentNoticesQuery = useQuery({
+    queryKey: ["department_notices", fleetFingerprint, plusQuery.dataUpdatedAt],
+    enabled: Boolean(transport.listDepartmentNotices),
+    placeholderData: (previous) => previous,
+    refetchInterval: (query) =>
+      query.state.data?.some((n) => n.moving) ? MOVING_REFRESH_MS : false,
+    queryFn: () =>
+      transport.listDepartmentNotices ? transport.listDepartmentNotices() : Promise.resolve([]),
+  });
+
+  // Asks once per session about departments that do not fit a family and nobody decided about.
+  const isReviewBlocked =
+    reviewing !== null ||
+    importDialogScale !== null ||
+    showAddScaleDialog ||
+    showForm ||
+    showMigrationDialog ||
+    editingScale !== null ||
+    oldNumbersFile !== null ||
+    departmentNoticesQuery.isFetching;
+  useEffect(() => {
+    if (isReviewBlocked) {
+      return;
+    }
+    for (const notice of departmentNoticesQuery.data ?? []) {
+      const family = scalesQuery.data?.find((s) => s.id === notice.scale_id)?.family;
+      const fresh = notice.excluded
+        .filter((e) => !e.acknowledged)
+        .map((e) => `${family}:${e.did}`)
+        .filter((id) => !promptedExclusions.current.has(id));
+      if (family && !notice.review_pending && fresh.length > 0) {
+        for (const id of fresh) {
+          promptedExclusions.current.add(id);
+        }
+        setReviewing({ scaleId: notice.scale_id, thenImport: false });
+        return;
+      }
+    }
+  }, [isReviewBlocked, departmentNoticesQuery.data, scalesQuery.data]);
 
   const pendingSyncQuery = useQuery({
     queryKey: ["pending_sync_items"],
@@ -357,6 +411,7 @@ export function App() {
     }
   }, [generalSettingsQuery.data]);
   const scales = scalesQuery.data ?? [];
+  const reviewedScale = scales.find((s) => s.id === reviewing?.scaleId) ?? null;
   const allPlus = plusQuery.data ?? [];
   const pendingSyncItems = pendingSyncQuery.data ?? [];
 
@@ -875,7 +930,11 @@ export function App() {
         message: t("notifications.scaleSaved", { name: saved.name, ip: saved.ip_address }),
       });
       setImportDialogFromSave(true);
-      setImportDialogScale(saved);
+      if (transport.reviewScaleDepartments) {
+        setReviewing({ scaleId: saved.id, thenImport: true });
+      } else {
+        setImportDialogScale(saved);
+      }
     } catch (err) {
       toast({
         variant: "error",
@@ -973,9 +1032,18 @@ export function App() {
   };
 
   const handleUpdateScale = async (updated: Scale) => {
+    const previous = scales.find((s) => s.id === updated.id);
     try {
       await transport.upsertScale(updated);
       await queryClient.invalidateQueries({ queryKey: ["scales"] });
+      void queryClient.invalidateQueries({ queryKey: ["department_notices"] });
+      if (
+        transport.reviewScaleDepartments &&
+        (previous?.family !== updated.family ||
+          previous.ip_address.trim() !== updated.ip_address.trim())
+      ) {
+        setReviewing({ scaleId: updated.id, thenImport: false });
+      }
       toast({
         variant: "success",
         message: t("notifications.scaleUpdated", { name: updated.name, ip: updated.ip_address }),
@@ -1222,6 +1290,21 @@ export function App() {
         ? parsePlusFromXlsxBuffer(await file.arrayBuffer(), DEFAULT_STORE_ID)
         : parsePlusFromCsv(await file.text(), DEFAULT_STORE_ID);
 
+      const moved = transport.findMovedKeys
+        ? await transport.findMovedKeys(parsed.map((p) => p.key))
+        : [];
+      if (moved.length > 0) {
+        setOldNumbersFile({ name: file.name, plus: parsed, moved });
+        return;
+      }
+      await importPlus(parsed, file.name);
+    } catch (err) {
+      toast({ variant: "error", message: t("notifications.error", { message: errorText(err) }) });
+    }
+  };
+
+  const importPlus = async (parsed: Plu[], filename: string) => {
+    try {
       const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
       const validation = validateImportedPlusForFleetMode(parsed, activeFleetMode);
       if (validation.blockingErrors.length > 0) {
@@ -1250,7 +1333,7 @@ export function App() {
           variant: "success",
           message: t("notifications.importedFromFile", {
             count: parsed.length,
-            filename: file.name,
+            filename,
           }),
         });
       }
@@ -1537,7 +1620,14 @@ export function App() {
               variant="outline"
               onClick={() => {
                 setImportDialogFromSave(false);
-                setImportDialogScale(row.original);
+                const pending = departmentNoticesQuery.data?.some(
+                  (n) => n.scale_id === scaleId && n.review_pending,
+                );
+                if (pending) {
+                  setReviewing({ scaleId, thenImport: true });
+                } else {
+                  setImportDialogScale(row.original);
+                }
               }}
             >
               <Download className="h-3.5 w-3.5" />
@@ -2221,6 +2311,18 @@ export function App() {
                 </section>
               )}
 
+              <DepartmentNotices
+                notices={departmentNoticesQuery.data ?? []}
+                scales={scales}
+                onReview={(scale) => setReviewing({ scaleId: scale.id, thenImport: false })}
+                onChanged={() =>
+                  void queryClient.invalidateQueries({ queryKey: ["department_notices"] })
+                }
+                onError={(message) =>
+                  toast({ variant: "error", message: t("notifications.error", { message }) })
+                }
+              />
+
               {unregisteredDiscovered.length > 0 && (
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -2353,12 +2455,11 @@ export function App() {
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setMigrationDirection("mixed_audit");
                       setShowMigrationDialog(true);
                     }}
                     disabled={allPlus.length === 0}
                   >
-                    Asistente XS/XTi
+                    {t("catalog.compatibilityCheck")}
                   </Button>
                   <Button
                     size="sm"
@@ -2653,7 +2754,6 @@ export function App() {
 
       <CatalogMigrationDialog
         open={showMigrationDialog}
-        initialDirection={migrationDirection}
         onClose={() => setShowMigrationDialog(false)}
         onCompleted={() => {
           void queryClient.invalidateQueries({ queryKey: ["plus"] });
@@ -2758,6 +2858,37 @@ export function App() {
         closeLabel={t("common.close")}
         isPending={isDeletingScale}
       />
+      {reviewedScale && (
+        <DepartmentReviewDialog
+          key={reviewedScale.id}
+          scale={reviewedScale}
+          scales={scales}
+          onClose={() => {
+            setReviewing(null);
+            void queryClient.invalidateQueries({ queryKey: ["department_notices"] });
+          }}
+          onCompleted={(scale, unfinished) => {
+            const thenImport = reviewing?.thenImport && !unfinished;
+            setReviewing(null);
+            void queryClient.invalidateQueries({ queryKey: ["department_notices"] });
+            if (thenImport) {
+              setImportDialogScale(scale);
+            }
+          }}
+          onChanged={() => void queryClient.invalidateQueries()}
+        />
+      )}
+      {oldNumbersFile && (
+        <MovedKeysDialog
+          moved={oldNumbersFile.moved}
+          onCancel={() => setOldNumbersFile(null)}
+          onContinue={(useNewNumbers) => {
+            const { name, plus, moved } = oldNumbersFile;
+            setOldNumbersFile(null);
+            void importPlus(useNewNumbers ? applyMovedKeys(plus, moved) : plus, name);
+          }}
+        />
+      )}
       <ScaleImportDialog
         open={importDialogScale !== null}
         scale={importDialogScale}

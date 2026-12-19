@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
-use openscale_domain::{BranchPluPrice, Permission, Plu, PluKey, ScaleFamily};
+use openscale_domain::{BranchPluPrice, Permission, Plu, PluKey};
+use openscale_storage::StorageError;
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
 use serde_json::json;
 use tokio::task::JoinSet;
@@ -227,12 +228,42 @@ impl OpenScaleApp {
                 join_set.spawn(async move {
                     let job_repo = app.sync_job_repo();
                     let mut issues = PersistenceIssues::new(scale_id);
+                    if app.sync.review_pending(scale_id).await.unwrap_or(true) {
+                        return (
+                            idx,
+                            PriceChangeScaleResult {
+                                scale_id,
+                                updated: 0,
+                                failed: 0,
+                                error: None,
+                                aborted_offline: false,
+                                failures: Vec::new(),
+                                warnings: vec![
+                                    "Los precios no se enviaron: falta revisar los departamentos de esta báscula"
+                                        .to_string(),
+                                ],
+                            },
+                        );
+                    }
+                    let mut warnings: Vec<String> = Vec::new();
                     let effective_map: HashMap<PluKey, Plu> = match app
                         .sync
-                        .effective_catalog_for_scale(app.store_id, scale_id)
+                        .scale_catalog(app.store_id, scale_id)
                         .await
                     {
-                        Ok(plus) => plus.into_iter().map(|p| (p.key, p)).collect(),
+                        Ok(catalog) => {
+                            for dept in &catalog.excluded_departments {
+                                if !dept.acknowledged
+                                    && records.iter().any(|p| p.key.did == dept.did)
+                                {
+                                    warnings.push(format!(
+                                        "El departamento {} no cabe en esta báscula: sus precios no se enviaron",
+                                        dept.did
+                                    ));
+                                }
+                            }
+                            catalog.plus.into_iter().map(|p| (p.key, p)).collect()
+                        }
                         Err(err) => {
                             tracing::error!(%scale_id, error = %err, "could not resolve the scale catalog; prices not sent");
                             return (
@@ -292,7 +323,6 @@ impl OpenScaleApp {
                                 });
                             }
                             let failed = failures.len();
-                            let mut warnings = Vec::new();
                             issues.report_into(&mut warnings);
                             return (
                                 idx,
@@ -313,25 +343,34 @@ impl OpenScaleApp {
                     let mut failed = 0usize;
                     let mut last_err = None;
                     let mut failures = Vec::new();
-                    let mut warnings = Vec::new();
                     let mut scale_unreachable_reason: Option<String> = None;
-                    let is_xti = app
-                        .scale_repo()
-                        .get_by_id(app.store_id, scale_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
+                    let moving = match app.sync.keys_being_moved(scale_id).await {
+                        Ok(keys) => keys,
+                        Err(err) => {
+                            tracing::error!(%scale_id, error = %err, "could not read pending department moves; prices not sent");
+                            return (
+                                idx,
+                                PriceChangeScaleResult {
+                                    scale_id,
+                                    updated: 0,
+                                    failed: records.len(),
+                                    error: Some(err.to_string()),
+                                    aborted_offline: false,
+                                    failures: Vec::new(),
+                                    warnings: Vec::new(),
+                                },
+                            );
+                        }
+                    };
+                    let mut waiting = 0usize;
 
                     for plu in records.iter() {
                         let Some(eff_plu) = effective_map.get(&plu.key) else {
                             continue;
                         };
-                        if is_xti && eff_plu.key.did == 0 {
-                            warnings.push(format!(
-                                "Cambio de precio omitido para PLU 0:{} ({}) en XTi: DID=0 no soportado (requiere DID >= 1)",
-                                eff_plu.key.plu, eff_plu.description
-                            ));
+                        // The move sends the PLU with its current price when it resumes.
+                        if moving.contains(&eff_plu.key) {
+                            waiting += 1;
                             continue;
                         }
                         let entity_key = format!("{}:{}", eff_plu.key.did, eff_plu.key.plu);
@@ -455,6 +494,11 @@ impl OpenScaleApp {
                         }
                     }
 
+                    if waiting > 0 {
+                        warnings.push(format!(
+                            "{waiting} cambio(s) de precio esperan a que termine el movimiento de departamento en esta báscula"
+                        ));
+                    }
                     issues.report_into(&mut warnings);
                     (
                         idx,
@@ -534,6 +578,18 @@ impl OpenScaleApp {
         app_version: &str,
     ) -> Result<crate::migration_engine::CatalogMigrationApplyResult, AppError> {
         self.authorize(Permission::EditPlu)?;
+        if !req.key_remaps.is_empty() {
+            let mut conn = self.db.pool().acquire().await.map_err(StorageError::from)?;
+            let busy =
+                crate::move_delivery::scales_with_unfinished_moves(&mut conn, self.store_id, None)
+                    .await?;
+            if !busy.is_empty() {
+                return Err(AppError::Validation(format!(
+                    "Hay un movimiento de departamento pendiente en: {}",
+                    busy.join(", ")
+                )));
+            }
+        }
         let res = crate::migration_engine::apply_catalog_migration(
             self,
             &self.db,
@@ -552,6 +608,44 @@ impl OpenScaleApp {
                 "remapped_keys": res.remapped_keys,
                 "created_tares": res.created_tares,
                 "updated_plus": res.updated_plus,
+                "updated_keyboards": res.updated_keyboards,
+            })),
+        )
+        .await;
+        Ok(res)
+    }
+
+    /// Previews renumbering whole departments, without writing anything.
+    pub async fn plan_department_moves(
+        &self,
+        moves: &[crate::department_moves::DepartmentMove],
+    ) -> Result<crate::department_moves::DepartmentMovePlan, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        crate::department_moves::plan_department_moves(&self.db, self.store_id, moves).await
+    }
+
+    /// Applies department moves the user reviewed with [`Self::plan_department_moves`].
+    pub async fn apply_department_moves(
+        &self,
+        req: crate::department_moves::DepartmentMoveApplyRequest,
+        backups_dir: Option<&std::path::Path>,
+        app_version: &str,
+    ) -> Result<crate::department_moves::DepartmentMoveResult, AppError> {
+        self.authorize(Permission::EditPlu)?;
+        self.authorize(Permission::ManageMasterTables)?;
+        let res =
+            crate::department_moves::apply_department_moves(self, &req, backups_dir, app_version)
+                .await?;
+        let moves: Vec<_> = req.moves.iter().map(|m| [m.from_did, m.to_did]).collect();
+        self.record_audit(
+            "department_moves",
+            "department",
+            None,
+            Some(json!({
+                "moves": moves,
+                "backup_id": res.backup_id,
+                "moved_plus": res.moved_plus,
+                "removed_plus": res.removed_plus,
                 "updated_keyboards": res.updated_keyboards,
             })),
         )

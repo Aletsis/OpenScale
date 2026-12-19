@@ -14,11 +14,11 @@ use openscale_domain::{PluKey, ProductType, ScaleFamily, SyncMetadata, Tare};
 use openscale_storage::repos::{MasterTablesRepository, PluRepository};
 use openscale_storage::{Database, StorageError};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use uuid::Uuid;
 
 use crate::backup_engine::{BackupTrigger, DatabaseBackupSelection};
 use crate::error::AppError;
+use crate::key_remap::{KeyboardRemap, remap_plu_keys, rewrite_keyboards};
 use crate::service::OpenScaleApp;
 
 /// Direction of a catalog coexistence migration.
@@ -117,7 +117,8 @@ pub struct CatalogMigrationApplyResult {
     pub remapped_keys: usize,
     pub updated_branch_plus: usize,
     pub updated_branch_prices: usize,
-    pub updated_sync_checksums: usize,
+    /// Copies under an old key that scales still hold until a sync with deletes removes them.
+    pub stale_scale_copies: usize,
     pub updated_keyboards: usize,
     pub created_tares: usize,
     pub updated_plus: usize,
@@ -138,7 +139,8 @@ pub async fn diagnose_catalog_migration(
     let barcodes = master_repo.list_barcode_formats(store_id).await?;
     let labels = master_repo.list_label_formats(store_id).await?;
 
-    let existing_keys: HashSet<PluKey> = plus.iter().map(|p| p.key).collect();
+    // Suggested keys are added too, so two PLUs are never offered the same destination.
+    let mut taken_keys: HashSet<PluKey> = plus.iter().map(|p| p.key).collect();
     let tare_by_cid: HashMap<u16, u32> = tares.iter().map(|t| (t.cid, t.weight_grams)).collect();
     let tare_by_weight: HashMap<u32, u16> = tares
         .iter()
@@ -192,7 +194,7 @@ pub async fn diagnose_catalog_migration(
         if check_xti_target {
             if plu.key.did == 0 {
                 let suggested =
-                    suggest_free_key(&existing_keys, 1, plu.key.plu.min(9_999_999_999_999));
+                    suggest_free_key(&mut taken_keys, 1, plu.key.plu.min(9_999_999_999_999));
                 issues.push(MigrationIssue {
                     severity: MigrationSeverity::Blocking,
                     category: "did_zero".to_string(),
@@ -258,7 +260,7 @@ pub async fn diagnose_catalog_migration(
         if check_xs_target {
             if plu.key.did > 99 {
                 let suggested =
-                    suggest_free_key(&existing_keys, 1, plu.key.plu.min(9_999_999_999_999));
+                    suggest_free_key(&mut taken_keys, 1, plu.key.plu.min(9_999_999_999_999));
                 issues.push(MigrationIssue {
                     severity: MigrationSeverity::Blocking,
                     category: "did_gt_99".to_string(),
@@ -274,7 +276,7 @@ pub async fn diagnose_catalog_migration(
             }
             if plu.key.plu > 9_999_999_999_999 {
                 let target_did = plu.key.did.clamp(1, 99);
-                let suggested = suggest_free_key(&existing_keys, target_did, 1);
+                let suggested = suggest_free_key(&mut taken_keys, target_did, 1);
                 issues.push(MigrationIssue {
                     severity: MigrationSeverity::Blocking,
                     category: "plu_14_digits".to_string(),
@@ -438,11 +440,11 @@ pub async fn diagnose_catalog_migration(
     })
 }
 
-fn suggest_free_key(existing: &HashSet<PluKey>, preferred_did: u32, preferred_plu: u64) -> PluKey {
+fn suggest_free_key(taken: &mut HashSet<PluKey>, preferred_did: u32, preferred_plu: u64) -> PluKey {
     let did = preferred_did.clamp(1, 99);
     let mut plu = preferred_plu.clamp(1, 9_999_999_999_999);
     while let Ok(candidate) = PluKey::new(did, plu) {
-        if !existing.contains(&candidate) {
+        if taken.insert(candidate) {
             return candidate;
         }
         plu = plu.saturating_add(1);
@@ -473,6 +475,12 @@ pub async fn apply_catalog_migration(
     for remap in &req.key_remaps {
         if remap.from == remap.to {
             continue;
+        }
+        if !existing_keys.contains(&remap.from) {
+            return Err(AppError::Validation(format!(
+                "La llave origen {}:{} ya no existe en el catálogo; vuelve a revisar los cambios",
+                remap.from.did, remap.from.plu
+            )));
         }
         if !from_set.insert(remap.from) {
             return Err(AppError::Validation(format!(
@@ -530,7 +538,7 @@ pub async fn apply_catalog_migration(
         remapped_keys,
         updated_branch_plus,
         updated_branch_prices,
-        updated_sync_checksums,
+        stale_scale_copies,
         updated_keyboards,
     ) = apply_migration_sql_tx(
         db,
@@ -610,7 +618,7 @@ pub async fn apply_catalog_migration(
         remapped_keys,
         updated_branch_plus,
         updated_branch_prices,
-        updated_sync_checksums,
+        stale_scale_copies,
         updated_keyboards,
         created_tares,
         updated_plus,
@@ -674,144 +682,22 @@ async fn apply_migration_sql_tx(
     let mut remapped_keys = 0usize;
     let mut updated_branch_plus = 0usize;
     let mut updated_branch_prices = 0usize;
-    let mut updated_sync_checksums = 0usize;
+    let mut stale_scale_copies = 0usize;
     let mut updated_keyboards = 0usize;
 
     if !effective_remaps.is_empty() {
         let store_str = store_id.to_string();
-        for remap in effective_remaps {
-            let from_did = i64::from(remap.from.did);
-            let from_plu = remap.from.plu as i64;
-            let to_did = i64::from(remap.to.did);
-            let to_plu = remap.to.plu as i64;
+        let counts = remap_plu_keys(&mut tx, &store_str, now_str, effective_remaps).await?;
+        remapped_keys = counts.catalog;
+        updated_branch_plus = counts.branch_plus;
+        updated_branch_prices = counts.branch_prices;
+        stale_scale_copies = counts.stale_scale_copies;
 
-            sqlx::query(
-                "DELETE FROM plus WHERE store_id = ? AND did = ? AND plu_number = ? AND deleted_at IS NOT NULL",
-            )
-            .bind(&store_str)
-            .bind(to_did)
-            .bind(to_plu)
-            .execute(&mut *tx)
-            .await?;
-
-            let res = sqlx::query(
-                r#"
-                UPDATE plus
-                SET did = ?, plu_number = ?, sync_version = sync_version + 1, updated_at = ?
-                WHERE store_id = ? AND did = ? AND plu_number = ? AND deleted_at IS NULL
-                "#,
-            )
-            .bind(to_did)
-            .bind(to_plu)
-            .bind(now_str)
-            .bind(&store_str)
-            .bind(from_did)
-            .bind(from_plu)
-            .execute(&mut *tx)
-            .await?;
-            remapped_keys += res.rows_affected() as usize;
-
-            let bp_res = sqlx::query(
-                "UPDATE OR IGNORE branch_plus SET did = ?, plu_number = ? WHERE did = ? AND plu_number = ?",
-            )
-            .bind(to_did)
-            .bind(to_plu)
-            .bind(from_did)
-            .bind(from_plu)
-            .execute(&mut *tx)
-            .await?;
-            updated_branch_plus += bp_res.rows_affected() as usize;
-            sqlx::query("DELETE FROM branch_plus WHERE did = ? AND plu_number = ?")
-                .bind(from_did)
-                .bind(from_plu)
-                .execute(&mut *tx)
-                .await?;
-
-            let price_res = sqlx::query(
-                "UPDATE OR IGNORE branch_plu_prices SET did = ?, plu_number = ?, updated_at = ? WHERE did = ? AND plu_number = ?",
-            )
-            .bind(to_did)
-            .bind(to_plu)
-            .bind(now_str)
-            .bind(from_did)
-            .bind(from_plu)
-            .execute(&mut *tx)
-            .await?;
-            updated_branch_prices += price_res.rows_affected() as usize;
-            sqlx::query("DELETE FROM branch_plu_prices WHERE did = ? AND plu_number = ?")
-                .bind(from_did)
-                .bind(from_plu)
-                .execute(&mut *tx)
-                .await?;
-
-            let chk_res = sqlx::query(
-                "UPDATE OR IGNORE scale_plu_checksums SET did = ?, plu_number = ?, delta_hash = '' WHERE did = ? AND plu_number = ?",
-            )
-            .bind(to_did)
-            .bind(to_plu)
-            .bind(from_did)
-            .bind(from_plu)
-            .execute(&mut *tx)
-            .await?;
-            updated_sync_checksums += chk_res.rows_affected() as usize;
-            sqlx::query("DELETE FROM scale_plu_checksums WHERE did = ? AND plu_number = ?")
-                .bind(from_did)
-                .bind(from_plu)
-                .execute(&mut *tx)
-                .await?;
-        }
-
-        let remap_lookup: HashMap<PluKey, PluKey> =
-            effective_remaps.iter().map(|r| (r.from, r.to)).collect();
-        let kb_rows = sqlx::query(
-            "SELECT id, definition_json, raw_xml FROM keyboard_designs WHERE store_id = ? AND deleted_at IS NULL",
-        )
-        .bind(&store_str)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        for row in kb_rows {
-            let kb_id: String = row.try_get("id")?;
-            let def_json: String = row.try_get("definition_json")?;
-            let raw_xml: Option<String> = row.try_get("raw_xml")?;
-
-            let mut changed = false;
-            let mut next_def_json = def_json.clone();
-            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&def_json)
-                && rewrite_keyboard_json_plu_keys(&mut val, &remap_lookup)
-                && let Ok(serialized) = serde_json::to_string(&val)
-            {
-                next_def_json = serialized;
-                changed = true;
-            }
-
-            let mut next_xml = raw_xml.clone();
-            if let Some(ref xml) = raw_xml {
-                let mut updated_xml = xml.clone();
-                for (from, to) in &remap_lookup {
-                    let needle_a = format!("did=\"{}\" plu=\"{}\"", from.did, from.plu);
-                    let repl_a = format!("did=\"{}\" plu=\"{}\"", to.did, to.plu);
-                    if updated_xml.contains(&needle_a) {
-                        updated_xml = updated_xml.replace(&needle_a, &repl_a);
-                        changed = true;
-                    }
-                }
-                next_xml = Some(updated_xml);
-            }
-
-            if changed {
-                sqlx::query(
-                    "UPDATE keyboard_designs SET definition_json = ?, raw_xml = ?, sync_version = sync_version + 1, updated_at = ? WHERE id = ?",
-                )
-                .bind(&next_def_json)
-                .bind(&next_xml)
-                .bind(now_str)
-                .bind(&kb_id)
-                .execute(&mut *tx)
-                .await?;
-                updated_keyboards += 1;
-            }
-        }
+        let keys = KeyboardRemap {
+            plus: effective_remaps.iter().map(|r| (r.from, r.to)).collect(),
+            departments: HashMap::new(),
+        };
+        updated_keyboards = rewrite_keyboards(&mut tx, &store_str, now_str, &keys).await?;
     }
 
     tx.commit().await?;
@@ -821,62 +707,9 @@ async fn apply_migration_sql_tx(
         remapped_keys,
         updated_branch_plus,
         updated_branch_prices,
-        updated_sync_checksums,
+        stale_scale_copies,
         updated_keyboards,
     ))
-}
-
-fn rewrite_keyboard_json_plu_keys(
-    value: &mut serde_json::Value,
-    remap_lookup: &HashMap<PluKey, PluKey>,
-) -> bool {
-    let mut changed = false;
-    match value {
-        serde_json::Value::Object(map) => {
-            // Check direct (did, plu) or (departmentId/pluNumber) object shapes used in keyboard keys.
-            let did_opt = map
-                .get("did")
-                .or_else(|| map.get("departmentId"))
-                .and_then(|v| v.as_u64())
-                .map(|v| v as u32);
-            let plu_opt = map
-                .get("plu")
-                .or_else(|| map.get("pluNumber"))
-                .and_then(|v| v.as_u64());
-            if let (Some(did), Some(plu)) = (did_opt, plu_opt)
-                && let Ok(key) = PluKey::new(did, plu)
-                && let Some(&target) = remap_lookup.get(&key)
-            {
-                if map.contains_key("did") {
-                    map.insert("did".to_string(), serde_json::json!(target.did));
-                }
-                if map.contains_key("departmentId") {
-                    map.insert("departmentId".to_string(), serde_json::json!(target.did));
-                }
-                if map.contains_key("plu") {
-                    map.insert("plu".to_string(), serde_json::json!(target.plu));
-                }
-                if map.contains_key("pluNumber") {
-                    map.insert("pluNumber".to_string(), serde_json::json!(target.plu));
-                }
-                changed = true;
-            }
-            for child in map.values_mut() {
-                if rewrite_keyboard_json_plu_keys(child, remap_lookup) {
-                    changed = true;
-                }
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            for child in arr {
-                if rewrite_keyboard_json_plu_keys(child, remap_lookup) {
-                    changed = true;
-                }
-            }
-        }
-        _ => {}
-    }
-    changed
 }
 
 #[cfg(test)]
@@ -888,6 +721,183 @@ mod tests {
     use openscale_storage::repos::{BranchRepository, KeyboardDesignRepository};
 
     use super::*;
+
+    fn key(did: u32, plu: u64) -> PluKey {
+        PluKey::new(did, plu).unwrap()
+    }
+
+    fn test_plu(store_id: Uuid, at: PluKey, description: &str) -> Plu {
+        Plu {
+            id: new_id(),
+            key: at,
+            description: description.to_string(),
+            button_text: None,
+            price_1: MoneyCents(1000),
+            price_2: MoneyCents(0),
+            price_3: MoneyCents(0),
+            product_type: ProductType::ByWeight,
+            ean: None,
+            sku: None,
+            group_id: 0,
+            barcode_format_id: 1,
+            label_format_id: 1,
+            tare_id: None,
+            tare_grams: None,
+            date_offset_1: 0,
+            date_print_control_1: 0,
+            date_offset_2: 0,
+            date_print_control_2: 0,
+            tax_rate_id_1: 0,
+            tax_rate_id_2: 0,
+            text_areas: vec![],
+            extended: PluExtended::default(),
+            delta_hash: String::new(),
+            meta: SyncMetadata::new(store_id),
+        }
+    }
+
+    async fn test_branch(db: &Database, store_id: Uuid, code: &str) -> Uuid {
+        let id = new_id();
+        BranchRepository::new(db.pool().clone())
+            .upsert(&Branch {
+                id,
+                code: code.to_string(),
+                name: code.to_string(),
+                address: None,
+                notes: None,
+                catalog_mode: BranchCatalogMode::Selected,
+                meta: SyncMetadata::new(store_id),
+            })
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn set_price(db: &Database, branch_id: Uuid, at: PluKey, cents: i64) {
+        BranchRepository::new(db.pool().clone())
+            .upsert_plu_price(&BranchPluPrice {
+                branch_id,
+                key: at,
+                price_1: MoneyCents(cents),
+                price_2: MoneyCents(0),
+                price_3: MoneyCents(0),
+                updated_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn prices(db: &Database, branch_id: Uuid) -> Vec<(i64, i64, i64)> {
+        sqlx::query_as(
+            "SELECT did, plu_number, price_1_cents FROM branch_plu_prices WHERE branch_id = ? ORDER BY did",
+        )
+        .bind(branch_id.to_string())
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    async fn remap(
+        app: &OpenScaleApp,
+        db: &Database,
+        moves: &[(PluKey, PluKey)],
+    ) -> Result<CatalogMigrationApplyResult, AppError> {
+        let key_remaps = moves
+            .iter()
+            .map(|&(from, to)| PluKeyRemap { from, to })
+            .collect();
+        let req = CatalogMigrationApplyRequest {
+            key_remaps,
+            ..Default::default()
+        };
+        apply_catalog_migration(app, db, app.store_id, req, None, "test").await
+    }
+
+    #[tokio::test]
+    async fn remaps_swap_keys_and_only_touch_their_own_store() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let app = OpenScaleApp::new(db.clone());
+        let repo = PluRepository::new(db.pool().clone());
+        let branch = test_branch(&db, app.store_id, "B1").await;
+
+        let other_store = new_id();
+        sqlx::query(
+            "INSERT INTO stores (id, code, name, created_at, updated_at) VALUES (?, 'OTRA', 'Otra', ?, ?)",
+        )
+        .bind(other_store.to_string())
+        .bind(Utc::now().to_rfc3339())
+        .bind(Utc::now().to_rfc3339())
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let other_branch = test_branch(&db, other_store, "B2").await;
+
+        for (at, name) in [
+            (key(0, 1), "QUESO"),
+            (key(5, 1), "CARNE"),
+            (key(8, 1), "BORRADO"),
+        ] {
+            repo.upsert(&test_plu(app.store_id, at, name))
+                .await
+                .unwrap();
+        }
+        repo.soft_delete(app.store_id, key(8, 1)).await.unwrap();
+        set_price(&db, branch, key(0, 1), 10).await;
+        set_price(&db, branch, key(5, 1), 50).await;
+        set_price(&db, branch, key(8, 1), 80).await; // left behind by the deleted PLU
+        set_price(&db, other_branch, key(0, 1), 99).await;
+
+        // A swap, then a move onto the key of a deleted PLU.
+        remap(&app, &db, &[(key(0, 1), key(5, 1)), (key(5, 1), key(0, 1))])
+            .await
+            .unwrap();
+        assert_eq!(
+            prices(&db, branch).await,
+            [(0, 1, 50), (5, 1, 10), (8, 1, 80)]
+        );
+        remap(&app, &db, &[(key(5, 1), key(8, 1))]).await.unwrap();
+
+        let mut catalog: Vec<_> = repo
+            .list_active(app.store_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.key, p.description))
+            .collect();
+        catalog.sort();
+        assert_eq!(
+            catalog,
+            [
+                (key(0, 1), "CARNE".to_string()),
+                (key(8, 1), "QUESO".to_string())
+            ]
+        );
+        assert_eq!(prices(&db, branch).await, [(0, 1, 50), (8, 1, 10)]);
+        assert_eq!(prices(&db, other_branch).await, [(0, 1, 99)]);
+
+        // A source that is gone means the plan was made on an older catalog.
+        assert!(remap(&app, &db, &[(key(5, 1), key(6, 1))]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn suggestions_never_share_a_destination() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let app = OpenScaleApp::new(db.clone());
+        let repo = PluRepository::new(db.pool().clone());
+        for at in [key(0, 100), key(110, 100)] {
+            repo.upsert(&test_plu(app.store_id, at, "X")).await.unwrap();
+        }
+        let report = diagnose_catalog_migration(&db, app.store_id, MigrationDirection::MixedAudit)
+            .await
+            .unwrap();
+        let targets: Vec<_> = report
+            .issues
+            .iter()
+            .filter_map(|i| i.suggested_target_key)
+            .collect();
+        assert_eq!(targets.len(), 2);
+        assert_ne!(targets[0], targets[1]);
+    }
 
     #[tokio::test]
     async fn diagnose_and_apply_xti_to_mixed_migration_updates_all_related_tables() {
@@ -977,8 +987,8 @@ mod tests {
                 name: "Teclado 1".to_string(),
                 capability_id: "xti".to_string(),
                 keyboard_type: 60,
-                definition_json: r#"{"keys":[{"did":150,"plu":500}]}"#.to_string(),
-                raw_xml: Some(r#"<key did="150" plu="500"/>"#.to_string()),
+                definition_json: r#"{"keyboards":[{"keys":[{"id":1,"operationId":300,"reference1":150,"reference2":500,"pluNumber":"500"}]}]}"#.to_string(),
+                raw_xml: Some(crate::key_remap::tests::KEYBOARD_XML.to_string()),
                 source_scale_id: None,
                 meta: SyncMetadata::new(store_id),
             })
@@ -1043,13 +1053,13 @@ mod tests {
             .list(store_id, None, None)
             .await
             .unwrap();
-        assert!(kb[0].definition_json.contains(r#""did":1"#));
+        assert!(kb[0].definition_json.contains(r#""reference1":1,"#));
         assert!(
             kb[0]
                 .raw_xml
                 .as_deref()
                 .unwrap()
-                .contains(r#"did="1" plu="500""#)
+                .contains(r#"name="reference_1">1</property>"#)
         );
         let _ = std::fs::remove_file(&tmp_path);
     }

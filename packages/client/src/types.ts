@@ -75,7 +75,7 @@ export interface CatalogMigrationApplyResult {
   remapped_keys: number;
   updated_branch_plus: number;
   updated_branch_prices: number;
-  updated_sync_checksums: number;
+  stale_scale_copies: number;
   updated_keyboards: number;
   created_tares: number;
   updated_plus: number;
@@ -403,8 +403,6 @@ export interface ScaleHealthCheckResult {
 
 export type SyncMode = "delta" | "full";
 
-export type ZeroDeptPolicy = { mode: "skip" } | { mode: "remap"; target_did: number };
-
 export type SyncErrorKind = "network" | "protocol" | "other";
 
 export interface SyncItemFailure {
@@ -427,8 +425,8 @@ export interface SyncReport {
   job_id?: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
-  skipped_zero_dept?: number;
-  remapped_zero_dept?: number;
+  /** PLUs left out because the scale's family does not accept their department number. */
+  excluded_plus?: number;
   warnings?: string[];
 }
 
@@ -466,7 +464,17 @@ export interface DeltaSyncPreview {
   modified_plus: Plu[];
   deleted_keys: PluKey[];
   unchanged_count: number;
-  zero_dept_plus?: Plu[];
+  /** Departments whose PLUs are not sent because the scale's family does not accept them. */
+  excluded_departments?: ExcludedDepartment[];
+  /** PLUs not counted above because a department move is still pending on the scale. */
+  moving_plus?: number;
+}
+
+export interface ExcludedDepartment {
+  did: number;
+  plus: number;
+  /** The user chose to leave it out. */
+  acknowledged: boolean;
 }
 
 export interface PriceChangeItem {
@@ -483,8 +491,6 @@ export interface PriceChangeScaleResult {
   error: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
-  skipped_zero_dept?: number;
-  remapped_zero_dept?: number;
   warnings?: string[];
 }
 
@@ -629,6 +635,8 @@ export interface ScaleImportPreview {
   conflicts: ImportConflict[];
   unchanged_counts: ImportCategoryCounts;
   unsupported_categories: ImportCategory[];
+  /** Departments used by `new_plus` that are in no table, with a placeholder name. */
+  missing_departments: Department[];
 }
 
 export interface ScaleImportApplyRequest {
@@ -680,6 +688,8 @@ export interface ScalePluAuditReport {
   modified_plus: PluAuditDiff[];
   extra_on_scale_plus: PluAuditSummary[];
   missing_on_scale_plus: PluAuditSummary[];
+  /** PLU keys not compared because a department move is still pending on the scale. */
+  moving_plus?: number;
 }
 
 export interface GrandTotals {
@@ -1084,4 +1094,144 @@ export interface BackupsDirInfo {
 export interface ExportedBackupPayload {
   file_name: string;
   base64_data: string;
+}
+
+/** What to do when the number a department moves to is already taken in the catalog. */
+export type OccupiedAction = "merge" | "replace";
+
+export type PluCollisionAction =
+  | { type: "keep_existing" }
+  | { type: "replace_existing" }
+  | { type: "renumber"; plu: number };
+
+export interface DepartmentMove {
+  from_did: number;
+  to_did: number;
+  if_occupied: OccupiedAction | null;
+  collisions: { plu: number; action: PluCollisionAction }[];
+}
+
+export interface MovedPlu {
+  key: PluKey;
+  description: string;
+  price_1: number;
+}
+
+export interface DepartmentMovePreview {
+  from_did: number;
+  from_name: string | null;
+  to_did: number;
+  to_name: string | null;
+  occupied: boolean;
+  existing_plus: number;
+  moved_plus: number;
+  removed_plus: MovedPlu[];
+  collisions: { incoming: MovedPlu; existing: MovedPlu; action: PluCollisionAction | null }[];
+  unreachable_families: ScaleFamily[];
+}
+
+export interface DepartmentMovePlan {
+  fingerprint: string;
+  ready: boolean;
+  moves: DepartmentMovePreview[];
+  scales: { scale_id: string; name: string; copies: number }[];
+  affected_keyboards: number;
+}
+
+export interface DepartmentMoveResult {
+  backup_id: string | null;
+  moved_plus: number;
+  removed_plus: number;
+  updated_keyboards: number;
+  stale_scale_copies: number;
+}
+
+export interface DepartmentContent {
+  did: number;
+  /** Empty when there are PLUs but no department with that number. */
+  name: string;
+  plus: number;
+}
+
+export type ReviewIssueKind = "out_of_range" | "different_content" | "unsupported_elsewhere";
+
+export interface ReviewIssue {
+  did: number;
+  kind: ReviewIssueKind;
+  catalog: DepartmentContent | null;
+  scale: DepartmentContent | null;
+  /** Families that do not accept the number. */
+  families: ScaleFamily[];
+  acknowledged: boolean;
+  suggested_did: number | null;
+}
+
+export interface ScaleDepartmentReview {
+  scale_id: string;
+  /** The scale receives nothing until the review is applied. */
+  pending: boolean;
+  read_error: string | null;
+  issues: ReviewIssue[];
+  scale_departments: DepartmentContent[];
+}
+
+export interface ReviewDecisions {
+  moves: DepartmentMove[];
+  leave_out: number[];
+  same: number[];
+  scale_moves: { from_did: number; to_did: number }[];
+  /** Departments of the scale replaced by the catalog's, after a backup. */
+  overwrite: number[];
+}
+
+export interface ScaleReviewPlan {
+  catalog: DepartmentMovePlan | null;
+  clashes: DepartmentContent[];
+  undecided: number[];
+  ready: boolean;
+}
+
+export interface ScaleReviewApplyRequest {
+  decisions: ReviewDecisions;
+  fingerprint: string | null;
+}
+
+export interface ScaleReviewResult {
+  moves: DepartmentMoveResult | null;
+  scale_backup_id: string | null;
+  imported_plus: number;
+}
+
+export interface ScaleMoveStatus {
+  scale_id: string;
+  /** Steps that run by themselves once the scale answers. */
+  pending: number;
+  /** Steps the scale refused, which need the user. */
+  rejected: number;
+  last_error: string | null;
+}
+
+export interface MoveDeliveryReport {
+  scale_id: string;
+  written_plus: number;
+  deleted_plus: number;
+  remaining: number;
+  offline_reason: string | null;
+  failures: SyncItemFailure[];
+  warnings: string[];
+}
+
+export interface ScaleDepartmentNotice {
+  scale_id: string;
+  review_pending: boolean;
+  excluded: ExcludedDepartment[];
+  moving: ScaleMoveStatus | null;
+}
+
+/** A key that changed in an earlier department move. */
+export interface MovedKey {
+  from: PluKey;
+  to: PluKey;
+  /** The catalog has a PLU under the new key. */
+  exists: boolean;
 }

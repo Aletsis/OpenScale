@@ -6,13 +6,17 @@
 pub mod audit_engine;
 pub mod backup_engine;
 pub mod context;
+pub mod department_moves;
+pub mod department_review;
 pub mod error;
 pub mod hardware;
 pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
 pub mod install;
+mod key_remap;
 pub mod migration_engine;
+pub mod move_delivery;
 mod persistence_issues;
 pub mod scale_manager;
 pub mod service;
@@ -31,6 +35,16 @@ pub use backup_engine::{
     ScheduledBackupResult, decode_osbak, encode_osbak, read_osbak_manifest, sha256_hex,
 };
 pub use context::ExecutionContext;
+pub use department_moves::{
+    DepartmentMove, DepartmentMoveApplyRequest, DepartmentMovePlan, DepartmentMovePreview,
+    DepartmentMoveResult, MoveScaleImpact, MovedPlu, OccupiedAction, PluCollision,
+    PluCollisionAction, PluCollisionDecision,
+};
+pub use department_review::{
+    DepartmentContent, MovedKey, ReviewDecisions, ReviewIssue, ReviewIssueKind,
+    ScaleDepartmentMove, ScaleDepartmentNotice, ScaleDepartmentReview, ScaleReviewApplyRequest,
+    ScaleReviewPlan, ScaleReviewResult,
+};
 pub use error::AppError;
 pub use health_monitor::{DEFAULT_HEALTH_CHECK_INTERVAL, ScaleHealthCheckResult};
 pub use identity::{DiscoveredScaleMatch, ScaleIdentityStatus, classify_discovered_scales};
@@ -50,6 +64,7 @@ pub use migration_engine::{
     MigrationDirection, MigrationIssue, MigrationSeverity, PluEanUpdate, PluKeyRemap,
     ProposedTareCreation,
 };
+pub use move_delivery::{MoveDeliveryReport, ScaleMoveStatus};
 pub use scale_manager::{ScaleHandle, ScaleManager, forward_scale_events};
 pub use service::{
     BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp, OperatorImportResult,
@@ -58,6 +73,6 @@ pub use service::{
 };
 pub use service_port::ServicePortPool;
 pub use sync_engine::{
-    DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
-    ZeroDeptPolicy,
+    DeltaSyncPreview, ExcludedDepartment, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode,
+    SyncReport,
 };

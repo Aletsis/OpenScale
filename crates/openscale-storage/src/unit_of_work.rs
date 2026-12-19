@@ -2,9 +2,9 @@
 
 use openscale_domain::{
     BarcodeFormat, BranchPluPrice, Department, LabelFormat, MoneyCents, Plu, PluKey, Scale,
-    StoredText, Tare, TaxRate,
+    ScaleFamily, StoredText, Tare, TaxRate,
 };
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::StorageError;
@@ -38,6 +38,21 @@ impl UnitOfWork {
     /// Persists every write made through this unit.
     pub async fn commit(self) -> Result<(), StorageError> {
         Ok(self.tx.commit().await?)
+    }
+
+    /// Connection of this unit, for writes that have no method of their own here.
+    pub fn connection(&mut self) -> &mut SqliteConnection {
+        &mut self.tx
+    }
+
+    /// Remembers that the user leaves a department out of a scale family.
+    pub async fn exclude_department(
+        &mut self,
+        store_id: Uuid,
+        family: ScaleFamily,
+        did: u32,
+    ) -> Result<(), StorageError> {
+        MasterTablesRepository::exclude_department_with(&mut *self.tx, store_id, family, did).await
     }
 
     pub async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), StorageError> {

@@ -36,15 +36,20 @@ import type {
   LogReadResultDto,
   MigrationDiagnosticReport,
   MigrationDirection,
+  MoveDeliveryReport,
+  MovedKey,
   OperatorImportResult,
   OperatorSyncReport,
   Plu,
   PluKey,
   PriceChangeItem,
   PriceChangeReport,
+  ReviewDecisions,
   SalesSnapshot,
   Scale,
   ScaleBackupSelection,
+  ScaleDepartmentNotice,
+  ScaleDepartmentReview,
   ScaleEvent,
   ScaleFamily,
   ScaleHealthCheckResult,
@@ -55,6 +60,9 @@ import type {
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
+  ScaleReviewApplyRequest,
+  ScaleReviewPlan,
+  ScaleReviewResult,
   ScaleSalesReport,
   ScheduledBackupResult,
   ServiceWeightReading,
@@ -73,7 +81,6 @@ import type {
   XtiOperatorRoleDto,
   XtiPrinterRecordDto,
   XtiRebootType,
-  ZeroDeptPolicy,
 } from "./types.js";
 
 export type Unsubscribe = () => void;
@@ -95,6 +102,16 @@ export interface OpenScaleTransport {
   applyCatalogMigration?(
     request: CatalogMigrationApplyRequest,
   ): Promise<CatalogMigrationApplyResult>;
+  reviewScaleDepartments?(
+    scaleId: string,
+    includeAcknowledged: boolean,
+  ): Promise<ScaleDepartmentReview>;
+  planScaleReview?(scaleId: string, decisions: ReviewDecisions): Promise<ScaleReviewPlan>;
+  applyScaleReview?(scaleId: string, request: ScaleReviewApplyRequest): Promise<ScaleReviewResult>;
+  deliverDepartmentMoves?(scaleId: string): Promise<MoveDeliveryReport>;
+  overwriteRefusedProducts?(scaleId: string): Promise<MoveDeliveryReport>;
+  listDepartmentNotices?(): Promise<ScaleDepartmentNotice[]>;
+  findMovedKeys?(keys: PluKey[]): Promise<MovedKey[]>;
   getAppSetting?(key: string): Promise<string | null>;
   setAppSetting?(key: string, valueJson: string): Promise<void>;
   upsertBranch?(branch: Branch): Promise<Branch>;
@@ -179,18 +196,16 @@ export interface OpenScaleTransport {
   applyScaleImport(request: ScaleImportApplyRequest): Promise<ScaleImportResult>;
   auditScalePlus?(scaleId: string): Promise<ScalePluAuditReport>;
   syncScale(scaleId: string, mode: SyncMode): Promise<SyncReport>;
-  previewDeltaSync?(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview>;
+  previewDeltaSync?(scaleId: string): Promise<DeltaSyncPreview>;
   syncScaleWithOptions?(
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport>;
   syncScalesBatch?(
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]>;
   listSyncJobs?(limit?: number): Promise<SyncJobRecord[]>;
   listPendingSyncItems?(scaleId?: string | null): Promise<SyncJobItemRecord[]>;
@@ -834,12 +849,9 @@ export class HttpWsTransport implements OpenScaleTransport {
     });
   }
 
-  previewDeltaSync(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview> {
+  previewDeltaSync(scaleId: string): Promise<DeltaSyncPreview> {
     return this.request<DeltaSyncPreview>(
-      this.withQuery(`/api/v1/scales/${encodeURIComponent(scaleId)}/sync/preview`, {
-        zero_dept_mode: zeroDeptPolicy?.mode,
-        target_did: zeroDeptPolicy?.mode === "remap" ? zeroDeptPolicy.target_did : undefined,
-      }),
+      `/api/v1/scales/${encodeURIComponent(scaleId)}/sync/preview`,
     );
   }
 
@@ -847,14 +859,12 @@ export class HttpWsTransport implements OpenScaleTransport {
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport> {
     return this.request<SyncReport>(`/api/v1/scales/${encodeURIComponent(scaleId)}/sync`, {
       method: "POST",
       body: JSON.stringify({
         mode,
         include_deletes: includeDeletes,
-        zero_dept_policy: zeroDeptPolicy,
       }),
     });
   }
@@ -863,7 +873,6 @@ export class HttpWsTransport implements OpenScaleTransport {
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]> {
     return this.request<SyncReport[]>("/api/v1/sync/batch", {
       method: "POST",
@@ -871,7 +880,6 @@ export class HttpWsTransport implements OpenScaleTransport {
         scale_ids: scaleIds,
         mode,
         include_deletes: includeDeletes,
-        zero_dept_policy: zeroDeptPolicy,
       }),
     });
   }

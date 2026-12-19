@@ -22,6 +22,7 @@ use uuid::Uuid;
 /// to prevent accidental cross-family writes between XS and XTi.
 pub const XTI_FORMAT_FAMILY_TAG: &str = "avery_berkel_xti";
 
+pub const XTI_MAX_DID: u32 = 999_999;
 pub const XTI_DESC_MAX_BYTES: usize = 250;
 pub const XTI_MSG_MAX_BYTES: usize = 2500;
 pub const XTI_MAX_TARE_GRAMS: u32 = 300_000;
@@ -74,10 +75,10 @@ pub fn dept_from_xti_record(
     store_id: Uuid,
 ) -> Result<Department, DriverError> {
     let did = get_u32(rec, "DID");
-    if did == 0 {
+    if did == 0 || did > XTI_MAX_DID {
         return Err(DriverError::Protocol {
             code: None,
-            message: "XTi DEPT record missing valid DID >= 1".to_string(),
+            message: format!("XTi DEPT record without a valid DID (1..={XTI_MAX_DID})"),
         });
     }
     let name = get_str(rec, "DESC").unwrap_or_default();
@@ -90,7 +91,7 @@ pub fn dept_from_xti_record(
 }
 
 pub fn dept_to_xti_fields(dept: &Department) -> Result<Vec<(String, Vec<u8>)>, DriverError> {
-    if dept.did == 0 || dept.did > 999_999 {
+    if dept.did == 0 || dept.did > XTI_MAX_DID {
         return Err(DriverError::Protocol {
             code: None,
             message: format!("XTi DEPT DID must be in 1..=999999, got {}", dept.did),

@@ -204,6 +204,7 @@
       "matchingPlus": "Iguales: {{count}}",
       "modifiedPlus": "Modificados: {{count}}",
       "extraPlus": "Extra en báscula: {{count}}",
+      "movingPlus": "Movimiento de departamento pendiente: {{count}} claves sin comparar",
       "missingPlus": "Faltantes en báscula: {{count}}",
       "plusAllMatch": "Todos los PLUs de la báscula coinciden exactamente con la base de datos.",
       "configAllMatch": "Todos los parámetros de esta sección coinciden con la configuración esperada en la base de datos.",
@@ -236,6 +237,9 @@
       "newCount": "+{{count}} nuevos",
       "modifiedCount": "~{{count}} modificados",
       "deletedCount": "-{{count}} bajas",
+      "excludedTitle": "Departamentos que no llegarán a estas básculas porque no admiten su número",
+      "excludedDepartment": "Departamento {{did}}: {{count}} productos",
+      "movingCount": "Movimiento de departamento pendiente: {{count}} pasos",
       "unchangedCount": "({{count}} sin cambios)",
       "noReportError": "No se recibió reporte de sincronización"
     },
@@ -261,6 +265,11 @@
       "applying": "Guardando datos importados en la base local...",
       "conflictsTitle": "Se encontraron datos existentes que no coinciden",
       "conflictsDescription": "Elige para cada registro en conflicto si deseas conservar el valor actual (local) o reemplazarlo con el de la báscula.",
+      "missingDepartmentsTitle": "Hay productos de departamentos que no existen",
+      "missingDepartmentsDescription": "Los productos se importarán con su número de departamento. Elige si quieres crear también los departamentos que faltan.",
+      "createMissingDepartments": "Crear los departamentos que faltan ({{count}})",
+      "createMissingDepartmentsHint": "Los usan productos que vas a importar: {{dids}}. Se crean con un nombre provisional que puedes cambiar en Tablas maestras.",
+      "departmentRenameWarning": "«Usar báscula» cambia el nombre de este departamento en todo el catálogo, también para las demás básculas. Si en esta báscula el número corresponde a otro departamento, conserva el local.",
       "summaryNew": "{{count}} nuevo(s)",
       "summaryUnchanged": "{{count}} sin cambios",
       "summaryConflicts": "{{count}} conflicto(s)",
@@ -317,7 +326,12 @@
         "definition": "Definición",
         "width": "Ancho",
         "fields": "Campos"
-      }
+      },
+      "skipMoved_one": "No importar {{count}} producto que ya está en el catálogo con otro departamento",
+      "skipMoved_other": "No importar {{count}} productos que ya están en el catálogo con otro departamento",
+      "skipMovedHint": "La báscula los tiene con el número anterior: {{examples}}. Si los importas, quedarán duplicados.",
+      "movedTitle": "La báscula usa números de departamento anteriores",
+      "movedDescription": "Algunos productos cambiaron de departamento en OpenScale."
     }
   },
   "catalog": {
@@ -507,7 +521,8 @@
       "productType": "Tipo",
       "ean": "EAN",
       "actions": "Acciones"
-    }
+    },
+    "compatibilityCheck": "Compatibilidad XS/XTi"
   },
   "syncHistory": {
     "title": "Sincronización y Actividad",
@@ -575,7 +590,8 @@
     "exportedXlsx": "Se exportaron {{count}} PLU(s) a Excel.",
     "invalidDidPlu": "Ingresa un departamento válido (≥ 0) y un número de PLU (> 0).",
     "invalidPrice": "Ingresa un precio válido mayor o igual a 0.",
-    "error": "Error: {{message}}"
+    "error": "Error: {{message}}",
+    "mixedFleetDifferences": "Ahora tienes básculas XS y XTi. Revisa otras diferencias del catálogo en Catálogo > Compatibilidad XS/XTi."
   },
   "common": {
     "save": "Guardar",
@@ -3011,5 +3027,113 @@
       "runningNow": "Ejecutando respaldo automático...",
       "runNowDone": "Respaldo automático completado."
     }
+  },
+  "departmentReview": {
+    "title": "Departamentos de {{name}}",
+    "description": "La báscula no recibe datos hasta que respondas. Si cierras ahora, no cambia nada.",
+    "descriptionLater": "Si cierras sin aplicar, no cambia nada.",
+    "reading": "Leyendo los departamentos de {{name}}...",
+    "readErrorPending": "No se pudo leer la báscula, así que falta compararla con el catálogo. Comprueba que esté encendida y vuelve a intentarlo. ({{error}})",
+    "readErrorOptional": "No se pudo leer la báscula. Puedes continuar, pero no se comprobó si ya usa el número que elijas. ({{error}})",
+    "retryRead": "Volver a leer",
+    "nothing": "No hay nada que resolver en esta báscula.",
+    "products_one": "{{count}} producto",
+    "products_other": "{{count}} productos",
+    "question": {
+      "outOfRange": "El departamento {{department}} no cabe en las básculas {{families}}. ¿Qué quieres hacer?",
+      "differentContent": "El número {{did}} no es lo mismo en los dos lados: en OpenScale es {{catalog}} y en la báscula es {{scale}}. ¿Qué quieres hacer?",
+      "unsupportedElsewhere": "La báscula trae el departamento {{department}}, que no cabe en tus básculas {{families}}. ¿Qué quieres hacer?"
+    },
+    "choice": {
+      "move_catalog": "Mover el departamento de OpenScale a otro número",
+      "move_scale": "Mover el departamento de la báscula a otro número",
+      "leave_out": "No moverlo",
+      "same": "Es el mismo departamento",
+      "overwrite": "Reemplazar el de la báscula por el de OpenScale"
+    },
+    "hint": {
+      "move_catalog": "Cambia en OpenScale y en todas las básculas, con sus productos, precios y teclados.",
+      "move_scale": "Sus productos ({{count}}) entran al catálogo con el número nuevo, y también cambian en la báscula.",
+      "leave_out": "Sus productos ({{count}}) no llegarán a las básculas {{families}}. Podrás moverlo más adelante.",
+      "same": "Los nombres se quedan como están. Las diferencias entre productos se revisan al importar o sincronizar.",
+      "overwrite": "Los productos que la báscula tiene en ese número ({{count}}) se borran de ella, después de respaldarla."
+    },
+    "newNumber": "Número nuevo",
+    "invalidNumber": "Escribe un número distinto, de 1 en adelante.",
+    "later": "Resolver después",
+    "continue": "Continuar",
+    "back": "Atrás",
+    "apply": "Aplicar",
+    "finish": "Terminar",
+    "planning": "Comprobando los cambios...",
+    "moveTitle_one": "{{from}} pasa al número {{to}} con {{count}} producto",
+    "moveTitle_other": "{{from}} pasa al número {{to}} con {{count}} productos",
+    "occupied": "Ese número ya es {{department}} ({{products}}) en OpenScale. Elige cómo combinarlos, o vuelve atrás para usar otro número.",
+    "merge": "Unir.",
+    "mergeHint": "Se conservan los productos de los dos departamentos.",
+    "replace": "Reemplazar.",
+    "replaceHint": "Se eliminan del catálogo todos los productos que ya estaban en ese número.",
+    "collisions_one": "{{count}} producto usa el mismo PLU en los dos departamentos",
+    "collisions_other": "{{count}} productos usan el mismo PLU en los dos departamentos",
+    "keepAll": "Conservar todos los que ya estaban",
+    "replaceAll": "Reemplazar todos",
+    "incoming": "Llega",
+    "existing": "Ya estaba",
+    "collisionAction": "Qué hacer con el PLU {{plu}}",
+    "choose": "Elige...",
+    "keepExisting": "Conservar el que ya estaba",
+    "replaceExisting": "Reemplazarlo por el que llega",
+    "renumber": "Dar otro PLU al que llega",
+    "newPlu": "PLU nuevo para {{plu}}",
+    "unreachable": "El número {{did}} tampoco cabe en las básculas {{families}}: los productos dejarán de llegarles.",
+    "removed_one": "Se eliminará {{count}} producto del catálogo",
+    "removed_other": "Se eliminarán {{count}} productos del catálogo",
+    "summary": {
+      "leave_out": "{{department}} se queda con su número y no llegará a las básculas {{families}}.",
+      "same": "{{department}} se trata como el mismo departamento en OpenScale y en {{scale}}.",
+      "move_scale": "{{department}}, de {{scale}}, entra al catálogo con el número {{target}}.",
+      "overwrite": "{{department}} reemplaza lo que {{scale}} tiene en ese número."
+    },
+    "clash": "{{scale}} ya tiene {{department}} en ese número. Marca esta casilla para borrarlo de la báscula, después de respaldarla, o vuelve atrás para elegir otro número.",
+    "wholeStore": "El número cambia para toda la tienda, en todas las sucursales.",
+    "barcodes": "Si tus etiquetas o tu punto de venta usan el número de departamento en el código de barras, tendrás que actualizarlos.",
+    "affectedScales": "Básculas que cambian: {{scales}}.",
+    "keyboards_one": "{{count}} teclado guardado cambia y hay que volver a enviarlo a su báscula.",
+    "keyboards_other": "{{count}} teclados guardados cambian y hay que volver a enviarlos a sus básculas.",
+    "backupNote": "Antes de cambiar nada se respalda la base de datos.",
+    "scaleBackupNote": "Antes de borrar nada se respalda la báscula. Si el respaldo falla, no se cambia nada.",
+    "notReady": "Faltan decisiones para poder aplicar.",
+    "applying": "Respaldando y aplicando los cambios...",
+    "sendingToScales": "Enviando los cambios a las básculas...",
+    "applied": "Los cambios se aplicaron en OpenScale.",
+    "pendingNote": "Las básculas con pasos pendientes siguen vendiendo con los números y precios anteriores. Las apagadas se completan al reconectar.",
+    "delivery": {
+      "sending": "Enviando...",
+      "offline": "No responde. Quedan {{count}} pasos que se completarán al reconectar.",
+      "incomplete": "Quedaron pasos sin completar.",
+      "done": "Lista: {{written}} productos escritos y {{deleted}} borrados."
+    }
+  },
+  "departmentNotices": {
+    "title": "Departamentos por resolver",
+    "reviewPending": "Falta revisar sus departamentos. No recibe datos hasta entonces.",
+    "excluded_one": "{{count}} producto del departamento {{did}} no llega a esta báscula porque no admite ese número.",
+    "excluded_other": "{{count}} productos del departamento {{did}} no llegan a esta báscula porque no admite ese número.",
+    "moving": "Cambio de departamento sin terminar ({{count}} pasos). Mientras tanto vende con los números y precios anteriores.",
+    "review": "Revisar",
+    "moveExcluded": "Mover a otro número",
+    "retry": "Reintentar",
+    "working": "Enviando...",
+    "overwrite": "Sobrescribir en la báscula",
+    "overwriteTitle": "¿Sobrescribir productos en {{name}}?",
+    "overwriteDescription": "Los productos de la báscula que ocupan los números nuevos se reemplazan por los de OpenScale. Antes se respalda la báscula; si el respaldo falla, no se reemplaza nada."
+  },
+  "movedKeys": {
+    "title": "El archivo usa números de departamento anteriores",
+    "description_one": "{{count}} producto cambió de departamento después de guardar este archivo.",
+    "description_other": "{{count}} productos cambiaron de departamento después de guardar este archivo.",
+    "useNew": "Usar los números nuevos",
+    "keep": "Importar como está",
+    "keepHint": "Si importas el archivo como está, los productos se crean otra vez con el número anterior."
   }
 }

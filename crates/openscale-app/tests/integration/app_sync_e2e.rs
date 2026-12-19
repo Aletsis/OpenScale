@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openscale_app::{
-    ImportCategory, ImportSelection, OpenScaleApp, ScaleImportApplyRequest, SyncMode,
-    ZeroDeptPolicy,
+    CatalogMigrationApplyRequest, ImportCategory, ImportSelection, OpenScaleApp, PluKeyRemap,
+    PriceChangeItem, ScaleImportApplyRequest, SyncMode,
 };
 use openscale_domain::types::new_id;
 use openscale_domain::{
@@ -19,6 +19,7 @@ use openscale_driver::{
     ScaleInfo,
 };
 use openscale_storage::{DEFAULT_LOCAL_STORE_ID, Database};
+use uuid::Uuid;
 
 #[derive(Default)]
 struct InMemoryDriverState {
@@ -473,6 +474,105 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
     assert_eq!(all.len(), 1);
 
     app.scales.unregister(scale_id).await;
+}
+
+#[tokio::test]
+async fn importing_xti_departments_names_blanks_and_reports_missing_ones() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let dept = |did: u32, name: &str| Department {
+        id: new_id(),
+        did,
+        name: name.to_string(),
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XTi Import Test".to_string(),
+            family: ScaleFamily::AveryBerkelXti,
+            ip_address: "192.168.9.201".to_string(),
+            data_port: 3002,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    for local in [dept(1, "GENERAL"), dept(2, "LACTEOS"), dept(3, "FRUTAS")] {
+        app.upsert_department(local).await.unwrap();
+    }
+
+    let state = Arc::new(Mutex::new(InMemoryDriverState::default()));
+    {
+        let mut st = state.lock().unwrap();
+        st.departments = vec![
+            dept(1, "CARNES"),
+            dept(2, "LACTEOS"),
+            dept(3, " "),
+            dept(1500, ""),
+            dept(999_999, "PRODUCTOS"),
+        ];
+        // Departments 1 and 1500 are known; 77 is on no table and is used by two PLUs.
+        for (did, plu) in [(1, 10), (1500, 11), (77, 12), (77, 13)] {
+            let mut p = sample_plu(plu, "PRODUCTO", 1000);
+            p.key = PluKey::new(did, plu).unwrap();
+            st.plus.insert(p.key, p);
+        }
+    }
+    app.scales
+        .register_driver(
+            scale_id,
+            Box::new(MockScaleDriver {
+                state: state.clone(),
+            }),
+        )
+        .await;
+
+    let dids = |list: &[Department]| list.iter().map(|d| d.did).collect::<Vec<_>>();
+    let preview = app
+        .preview_import_from_scale(scale_id, ImportSelection::default())
+        .await
+        .unwrap();
+
+    assert_eq!(dids(&preview.conflict_departments), [1]);
+    assert_eq!(preview.unchanged_counts.departments, 2); // same name, and blank on the scale
+    assert_eq!(dids(&preview.new_departments), [1500, 999_999]);
+    assert_eq!(preview.new_departments[0].name, "Departamento 1500");
+    assert_eq!(dids(&preview.missing_departments), [77]);
+    assert_eq!(preview.missing_departments[0].name, "Departamento 77");
+
+    // Without reading the department table, its departments are missing as well.
+    let only_plus = ImportSelection {
+        departments: false,
+        ..ImportSelection::default()
+    };
+    let preview = app
+        .preview_import_from_scale(scale_id, only_plus)
+        .await
+        .unwrap();
+    assert!(preview.new_departments.is_empty());
+    assert_eq!(dids(&preview.missing_departments), [77, 1500]);
+
+    // Nothing to create when no PLU is imported.
+    let only_departments = ImportSelection {
+        plus: false,
+        ..ImportSelection::default()
+    };
+    let preview = app
+        .preview_import_from_scale(scale_id, only_departments)
+        .await
+        .unwrap();
+    assert!(preview.missing_departments.is_empty());
 }
 
 #[tokio::test]
@@ -1923,7 +2023,7 @@ async fn per_branch_price_override_and_partial_send_visibility() {
 }
 
 #[tokio::test]
-async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
+async fn departments_a_scale_cannot_hold_are_left_out_without_errors() {
     let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
     let scale_id = new_id();
     app.scale_repo()
@@ -1965,70 +2065,234 @@ async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
         .await
         .unwrap();
 
-    let remapped_key = PluKey::new(5, 100).unwrap();
-    let policy = ZeroDeptPolicy::Remap { target_did: 5 };
-    // (new, modified, unchanged, deleted) announced for a policy.
-    let preview = |policy| {
-        let app = app.clone();
-        async move {
-            let p = app
-                .preview_delta_sync_with_policy(scale_id, policy)
-                .await
-                .unwrap();
-            assert!(p.zero_dept_plus.iter().all(|plu| plu.key.did == 0));
-            (
-                p.new_plus.len(),
-                p.modified_plus.len(),
-                p.unchanged_count,
-                p.deleted_keys,
-            )
-        }
-    };
-    assert_eq!(preview(policy).await, (2, 0, 0, vec![]));
-    assert_eq!(preview(ZeroDeptPolicy::Skip).await, (1, 0, 0, vec![]));
+    // Older versions sent department 0 to XTi scales under another number.
+    let old_copy = PluKey::new(5, 100).unwrap();
+    app.sync
+        .record_full_plu_sync(scale_id, &plu_at(5, 100, "SIN DEPARTAMENTO"))
+        .await
+        .unwrap();
+    state
+        .lock()
+        .unwrap()
+        .plus
+        .insert(old_copy, plu_at(5, 100, "SIN DEPARTAMENTO"));
 
+    // Leaving a department out sends nothing, deletes nothing and warns until the user decides.
+    let preview = app.preview_delta_sync(scale_id).await.unwrap();
+    assert_eq!(preview.new_plus.len(), 1);
+    assert!(preview.deleted_keys.is_empty());
+    assert_eq!(preview.excluded_departments.len(), 1);
+    assert!(!preview.excluded_departments[0].acknowledged);
     let first = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
-    assert_eq!((first.sent_plus, first.deleted_plus), (2, 0));
-
-    // Already delivered: nothing to send or delete. Skipping it instead would remove it.
-    assert_eq!(preview(policy).await, (0, 0, 2, vec![]));
     assert_eq!(
-        preview(ZeroDeptPolicy::Skip).await,
-        (0, 0, 1, vec![remapped_key])
+        (first.sent_plus, first.deleted_plus, first.failed_plus),
+        (1, 0, 0)
     );
+    assert_eq!((first.excluded_plus, first.warnings.len()), (1, 1));
+    assert!(state.lock().unwrap().plus.contains_key(&old_copy));
 
-    let second = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
-        .await
-        .unwrap();
-    assert_eq!((second.sent_plus, second.deleted_plus), (0, 0));
-    assert!(state.lock().unwrap().plus.contains_key(&remapped_key));
-
-    // A price change is announced as a modification of the remapped PLU, and sent once.
-    let mut changed = app
-        .get_plu(PluKey::new(0, 100).unwrap())
+    // Nor do its prices or its absence count as errors.
+    let prices = |app: OpenScaleApp| async move {
+        app.apply_price_changes(
+            vec![PriceChangeItem {
+                key: PluKey::new(0, 100).unwrap(),
+                price_1: MoneyCents(1200),
+                price_2: None,
+                price_3: None,
+            }],
+            vec![scale_id],
+            true,
+            None,
+        )
         .await
         .unwrap()
-        .unwrap();
-    changed.price_1 = MoneyCents(1200);
-    app.upsert_plu(changed).await.unwrap();
-    assert_eq!(preview(policy).await, (0, 1, 1, vec![]));
-    let updated = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .scale_results
+        .remove(0)
+    };
+    let result = prices(app.clone()).await;
+    assert_eq!(
+        (result.updated, result.failed, result.warnings.len()),
+        (0, 0, 1)
+    );
+    let audit = app.audit_scale_plus(scale_id).await.unwrap();
+    assert!(audit.missing_on_scale_plus.is_empty());
+
+    // Once the user answers "leave it out", it stops being announced.
+    app.set_department_exclusion(ScaleFamily::AveryBerkelXti, 0, true)
         .await
         .unwrap();
-    assert_eq!((updated.sent_plus, updated.deleted_plus), (1, 0));
+    assert!(
+        app.set_department_exclusion(ScaleFamily::AveryBerkelXs, 0, true)
+            .await
+            .is_err()
+    );
+    let second = app
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!((second.excluded_plus, second.warnings.len()), (1, 0));
+    assert!(prices(app.clone()).await.warnings.is_empty());
 
     // Genuine removals must still propagate.
     app.delete_plu(PluKey::new(1, 7).unwrap()).await.unwrap();
     app.delete_plu(PluKey::new(0, 100).unwrap()).await.unwrap();
     let third = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
     assert_eq!(third.deleted_plus, 2);
     assert!(state.lock().unwrap().plus.is_empty());
+}
+
+fn plu_at(did: u32, plu_num: u64, desc: &str) -> Plu {
+    let mut plu = sample_plu(plu_num, desc, 1000);
+    plu.key = PluKey::new(did, plu_num).unwrap();
+    plu
+}
+
+async fn add_xs_scale(app: &OpenScaleApp, driver: Box<dyn ScaleDriver>) -> Uuid {
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XS".to_string(),
+            family: ScaleFamily::AveryBerkelXs,
+            ip_address: "192.168.9.121".to_string(),
+            data_port: 3001,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Unknown,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    app.scales.register_driver(scale_id, driver).await;
+    scale_id
+}
+
+type RawKey = (u32, u64);
+
+async fn move_plus(app: &OpenScaleApp, moves: &[(RawKey, RawKey)]) -> usize {
+    let key = |(did, plu)| PluKey::new(did, plu).unwrap();
+    app.apply_catalog_migration(
+        CatalogMigrationApplyRequest {
+            key_remaps: moves
+                .iter()
+                .map(|&(from, to)| PluKeyRemap {
+                    from: key(from),
+                    to: key(to),
+                })
+                .collect(),
+            ..Default::default()
+        },
+        None,
+        "test",
+    )
+    .await
+    .unwrap()
+    .stale_scale_copies
+}
+
+/// Moving 0 -> 5 while 5 -> 8 must leave every scale with the new keys only.
+#[tokio::test]
+async fn renumbered_plus_replace_their_old_copies_on_scales() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let state = Arc::new(Mutex::new(InMemoryDriverState::default()));
+    let scale_id = add_xs_scale(
+        &app,
+        Box::new(MockScaleDriver {
+            state: Arc::clone(&state),
+        }),
+    )
+    .await;
+    app.upsert_plu(plu_at(0, 100, "QUESO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 100, "CARNE")).await.unwrap();
+    app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+
+    let stale = move_plus(&app, &[((0, 100), (5, 100)), ((5, 100), (8, 100))]).await;
+    assert_eq!(stale, 2);
+
+    let report = app
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!((report.sent_plus, report.deleted_plus), (2, 1));
+    let on_scale: Vec<_> = state
+        .lock()
+        .unwrap()
+        .plus
+        .values()
+        .map(|p| (p.key.did, p.key.plu, p.description.clone()))
+        .collect();
+    assert_eq!(
+        on_scale,
+        [(5, 100, "QUESO".to_string()), (8, 100, "CARNE".to_string())]
+    );
+    app.scales.unregister(scale_id).await;
+}
+
+/// A delete queued while the scale was offline must not remove the PLU that took over its key.
+#[tokio::test]
+async fn queued_delete_is_dropped_when_its_key_is_reused() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: true,
+        ..Default::default()
+    }));
+    let scale_id = add_xs_scale(
+        &app,
+        Box::new(OutboxTestDriver {
+            state: Arc::clone(&state),
+        }),
+    )
+    .await;
+    let reused = PluKey::new(5, 100).unwrap();
+    let unused = PluKey::new(5, 200).unwrap();
+    app.upsert_plu(plu_at(0, 100, "QUESO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 100, "VIEJO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 200, "OTRO VIEJO")).await.unwrap();
+    app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+
+    app.delete_plu(reused).await.unwrap();
+    app.delete_plu(unused).await.unwrap();
+    state.lock().unwrap().reachable = false;
+    app.sync_scale_with_options(scale_id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.list_pending_sync_items(Some(scale_id))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    move_plus(&app, &[((0, 100), (5, 100))]).await;
+    state.lock().unwrap().reachable = true;
+    let retry = app
+        .sync
+        .retry_pending_for_scale(DEFAULT_LOCAL_STORE_ID, scale_id, false)
+        .await
+        .unwrap();
+    assert_eq!((retry.deleted_plus, retry.failed_plus), (1, 0));
+    assert!(state.lock().unwrap().stored.contains_key(&reused));
+    assert!(!state.lock().unwrap().stored.contains_key(&unused));
+    assert!(
+        app.list_pending_sync_items(Some(scale_id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    app.scales.unregister(scale_id).await;
 }

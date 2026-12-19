@@ -1,6 +1,6 @@
 use openscale_app::{
     DeltaSyncPreview, ImportSelection, ScaleImportApplyRequest, ScaleImportPreview,
-    ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport, ZeroDeptPolicy,
+    ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport,
 };
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
 use tauri::State;
@@ -70,13 +70,11 @@ pub async fn sync_scale(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
     mode: SyncMode,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!("scale_id={scale_id} mode={mode:?} policy={policy:?}");
+    let ctx = format!("scale_id={scale_id} mode={mode:?}");
     state
         .app
-        .sync_scale_with_policy(scale_id, mode, false, policy)
+        .sync_scale(scale_id, mode)
         .await
         .map_err(|e| log_cmd_err("sync_scale", &ctx, e))
 }
@@ -85,13 +83,11 @@ pub async fn sync_scale(
 pub async fn preview_delta_sync(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<DeltaSyncPreview, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!("scale_id={scale_id} policy={policy:?}");
+    let ctx = format!("scale_id={scale_id}");
     state
         .app
-        .preview_delta_sync_with_policy(scale_id, policy)
+        .preview_delta_sync(scale_id)
         .await
         .map_err(|e| log_cmd_err("preview_delta_sync", &ctx, e))
 }
@@ -102,15 +98,11 @@ pub async fn sync_scale_with_options(
     scale_id: Uuid,
     mode: SyncMode,
     include_deletes: bool,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!(
-        "scale_id={scale_id} mode={mode:?} include_deletes={include_deletes} policy={policy:?}"
-    );
+    let ctx = format!("scale_id={scale_id} mode={mode:?} include_deletes={include_deletes}");
     state
         .app
-        .sync_scale_with_policy(scale_id, mode, include_deletes, policy)
+        .sync_scale_with_options(scale_id, mode, include_deletes)
         .await
         .map_err(|e| log_cmd_err("sync_scale_with_options", &ctx, e))
 }
@@ -121,16 +113,14 @@ pub async fn sync_scales_batch(
     scale_ids: Vec<Uuid>,
     mode: SyncMode,
     include_deletes: bool,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<Vec<SyncReport>, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
     let ctx = format!(
-        "scales={} mode={mode:?} include_deletes={include_deletes} policy={policy:?}",
+        "scales={} mode={mode:?} include_deletes={include_deletes}",
         scale_ids.len()
     );
     state
         .app
-        .sync_scales_batch_with_policy(scale_ids, mode, include_deletes, policy)
+        .sync_scales_batch(scale_ids, mode, include_deletes)
         .await
         .map_err(|e| log_cmd_err("sync_scales_batch", &ctx, e))
 }
@@ -186,4 +176,110 @@ pub async fn dismiss_sync_item(
         .dismiss_sync_item(item_id)
         .await
         .map_err(|e| log_cmd_err("dismiss_sync_item", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn review_scale_departments(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    include_acknowledged: bool,
+) -> Result<openscale_app::ScaleDepartmentReview, String> {
+    state
+        .app
+        .review_scale_departments(scale_id, include_acknowledged)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "review_scale_departments",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn plan_scale_review(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    decisions: openscale_app::ReviewDecisions,
+) -> Result<openscale_app::ScaleReviewPlan, String> {
+    state
+        .app
+        .plan_scale_review(scale_id, &decisions)
+        .await
+        .map_err(|e| log_cmd_err("plan_scale_review", &format!("scale_id={scale_id}"), e))
+}
+
+#[tauri::command]
+pub async fn apply_scale_review(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    request: openscale_app::ScaleReviewApplyRequest,
+) -> Result<openscale_app::ScaleReviewResult, String> {
+    let dir = state.data_dir.join(openscale_app::BACKUPS_DIR_NAME);
+    state
+        .app
+        .apply_scale_review(scale_id, request, Some(&dir), env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| log_cmd_err("apply_scale_review", &format!("scale_id={scale_id}"), e))
+}
+
+#[tauri::command]
+pub async fn deliver_department_moves(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<openscale_app::MoveDeliveryReport, String> {
+    state
+        .app
+        .deliver_department_moves(scale_id)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "deliver_department_moves",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn overwrite_refused_products(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<openscale_app::MoveDeliveryReport, String> {
+    let dir = state.data_dir.join(openscale_app::BACKUPS_DIR_NAME);
+    state
+        .app
+        .overwrite_refused_products(scale_id, &dir, env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "overwrite_refused_products",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn list_department_notices(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<openscale_app::ScaleDepartmentNotice>, String> {
+    state
+        .app
+        .list_department_notices()
+        .await
+        .map_err(|e| log_cmd_err("list_department_notices", "", e))
+}
+
+#[tauri::command]
+pub async fn find_moved_keys(
+    state: State<'_, DesktopState>,
+    keys: Vec<openscale_domain::PluKey>,
+) -> Result<Vec<openscale_app::MovedKey>, String> {
+    state
+        .app
+        .find_moved_keys(&keys)
+        .await
+        .map_err(|e| log_cmd_err("find_moved_keys", &format!("keys={}", keys.len()), e))
 }

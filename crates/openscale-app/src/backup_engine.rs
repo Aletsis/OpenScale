@@ -52,7 +52,14 @@ const CATALOG_TABLES: &[&str] = &[
     "media_assets",
     "barcode_formats",
     "label_formats",
+    KEYBOARD_DESIGNS_TABLE,
+    "department_moves",
+    "plu_moves",
+    "department_family_exclusions",
 ];
+
+/// Saved keyboards call PLUs by key, so they are restored together with the catalog.
+const KEYBOARD_DESIGNS_TABLE: &str = "keyboard_designs";
 
 const SCALES_AND_BRANCHES_TABLES: &[&str] = &[
     "scale_groups",
@@ -61,6 +68,8 @@ const SCALES_AND_BRANCHES_TABLES: &[&str] = &[
     "branch_plus",
     "branch_plu_prices",
     "scale_plu_checksums",
+    "scale_move_tasks",
+    "scale_department_reviews",
 ];
 
 const OPERATORS_TABLES: &[&str] = &["branch_operators"];
@@ -1484,7 +1493,7 @@ impl OpenScaleApp {
 
         // Validate and migrate the candidate SQLite payload in an isolated temp file first.
         let tmp_db = temp_work_path(backups_dir, "restore-candidate", "db");
-        let validate_res: Result<(), AppError> = async {
+        let validate_res: Result<bool, AppError> = async {
             fs::write(&tmp_db, &payload)?;
             let candidate_db = Database::connect(&StorageConfig::new(&tmp_db)).await?;
             candidate_db.integrity_check().await?;
@@ -1492,14 +1501,22 @@ impl OpenScaleApp {
             ScaleSyncStateRepository::new(candidate_db.pool().clone())
                 .invalidate_all_plu_checksums()
                 .await?;
+            let has_keyboards = sqlx::query("SELECT 1 FROM keyboard_designs LIMIT 1")
+                .fetch_optional(candidate_db.pool())
+                .await
+                .map_err(openscale_storage::StorageError::from)?
+                .is_some();
             candidate_db.checkpoint_and_close().await?;
-            Ok(())
+            Ok(has_keyboards)
         }
         .await;
-        if let Err(err) = validate_res {
-            cleanup_sqlite_temp(&tmp_db);
-            return Err(err);
-        }
+        let backup_has_keyboards = match validate_res {
+            Ok(has_keyboards) => has_keyboards,
+            Err(err) => {
+                cleanup_sqlite_temp(&tmp_db);
+                return Err(err);
+            }
+        };
 
         // Create automatic pre-restore safety backup before making any changes.
         let pre_restore_backup_id = if create_safety_backup {
@@ -1552,7 +1569,11 @@ impl OpenScaleApp {
                 restart_required: true,
             })
         } else {
-            let tables = selection.selected_tables();
+            let mut tables = selection.selected_tables();
+            if !backup_has_keyboards {
+                // Backups older than keyboard storage have none; keep the current ones.
+                tables.retain(|t| *t != KEYBOARD_DESIGNS_TABLE);
+            }
             let restored_rows = self.db.restore_selected_tables(&tmp_db, &tables).await;
             cleanup_sqlite_temp(&tmp_db);
             let restored_rows = restored_rows?;
