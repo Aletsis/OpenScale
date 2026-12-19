@@ -1,7 +1,13 @@
 import * as XLSX from "xlsx";
 
 import { DEFAULT_PLU_EXTENDED, normalizePluExtended } from "./plu-extended.js";
-import type { BulkPriceAdjustment, Plu, PluExtended, ProductType } from "./types.js";
+import type {
+  BulkPriceAdjustment,
+  CatalogFleetMode,
+  Plu,
+  PluExtended,
+  ProductType,
+} from "./types.js";
 
 type CellValue = string | number | boolean | undefined;
 
@@ -53,11 +59,34 @@ const EXTENDED_HEADERS = [
   "trace_mode",
   "gtin",
   "nominal_weight",
+  "nominal_weight_id",
   "nominal_volume",
   "proportional_tare_percent",
   "container_tare_type",
+  "forced_tare",
+  "override_sales_mode",
+  "date_offset_3",
+  "date_print_control_3",
   "message_id_1",
   "message_id_2",
+  "message_id_3",
+  "message_id_4",
+  "message_id_5",
+  "message_id_6",
+  "message_id_7",
+  "message_id_8",
+  "message_id_9",
+  "message_id_10",
+  "message_category_id_1",
+  "message_category_id_2",
+  "message_category_id_3",
+  "message_category_id_4",
+  "message_category_id_5",
+  "message_category_id_6",
+  "message_category_id_7",
+  "message_category_id_8",
+  "message_category_id_9",
+  "message_category_id_10",
   "label_format_type_control",
   "nutritional_label_format_id",
   "promo_enabled",
@@ -91,17 +120,93 @@ function buildTextAreaHeaders(count: number): string[] {
   return headers;
 }
 
-function buildExportHeaders(plus: Plu[]): { headers: string[]; textAreaCount: number } {
-  let textAreaCount = BASE_TEXT_AREA_COUNT;
-  for (const plu of plus) {
-    if (plu.text_areas.length > textAreaCount) {
-      textAreaCount = plu.text_areas.length;
+const XS_ONLY_COLUMNS: ReadonlySet<string> = new Set([
+  "price_3",
+  "tare_id",
+  "barcode_enabled",
+  "sales_only",
+  "logo_media_id",
+  "logo_enabled",
+  "logo_type",
+  "logo_promo_mode",
+  "traceable",
+  "trace_linked",
+  "trace_scheme_id",
+  "trace_mode",
+  "proportional_tare_percent",
+  "container_tare_type",
+  "label_format_type_control",
+  "nutritional_label_format_id",
+  "promo_voucher_amount",
+  "promo_message_id",
+  "promo_print_message",
+  "promo_item_qty_limit",
+  "promo_weight_qty_limit",
+  "promo_tx_limit",
+]);
+
+const XTI_ONLY_COLUMNS: ReadonlySet<string> = new Set([
+  "button_text",
+  "sku",
+  "tare_grams",
+  "nominal_weight_id",
+  "forced_tare",
+  "override_sales_mode",
+  "date_offset_3",
+  "date_print_control_3",
+  "text_area_7",
+  "text_area_8",
+  "text_area_9",
+  "text_area_10",
+  "text_area_11",
+  "text_area_12",
+  "message_id_3",
+  "message_id_4",
+  "message_id_5",
+  "message_id_6",
+  "message_id_7",
+  "message_id_8",
+  "message_id_9",
+  "message_id_10",
+  "message_category_id_1",
+  "message_category_id_2",
+  "message_category_id_3",
+  "message_category_id_4",
+  "message_category_id_5",
+  "message_category_id_6",
+  "message_category_id_7",
+  "message_category_id_8",
+  "message_category_id_9",
+  "message_category_id_10",
+]);
+
+function buildExportHeaders(
+  plus: Plu[],
+  fleetMode: CatalogFleetMode = "mixed",
+): { headers: string[]; textAreaCount: number } {
+  let textAreaCount = fleetMode === "xti_only" ? 12 : BASE_TEXT_AREA_COUNT;
+  if (fleetMode !== "xs_only") {
+    for (const plu of plus) {
+      if (plu.text_areas.length > textAreaCount) {
+        textAreaCount = Math.min(12, plu.text_areas.length);
+      }
     }
   }
-  return {
-    headers: [...CORE_HEADERS, ...buildTextAreaHeaders(textAreaCount), ...EXTENDED_HEADERS],
-    textAreaCount,
-  };
+  const allHeaders = [...CORE_HEADERS, ...buildTextAreaHeaders(textAreaCount), ...EXTENDED_HEADERS];
+  const headers = allHeaders.filter((h) => {
+    if (fleetMode === "xs_only") {
+      return !XTI_ONLY_COLUMNS.has(h);
+    }
+    if (fleetMode === "xti_only") {
+      return !XS_ONLY_COLUMNS.has(h);
+    }
+    return true;
+  });
+  return { headers, textAreaCount };
+}
+
+export function getCatalogHeadersForFleetMode(fleetMode: CatalogFleetMode): string[] {
+  return buildExportHeaders([], fleetMode).headers;
 }
 
 export const CATALOG_IO_HEADERS: readonly string[] = [
@@ -422,7 +527,13 @@ function parsePluExtendedFromRow(row: Record<string, CellValue>): PluExtended {
       row.nominal_weight,
       DEFAULT_PLU_EXTENDED.nominal_weight,
       0,
-      9999,
+      999_999,
+    ),
+    nominal_weight_id: parseClampedInt(
+      row.nominal_weight_id,
+      DEFAULT_PLU_EXTENDED.nominal_weight_id,
+      0,
+      99,
     ),
     nominal_volume: parseClampedInt(
       row.nominal_volume,
@@ -437,8 +548,28 @@ function parsePluExtendedFromRow(row: Record<string, CellValue>): PluExtended {
       0,
       1,
     ),
-    message_id_1: parseClampedInt(row.message_id_1, DEFAULT_PLU_EXTENDED.message_id_1, 0, 99),
-    message_id_2: parseClampedInt(row.message_id_2, DEFAULT_PLU_EXTENDED.message_id_2, 0, 99),
+    forced_tare: parseClampedInt(row.forced_tare, DEFAULT_PLU_EXTENDED.forced_tare, 0, 4),
+    override_sales_mode: parseClampedInt(
+      row.override_sales_mode,
+      DEFAULT_PLU_EXTENDED.override_sales_mode,
+      0,
+      34,
+    ),
+    date_offset_3: parseClampedInt(row.date_offset_3, DEFAULT_PLU_EXTENDED.date_offset_3, 0, 999),
+    date_print_control_3: parseClampedInt(
+      row.date_print_control_3,
+      DEFAULT_PLU_EXTENDED.date_print_control_3,
+      0,
+      3,
+    ),
+    message_id_1: parseClampedInt(row.message_id_1, DEFAULT_PLU_EXTENDED.message_id_1, 0, 999_999),
+    message_id_2: parseClampedInt(row.message_id_2, DEFAULT_PLU_EXTENDED.message_id_2, 0, 999_999),
+    extra_message_ids: Array.from({ length: 8 }, (_, idx) =>
+      parseClampedInt(row[`message_id_${idx + 3}`], 0, 0, 999_999),
+    ),
+    message_category_ids: Array.from({ length: 10 }, (_, idx) =>
+      parseClampedInt(row[`message_category_id_${idx + 1}`], 14, 1, 9999),
+    ),
     label_format_type_control: parseClampedInt(
       row.label_format_type_control,
       DEFAULT_PLU_EXTENDED.label_format_type_control,
@@ -609,10 +740,6 @@ function centsToDecimalNumber(cents: number): number {
   return Number((cents / 100).toFixed(2));
 }
 
-function centsToDecimalString(cents: number): string {
-  return (cents / 100).toFixed(2);
-}
-
 function buildXlsxRow(plu: Plu, textAreaCount: number): Record<string, string | number | boolean> {
   const ext = normalizePluExtended(plu.extended);
   const record: Record<string, string | number | boolean> = {
@@ -662,11 +789,34 @@ function buildXlsxRow(plu: Plu, textAreaCount: number): Record<string, string | 
     trace_mode: ext.trace_mode,
     gtin: ext.gtin ?? "",
     nominal_weight: ext.nominal_weight,
+    nominal_weight_id: ext.nominal_weight_id,
     nominal_volume: ext.nominal_volume,
     proportional_tare_percent: centsToDecimalNumber(ext.proportional_tare),
     container_tare_type: ext.container_tare_type,
+    forced_tare: ext.forced_tare,
+    override_sales_mode: ext.override_sales_mode,
+    date_offset_3: ext.date_offset_3,
+    date_print_control_3: ext.date_print_control_3,
     message_id_1: ext.message_id_1,
     message_id_2: ext.message_id_2,
+    message_id_3: ext.extra_message_ids[0] ?? 0,
+    message_id_4: ext.extra_message_ids[1] ?? 0,
+    message_id_5: ext.extra_message_ids[2] ?? 0,
+    message_id_6: ext.extra_message_ids[3] ?? 0,
+    message_id_7: ext.extra_message_ids[4] ?? 0,
+    message_id_8: ext.extra_message_ids[5] ?? 0,
+    message_id_9: ext.extra_message_ids[6] ?? 0,
+    message_id_10: ext.extra_message_ids[7] ?? 0,
+    message_category_id_1: ext.message_category_ids[0] ?? 14,
+    message_category_id_2: ext.message_category_ids[1] ?? 14,
+    message_category_id_3: ext.message_category_ids[2] ?? 14,
+    message_category_id_4: ext.message_category_ids[3] ?? 14,
+    message_category_id_5: ext.message_category_ids[4] ?? 14,
+    message_category_id_6: ext.message_category_ids[5] ?? 14,
+    message_category_id_7: ext.message_category_ids[6] ?? 14,
+    message_category_id_8: ext.message_category_ids[7] ?? 14,
+    message_category_id_9: ext.message_category_ids[8] ?? 14,
+    message_category_id_10: ext.message_category_ids[9] ?? 14,
     label_format_type_control: ext.label_format_type_control,
     nutritional_label_format_id: ext.nutritional_label_format_id,
     promo_enabled: ext.promo_enabled,
@@ -695,96 +845,42 @@ function buildXlsxRow(plu: Plu, textAreaCount: number): Record<string, string | 
   return record;
 }
 
-function buildCsvRow(plu: Plu, textAreaCount: number): string[] {
-  const ext = normalizePluExtended(plu.extended);
-  const core: string[] = [
-    String(plu.key.did),
-    String(plu.key.plu),
-    escapeCsvCell(plu.description),
-    escapeCsvCell(plu.button_text ?? ""),
-    centsToDecimalString(plu.price_1),
-    centsToDecimalString(plu.price_2),
-    centsToDecimalString(plu.price_3),
-    plu.product_type,
-    escapeCsvCell(plu.ean ?? ""),
-    escapeCsvCell(plu.sku ?? ""),
-    String(plu.group_id),
-    String(plu.barcode_format_id),
-    String(plu.label_format_id),
-    plu.tare_id !== null ? String(plu.tare_id) : "",
-    plu.tare_grams !== null ? String(plu.tare_grams) : "",
-    String(plu.date_offset_1),
-    String(plu.date_print_control_1),
-    String(plu.date_offset_2),
-    String(plu.date_print_control_2),
-    String(plu.tax_rate_id_1),
-    String(plu.tax_rate_id_2),
-  ];
-
-  for (let i = 0; i < textAreaCount; i++) {
-    core.push(escapeCsvCell(plu.text_areas[i] ?? ""));
-  }
-
-  core.push(
-    String(ext.info_voucher_id),
-    String(ext.barcode_enabled),
-    String(ext.sales_only),
-    String(ext.logo_media_id),
-    String(ext.logo_enabled),
-    String(ext.logo_type),
-    String(ext.logo_promo_mode),
-    String(ext.price_base),
-    String(ext.item_count),
-    String(ext.open_plu),
-    centsToDecimalString(ext.cost_price),
-    centsToDecimalString(ext.margin_basis_points),
-    String(ext.traceable),
-    String(ext.trace_linked),
-    String(ext.trace_scheme_id),
-    String(ext.trace_mode),
-    escapeCsvCell(ext.gtin ?? ""),
-    String(ext.nominal_weight),
-    String(ext.nominal_volume),
-    centsToDecimalString(ext.proportional_tare),
-    String(ext.container_tare_type),
-    String(ext.message_id_1),
-    String(ext.message_id_2),
-    String(ext.label_format_type_control),
-    String(ext.nutritional_label_format_id),
-    String(ext.promo_enabled),
-    String(ext.promo_type),
-    String(ext.promo_discount_type),
-    centsToDecimalString(ext.promo_discount_percent),
-    centsToDecimalString(ext.promo_discount_amount),
-    centsToDecimalString(ext.promo_break_price_1),
-    centsToDecimalString(ext.promo_break_price_2),
-    String(ext.promo_weight_break_1),
-    String(ext.promo_weight_break_2),
-    String(ext.promo_item_break_1),
-    String(ext.promo_item_break_2),
-    String(ext.promo_items_free),
-    String(ext.promo_weight_free),
-    String(ext.promo_voucher_id),
-    centsToDecimalString(ext.promo_voucher_amount),
-    String(ext.promo_time_period_id),
-    String(ext.promo_message_id),
-    String(ext.promo_print_message),
-    String(ext.promo_item_qty_limit),
-    String(ext.promo_weight_qty_limit),
-    String(ext.promo_tx_limit),
-  );
-
-  return core;
+function buildCsvRowForHeaders(plu: Plu, headers: string[], textAreaCount: number): string[] {
+  const row = buildXlsxRow(plu, textAreaCount);
+  const moneyKeys = new Set([
+    "price_1",
+    "price_2",
+    "price_3",
+    "cost_price",
+    "margin_percent",
+    "proportional_tare_percent",
+    "promo_discount_percent",
+    "promo_discount_amount",
+    "promo_break_price_1",
+    "promo_break_price_2",
+    "promo_voucher_amount",
+  ]);
+  return headers.map((h) => {
+    const val = row[h];
+    if (val === undefined || val === null) {
+      return "";
+    }
+    if (typeof val === "number" && moneyKeys.has(h)) {
+      return val.toFixed(2);
+    }
+    return typeof val === "string" ? escapeCsvCell(val) : String(val);
+  });
 }
 
 /**
- * Serializes a list of PLUs into RFC-4180 CSV with decimal prices (e.g. 45.00).
+ * Serializes a list of PLUs into RFC-4180 CSV with decimal prices (e.g. 45.00),
+ * adapting exported columns to `fleetMode`.
  */
-export function serializePlusToCsv(plus: Plu[]): string {
-  const { headers, textAreaCount } = buildExportHeaders(plus);
+export function serializePlusToCsv(plus: Plu[], fleetMode: CatalogFleetMode = "mixed"): string {
+  const { headers, textAreaCount } = buildExportHeaders(plus, fleetMode);
   const lines: string[] = [headers.join(",")];
   for (const plu of plus) {
-    lines.push(buildCsvRow(plu, textAreaCount).join(","));
+    lines.push(buildCsvRowForHeaders(plu, headers, textAreaCount).join(","));
   }
   return lines.join("\n");
 }
@@ -814,17 +910,206 @@ export function parsePlusFromCsv(csv: string, storeId: string): Plu[] {
 }
 
 /**
- * Exports PLUs to an Excel `.xlsx` binary buffer.
+ * Exports PLUs to an Excel `.xlsx` binary buffer, adapting columns to `fleetMode`.
  */
-export function exportPlusToXlsxBuffer(plus: Plu[]): Uint8Array {
-  const { headers, textAreaCount } = buildExportHeaders(plus);
-  const rows = plus.map((plu) => buildXlsxRow(plu, textAreaCount));
+export function exportPlusToXlsxBuffer(
+  plus: Plu[],
+  fleetMode: CatalogFleetMode = "mixed",
+): Uint8Array {
+  const { headers, textAreaCount } = buildExportHeaders(plus, fleetMode);
+  const rows = plus.map((plu) => {
+    const full = buildXlsxRow(plu, textAreaCount);
+    const filtered: Record<string, string | number | boolean> = {};
+    for (const h of headers) {
+      const val = full[h];
+      if (val !== undefined) {
+        filtered[h] = val;
+      }
+    }
+    return filtered;
+  });
 
   const sheet = XLSX.utils.json_to_sheet(rows, { header: headers });
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, "PLUs");
   const out = XLSX.write(workbook, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
   return new Uint8Array(out);
+}
+
+export interface CatalogImportIssue {
+  row: number | null;
+  key: string | null;
+  field: string;
+  message: string;
+}
+
+export interface CatalogImportValidation {
+  blockingErrors: CatalogImportIssue[];
+  warnings: CatalogImportIssue[];
+}
+
+/**
+ * Validates imported PLUs against the store's active `CatalogFleetMode`, flagging blocking
+ * protocol incompatibilities for single-family fleets and cross-family warnings.
+ */
+export function validateImportedPlusForFleetMode(
+  plus: Plu[],
+  fleetMode: CatalogFleetMode,
+): CatalogImportValidation {
+  const blockingErrors: CatalogImportIssue[] = [];
+  const warnings: CatalogImportIssue[] = [];
+
+  for (let i = 0; i < plus.length; i++) {
+    const plu = plus[i];
+    if (!plu) {
+      continue;
+    }
+    const row = i + 2; // 1-based header + row index
+    const key = `${plu.key.did}:${plu.key.plu}`;
+    const ext = normalizePluExtended(plu.extended);
+    const ean = (plu.ean ?? "").trim();
+
+    if (fleetMode === "xs_only") {
+      if (plu.key.did > 99) {
+        blockingErrors.push({
+          row,
+          key,
+          field: "did",
+          message: `DID ${plu.key.did} supera el máximo de XS (0–99).`,
+        });
+      }
+      if (plu.key.plu > 9_999_999_999_999) {
+        blockingErrors.push({
+          row,
+          key,
+          field: "plu",
+          message: `PLU ${plu.key.plu} tiene 14 dígitos (XS admite hasta 13).`,
+        });
+      }
+      if (ean.length > 0 && /\D/.test(ean)) {
+        blockingErrors.push({
+          row,
+          key,
+          field: "ean",
+          message: `EAN "${ean}" no numérico no es compatible con XS.`,
+        });
+      }
+      if (plu.group_id > 99) {
+        warnings.push({
+          row,
+          key,
+          field: "group_id",
+          message: `Grupo ${plu.group_id} > 99 se ajustará a 99 en XS.`,
+        });
+      }
+      if (plu.label_format_id > 99) {
+        warnings.push({
+          row,
+          key,
+          field: "label_format_id",
+          message: `Formato de etiqueta ${plu.label_format_id} > 99 usará PFID 0 en XS.`,
+        });
+      }
+      if (ext.nominal_weight > 9999) {
+        warnings.push({
+          row,
+          key,
+          field: "nominal_weight",
+          message: `Peso nominal ${ext.nominal_weight} g > 9,999 g se ajustará en XS.`,
+        });
+      }
+      if (plu.tare_grams && plu.tare_grams > 0 && !plu.tare_id) {
+        warnings.push({
+          row,
+          key,
+          field: "tare_grams",
+          message: `Tara directa ${plu.tare_grams} g (XTi) sin tare_id para XS.`,
+        });
+      }
+      if (plu.text_areas.length > 6 || plu.button_text || plu.sku || ext.date_offset_3 > 0) {
+        warnings.push({
+          row,
+          key,
+          field: "xti_fields",
+          message: "Contiene campos exclusivos de XTi que XS ignorará.",
+        });
+      }
+    } else if (fleetMode === "xti_only") {
+      if (plu.key.did === 0) {
+        blockingErrors.push({
+          row,
+          key,
+          field: "did",
+          message: "DID 0 no es soportado en básculas XTi (requiere DID >= 1).",
+        });
+      }
+      if (plu.date_print_control_1 === 4 || plu.date_print_control_2 === 4) {
+        warnings.push({
+          row,
+          key,
+          field: "date_print_control",
+          message: "Control de fecha 4 (XS) se ajustará a 3 en XTi.",
+        });
+      }
+      if (plu.price_3 > 0) {
+        warnings.push({
+          row,
+          key,
+          field: "price_3",
+          message: "Precio 3 (XS) no existe en XTi.",
+        });
+      }
+      if (
+        plu.product_type === "fixed_price" ||
+        plu.product_type === "manual_weight" ||
+        plu.product_type === "negative_by_count"
+      ) {
+        warnings.push({
+          row,
+          key,
+          field: "product_type",
+          message: `Tipo "${plu.product_type}" (XS) se mapeará al tipo equivalente en XTi.`,
+        });
+      }
+    } else {
+      if (plu.key.did === 0 || plu.key.did > 99) {
+        warnings.push({
+          row,
+          key,
+          field: "did",
+          message:
+            plu.key.did === 0
+              ? "DID 0 solo aplica en XS (requiere remapeo/omisión en XTi)."
+              : `DID ${plu.key.did} > 99 solo aplica en XTi.`,
+        });
+      }
+      if (plu.key.plu > 9_999_999_999_999) {
+        warnings.push({
+          row,
+          key,
+          field: "plu",
+          message: "PLU de 14 dígitos solo es compatible con XTi.",
+        });
+      }
+      if (ean.length > 0 && /\D/.test(ean)) {
+        warnings.push({
+          row,
+          key,
+          field: "ean",
+          message: `EAN "${ean}" no numérico solo es compatible con XTi.`,
+        });
+      } else if (ean.length > 1 && ean.startsWith("0")) {
+        warnings.push({
+          row,
+          key,
+          field: "ean",
+          message: `EAN "${ean}" perderá ceros iniciales en XS.`,
+        });
+      }
+    }
+  }
+
+  return { blockingErrors, warnings };
 }
 
 /**

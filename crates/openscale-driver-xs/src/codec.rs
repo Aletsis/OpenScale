@@ -161,10 +161,10 @@ pub fn encode_plu_write(
     let nominal_val = if plu.product_type == ProductType::ByVolume {
         ext.nominal_volume.min(65000)
     } else {
-        ext.nominal_weight.min(9999)
+        ext.nominal_weight.min(9999) as u16
     };
     rec[0x0A..0x0C].copy_from_slice(&nominal_val.to_be_bytes());
-    rec[0x0C] = u8::try_from(plu.group_id).unwrap_or(0);
+    rec[0x0C] = plu.group_id.min(99) as u8;
     let wire_p1 = if ext.open_plu {
         0
     } else {
@@ -174,20 +174,28 @@ pub fn encode_plu_write(
     rec[0x11] = ext.item_count.clamp(1, 99); // PMN (1..=99, default 1)
     rec[0x12..0x16].copy_from_slice(&plu.price_2.as_u32()?.to_be_bytes());
     rec[0x16..0x1A].copy_from_slice(&plu.price_3.as_u32()?.to_be_bytes());
-    rec[0x1A] = plu.tare_id.and_then(|v| u8::try_from(v).ok()).unwrap_or(0);
+    rec[0x1A] = plu
+        .tare_id
+        .filter(|&v| v <= 39)
+        .map(|v| v as u8)
+        .unwrap_or(0);
     rec[0x1B] = if (1..=4).contains(&ext.label_format_type_control) {
         99 + ext.label_format_type_control // 100..=103 for LFTC 1..=4
+    } else if plu.label_format_id <= 99 {
+        plu.label_format_id as u8
     } else {
-        u8::try_from(plu.label_format_id).unwrap_or(0)
+        // XTi allows PFID 100..=120, but XS reserves 100..=103 for nutritional formats;
+        // fall back to 0 (scale default) instead of triggering an unintended format.
+        0
     };
     rec[0x1C..0x24].copy_from_slice(&ean_num.to_be_bytes());
-    rec[0x24] = ext.message_id_1.min(99);
-    rec[0x25] = ext.message_id_2.min(99);
-    rec[0x26..0x28].copy_from_slice(&plu.date_offset_1.to_be_bytes());
-    rec[0x28] = plu.date_print_control_1;
-    rec[0x29..0x2B].copy_from_slice(&plu.date_offset_2.to_be_bytes());
-    rec[0x2B] = plu.date_print_control_2;
-    rec[0x2D] = ((plu.tax_rate_id_1 & 0x0F) << 4) | (plu.tax_rate_id_2 & 0x0F);
+    rec[0x24] = ext.message_id_1.min(99) as u8;
+    rec[0x25] = ext.message_id_2.min(99) as u8;
+    rec[0x26..0x28].copy_from_slice(&plu.date_offset_1.min(999).to_be_bytes());
+    rec[0x28] = plu.date_print_control_1.min(4);
+    rec[0x29..0x2B].copy_from_slice(&plu.date_offset_2.min(999).to_be_bytes());
+    rec[0x2B] = plu.date_print_control_2.min(4);
+    rec[0x2D] = ((plu.tax_rate_id_1.min(9) & 0x0F) << 4) | (plu.tax_rate_id_2.min(9) & 0x0F);
     rec[0x2E] = (ext.promo_message_id.min(99) << 1) | (ext.promo_print_message & 0x01);
     let mut flags_2f: u8 = 0;
     if ext.price_base == 4 || ext.price_base == 10 {
@@ -221,7 +229,11 @@ pub fn encode_plu_write(
     }
     rec[0x3F] = ext.info_voucher_id.min(99);
     rec[0x40] = ext.trace_scheme_id.clamp(1, 9);
-    rec[0x41] = u8::try_from(plu.barcode_format_id).unwrap_or(0);
+    rec[0x41] = if plu.barcode_format_id <= 32 {
+        plu.barcode_format_id as u8
+    } else {
+        0
+    };
     rec[0x46] = product_type_to_xs_byte(plu.product_type);
     if let Some(flags) = preserved_internal_flags {
         rec[0x4F..0x51].copy_from_slice(&flags);
@@ -295,9 +307,9 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
     let proportional_tare = u16::from_be_bytes([rec[0x08], rec[0x09]]);
     let nominal_raw = u16::from_be_bytes([rec[0x0A], rec[0x0B]]);
     let (nominal_weight, nominal_volume) = if product_type == ProductType::ByVolume {
-        (0, nominal_raw)
+        (0u32, nominal_raw)
     } else {
-        (nominal_raw, 0)
+        (u32::from(nominal_raw), 0u16)
     };
     let (label_format_id, label_format_type_control, nutritional_label_format_id) =
         if (100..=103).contains(&rec[0x1B]) {
@@ -341,8 +353,8 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
         nominal_weight,
         nominal_volume,
         proportional_tare,
-        message_id_1: rec[0x24],
-        message_id_2: rec[0x25],
+        message_id_1: u32::from(rec[0x24]),
+        message_id_2: u32::from(rec[0x25]),
         label_format_type_control,
         nutritional_label_format_id,
         promo_message_id: rec[0x2E] >> 1,

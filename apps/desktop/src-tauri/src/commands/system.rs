@@ -1,6 +1,7 @@
 use openscale_app::{
     InstallCheckResult, default_system_data_dir, inspect_installation_with_fallback,
 };
+use openscale_domain::{CatalogFleetMode, FleetModeSummary};
 use openscale_storage::repos::ScaleConfigProfile;
 use tauri::State;
 
@@ -28,6 +29,29 @@ pub async fn check_version_transition(
                 e,
             )
         })
+}
+
+#[tauri::command]
+pub async fn get_fleet_mode_summary(
+    state: State<'_, DesktopState>,
+) -> Result<FleetModeSummary, String> {
+    state
+        .app
+        .get_fleet_mode_summary()
+        .await
+        .map_err(|e| log_cmd_err("get_fleet_mode_summary", "", e))
+}
+
+#[tauri::command]
+pub async fn set_initial_fleet_mode(
+    state: State<'_, DesktopState>,
+    mode: CatalogFleetMode,
+) -> Result<FleetModeSummary, String> {
+    state
+        .app
+        .set_initial_fleet_mode(mode)
+        .await
+        .map_err(|e| log_cmd_err("set_initial_fleet_mode", &format!("mode={mode:?}"), e))
 }
 
 #[tauri::command]

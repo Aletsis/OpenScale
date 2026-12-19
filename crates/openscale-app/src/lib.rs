@@ -12,6 +12,7 @@ pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
 pub mod install;
+pub mod migration_engine;
 mod persistence_issues;
 pub mod scale_manager;
 pub mod service;
@@ -43,6 +44,11 @@ pub use install::{
     classify_version_transition, default_system_data_dir, default_user_data_dir,
     inspect_installation, inspect_installation_with_fallback, read_manifest, record_installation,
     record_installation_with_fallback,
+};
+pub use migration_engine::{
+    CatalogMigrationApplyRequest, CatalogMigrationApplyResult, MigrationDiagnosticReport,
+    MigrationDirection, MigrationIssue, MigrationSeverity, PluEanUpdate, PluKeyRemap,
+    ProposedTareCreation,
 };
 pub use scale_manager::{ScaleHandle, ScaleManager, forward_scale_events};
 pub use service::{

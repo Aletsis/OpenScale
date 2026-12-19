@@ -2,6 +2,86 @@ export const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 export type ScaleFamily = "avery_berkel_xs" | "avery_berkel_xti";
 
+export type CatalogFleetMode = "xs_only" | "xti_only" | "mixed";
+
+export type FleetModeSource = "scales" | "initial_setting" | "default";
+
+export interface FleetModeSummary {
+  mode: CatalogFleetMode;
+  source: FleetModeSource;
+  xs_count: number;
+  xti_count: number;
+  has_xti_51: boolean;
+  needs_initial_mode_setup: boolean;
+  initial_fleet_mode: CatalogFleetMode | null;
+}
+
+export type MigrationDirection = "xs_to_mixed" | "xti_to_mixed" | "mixed_audit";
+export type MigrationSeverity = "blocking" | "adaptable" | "info";
+
+export interface MigrationIssue {
+  severity: MigrationSeverity;
+  category: string;
+  plu_key: PluKey | null;
+  description: string;
+  current_value: string;
+  suggested_action: string;
+  suggested_target_key?: PluKey | null;
+}
+
+export interface ProposedTareCreation {
+  cid: number;
+  weight_grams: number;
+  name: string;
+  affected_plu_count: number;
+}
+
+export interface MigrationDiagnosticReport {
+  direction: MigrationDirection;
+  total_plus: number;
+  blocking_count: number;
+  adaptable_count: number;
+  info_count: number;
+  issues: MigrationIssue[];
+  proposed_tares: ProposedTareCreation[];
+  missing_xs_pfids: number[];
+  missing_xti_pfids: number[];
+  missing_xs_bids: number[];
+  missing_xti_bids: number[];
+}
+
+export interface PluKeyRemap {
+  from: PluKey;
+  to: PluKey;
+}
+
+export interface PluEanUpdate {
+  key: PluKey;
+  new_ean: string | null;
+}
+
+export interface CatalogMigrationApplyRequest {
+  key_remaps: PluKeyRemap[];
+  ean_updates: PluEanUpdate[];
+  create_tares: ProposedTareCreation[];
+  normalize_dpc_4_to_3: boolean;
+  clamp_xs_pfid_over_99: boolean;
+  clamp_xs_group_over_99: boolean;
+  clamp_xs_nwv_over_9999: boolean;
+}
+
+export interface CatalogMigrationApplyResult {
+  backup_id: string | null;
+  remapped_keys: number;
+  updated_branch_plus: number;
+  updated_branch_prices: number;
+  updated_sync_checksums: number;
+  updated_keyboards: number;
+  created_tares: number;
+  updated_plus: number;
+  warnings: string[];
+}
+
 export type ScaleStatus = "unknown" | "online" | "offline" | "syncing" | "error";
 
 export type ProductType =
@@ -202,13 +282,22 @@ export interface PluExtended {
 
   // Cantidad (Weighing)
   nominal_weight: number;
+  nominal_weight_id: number;
   nominal_volume: number;
   proportional_tare: number;
   container_tare_type: number;
+  forced_tare: number;
+  override_sales_mode: number;
+
+  // Fechas extra (XTi)
+  date_offset_3: number;
+  date_print_control_3: number;
 
   // Texto de etiquetas (Label Text)
   message_id_1: number;
   message_id_2: number;
+  extra_message_ids: number[];
+  message_category_ids: number[];
 
   // Nutrición (Nutrition)
   label_format_type_control: number;

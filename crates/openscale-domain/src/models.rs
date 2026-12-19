@@ -237,6 +237,10 @@ fn default_pfidnl() -> u8 {
     100
 }
 
+fn default_osm() -> u8 {
+    34
+}
+
 /// Atributos extendidos de PLU compatibles con MXBusiness: códigos de barras, medios,
 /// precios, trazabilidad, cantidades, textos de etiqueta, nutrición y promociones.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,26 +307,49 @@ pub struct PluExtended {
     pub gtin: Option<String>,
 
     // Cantidad (Weighing)
-    /// `NWV` — Nominal weight value (`0..=9999` g).
+    /// `NWV` — Nominal weight value (`0..=9999` g on XS, `0..=999999` g on XTi).
     #[serde(default)]
-    pub nominal_weight: u16,
+    pub nominal_weight: u32,
+    /// `NWID` — XTi Nominal weight ID (`0..=99`).
+    #[serde(default)]
+    pub nominal_weight_id: u8,
     /// `NV` — Nominal volume (`0..=65000` ml).
     #[serde(default)]
     pub nominal_volume: u16,
-    /// `PTV` — Proportional tare value (`0..=9999`, hundredths of %).
+    /// `PTV` — Proportional tare value (`0..=9999`, hundredths of %; XS only).
     #[serde(default)]
     pub proportional_tare: u16,
     /// `CTTY` — Container tare type (`0` = reference).
     #[serde(default)]
     pub container_tare_type: u8,
+    /// `FT` — XTi Forced tare (`0..=2` on XTi 5.1, `0..=4` on XTi 5.3).
+    #[serde(default)]
+    pub forced_tare: u8,
+    /// `OSM` — XTi Override sales mode (`0`, `25`, `33`, `34`; default `34`).
+    #[serde(default = "default_osm")]
+    pub override_sales_mode: u8,
+
+    // Fechas extra (XTi)
+    /// `DO3` — XTi third date offset (`0..=999` days).
+    #[serde(default)]
+    pub date_offset_3: u16,
+    /// `DPC3` — XTi third date print control (`0..=3`).
+    #[serde(default)]
+    pub date_print_control_3: u8,
 
     // Texto de etiquetas (Label Text)
-    /// `STRID1` — Sales message ID 1 (`0..=99`).
+    /// `STRID1` — Sales message ID 1 (`0..=99` on XS, `0..=999999` on XTi).
     #[serde(default)]
-    pub message_id_1: u8,
-    /// `STRID2` — Sales message ID 2 (`0..=99`).
+    pub message_id_1: u32,
+    /// `STRID2` — Sales message ID 2 (`0..=99` on XS, `0..=999999` on XTi).
     #[serde(default)]
-    pub message_id_2: u8,
+    pub message_id_2: u32,
+    /// `STRID3..=STRID10` — Extra XTi sales message IDs (up to 8 slots, `0..=999999`).
+    #[serde(default)]
+    pub extra_message_ids: Vec<u32>,
+    /// `STTID1..=STTID10` — XTi message category IDs (up to 10 slots, `1..=9999`, default `14`).
+    #[serde(default)]
+    pub message_category_ids: Vec<u16>,
 
     // Nutrición (Nutrition)
     /// `LFTC` — Print format type control (`0` = normal `PFID`, `1..=4` = nutri formats 100..103).
@@ -419,11 +446,18 @@ impl Default for PluExtended {
             trace_mode: 0,
             gtin: None,
             nominal_weight: 0,
+            nominal_weight_id: 0,
             nominal_volume: 0,
             proportional_tare: 0,
             container_tare_type: 0,
+            forced_tare: 0,
+            override_sales_mode: 34,
+            date_offset_3: 0,
+            date_print_control_3: 0,
             message_id_1: 0,
             message_id_2: 0,
+            extra_message_ids: Vec::new(),
+            message_category_ids: Vec::new(),
             label_format_type_control: 0,
             nutritional_label_format_id: 100,
             promo_enabled: false,
@@ -562,8 +596,10 @@ impl Plu {
             ext.trace_scheme_id,
             ext.trace_mode,
             ext.container_tare_type,
-            ext.message_id_1,
-            ext.message_id_2,
+            ext.nominal_weight_id,
+            ext.forced_tare,
+            ext.override_sales_mode,
+            ext.date_print_control_3,
             ext.label_format_type_control,
             ext.nutritional_label_format_id,
             u8::from(ext.promo_enabled),
@@ -577,6 +613,17 @@ impl Plu {
         hasher.update(ext.nominal_weight.to_be_bytes());
         hasher.update(ext.nominal_volume.to_be_bytes());
         hasher.update(ext.proportional_tare.to_be_bytes());
+        hasher.update(ext.date_offset_3.to_be_bytes());
+        hasher.update(ext.message_id_1.to_be_bytes());
+        hasher.update(ext.message_id_2.to_be_bytes());
+        hasher.update((ext.extra_message_ids.len() as u32).to_be_bytes());
+        for &id in &ext.extra_message_ids {
+            hasher.update(id.to_be_bytes());
+        }
+        hasher.update((ext.message_category_ids.len() as u32).to_be_bytes());
+        for &cat in &ext.message_category_ids {
+            hasher.update(cat.to_be_bytes());
+        }
         hasher.update(ext.promo_discount_percent.to_be_bytes());
         hasher.update(ext.promo_discount_amount.0.to_be_bytes());
         hasher.update(ext.promo_break_price_1.0.to_be_bytes());
