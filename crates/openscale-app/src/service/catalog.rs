@@ -559,5 +559,43 @@ impl OpenScaleApp {
         Ok(res)
     }
 
+    /// Previews renumbering whole departments, without writing anything.
+    pub async fn plan_department_moves(
+        &self,
+        moves: &[crate::department_moves::DepartmentMove],
+    ) -> Result<crate::department_moves::DepartmentMovePlan, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        crate::department_moves::plan_department_moves(&self.db, self.store_id, moves).await
+    }
+
+    /// Applies department moves the user reviewed with [`Self::plan_department_moves`].
+    pub async fn apply_department_moves(
+        &self,
+        req: crate::department_moves::DepartmentMoveApplyRequest,
+        backups_dir: Option<&std::path::Path>,
+        app_version: &str,
+    ) -> Result<crate::department_moves::DepartmentMoveResult, AppError> {
+        self.authorize(Permission::EditPlu)?;
+        self.authorize(Permission::ManageMasterTables)?;
+        let res =
+            crate::department_moves::apply_department_moves(self, &req, backups_dir, app_version)
+                .await?;
+        let moves: Vec<_> = req.moves.iter().map(|m| [m.from_did, m.to_did]).collect();
+        self.record_audit(
+            "department_moves",
+            "department",
+            None,
+            Some(json!({
+                "moves": moves,
+                "backup_id": res.backup_id,
+                "moved_plus": res.moved_plus,
+                "removed_plus": res.removed_plus,
+                "updated_keyboards": res.updated_keyboards,
+            })),
+        )
+        .await;
+        Ok(res)
+    }
+
     // --- Master Tables (v0.2) ---
 }

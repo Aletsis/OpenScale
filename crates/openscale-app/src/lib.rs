@@ -6,12 +6,14 @@
 pub mod audit_engine;
 pub mod backup_engine;
 pub mod context;
+pub mod department_moves;
 pub mod error;
 pub mod hardware;
 pub mod health_monitor;
 pub mod identity;
 pub mod import_engine;
 pub mod install;
+mod key_remap;
 pub mod migration_engine;
 mod persistence_issues;
 pub mod scale_manager;
@@ -31,6 +33,11 @@ pub use backup_engine::{
     ScheduledBackupResult, decode_osbak, encode_osbak, read_osbak_manifest, sha256_hex,
 };
 pub use context::ExecutionContext;
+pub use department_moves::{
+    DepartmentMove, DepartmentMoveApplyRequest, DepartmentMovePlan, DepartmentMovePreview,
+    DepartmentMoveResult, MoveScaleImpact, MovedPlu, OccupiedAction, PluCollision,
+    PluCollisionAction, PluCollisionDecision,
+};
 pub use error::AppError;
 pub use health_monitor::{DEFAULT_HEALTH_CHECK_INTERVAL, ScaleHealthCheckResult};
 pub use identity::{DiscoveredScaleMatch, ScaleIdentityStatus, classify_discovered_scales};

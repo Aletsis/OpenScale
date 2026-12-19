@@ -14,11 +14,11 @@ use openscale_domain::{PluKey, ProductType, ScaleFamily, SyncMetadata, Tare};
 use openscale_storage::repos::{MasterTablesRepository, PluRepository};
 use openscale_storage::{Database, StorageError};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use uuid::Uuid;
 
 use crate::backup_engine::{BackupTrigger, DatabaseBackupSelection};
 use crate::error::AppError;
+use crate::key_remap::{KeyboardRemap, remap_plu_keys, rewrite_keyboards};
 use crate::service::OpenScaleApp;
 
 /// Direction of a catalog coexistence migration.
@@ -687,114 +687,17 @@ async fn apply_migration_sql_tx(
 
     if !effective_remaps.is_empty() {
         let store_str = store_id.to_string();
+        let counts = remap_plu_keys(&mut tx, &store_str, now_str, effective_remaps).await?;
+        remapped_keys = counts.catalog;
+        updated_branch_plus = counts.branch_plus;
+        updated_branch_prices = counts.branch_prices;
+        stale_scale_copies = counts.stale_scale_copies;
 
-        // Every source leaves its key before any destination is filled. Otherwise chains and swaps
-        // (0 -> 5 while 5 -> 8) would hit the unique keys. Real department numbers are never negative.
-        for (idx, remap) in effective_remaps.iter().enumerate() {
-            let parked = (parked_did(idx), remap.to.plu as i64);
-            let from = key_columns(remap.from);
-            remapped_keys += move_catalog_key(&mut tx, &store_str, now_str, from, parked).await?;
-            move_branch_key(&mut tx, BRANCH_PLUS, &store_str, from, parked).await?;
-            move_branch_key(&mut tx, BRANCH_PRICES, &store_str, from, parked).await?;
-        }
-
-        for (idx, remap) in effective_remaps.iter().enumerate() {
-            let parked = (parked_did(idx), remap.to.plu as i64);
-            let to = key_columns(remap.to);
-
-            // Only leftovers of deleted PLUs can still be here; the request was checked for
-            // collisions with active ones.
-            sqlx::query(
-                "DELETE FROM plus WHERE store_id = ? AND did = ? AND plu_number = ? AND deleted_at IS NOT NULL",
-            )
-            .bind(&store_str)
-            .bind(to.0)
-            .bind(to.1)
-            .execute(&mut *tx)
-            .await?;
-            clear_branch_key(&mut tx, BRANCH_PLUS, &store_str, to).await?;
-            clear_branch_key(&mut tx, BRANCH_PRICES, &store_str, to).await?;
-
-            move_catalog_key(&mut tx, &store_str, now_str, parked, to).await?;
-            updated_branch_plus +=
-                move_branch_key(&mut tx, BRANCH_PLUS, &store_str, parked, to).await?;
-            updated_branch_prices +=
-                move_branch_key(&mut tx, BRANCH_PRICES, &store_str, parked, to).await?;
-
-            // Checksums describe what each scale physically holds, so the old key keeps its row:
-            // that is how a sync with deletes knows it still has to remove it. A scale that already
-            // holds the destination key must receive it again.
-            sqlx::query(
-                r#"
-                UPDATE scale_plu_checksums SET delta_hash = ''
-                WHERE did = ? AND plu_number = ?
-                  AND scale_id IN (SELECT id FROM scales WHERE store_id = ?)
-                "#,
-            )
-            .bind(to.0)
-            .bind(to.1)
-            .bind(&store_str)
-            .execute(&mut *tx)
-            .await?;
-            let held: i64 = sqlx::query_scalar(
-                r#"
-                SELECT COUNT(*) FROM scale_plu_checksums
-                WHERE did = ? AND plu_number = ?
-                  AND scale_id IN (SELECT id FROM scales WHERE store_id = ?)
-                "#,
-            )
-            .bind(i64::from(remap.from.did))
-            .bind(remap.from.plu as i64)
-            .bind(&store_str)
-            .fetch_one(&mut *tx)
-            .await?;
-            stale_scale_copies += held as usize;
-        }
-
-        let remap_lookup: HashMap<PluKey, PluKey> =
-            effective_remaps.iter().map(|r| (r.from, r.to)).collect();
-        let kb_rows = sqlx::query(
-            "SELECT id, definition_json, raw_xml FROM keyboard_designs WHERE store_id = ? AND deleted_at IS NULL",
-        )
-        .bind(&store_str)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        for row in kb_rows {
-            let kb_id: String = row.try_get("id")?;
-            let def_json: String = row.try_get("definition_json")?;
-            let raw_xml: Option<String> = row.try_get("raw_xml")?;
-
-            let mut changed = false;
-            let mut next_def_json = def_json.clone();
-            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&def_json)
-                && rewrite_keyboard_json_plu_keys(&mut val, &remap_lookup)
-                && let Ok(serialized) = serde_json::to_string(&val)
-            {
-                next_def_json = serialized;
-                changed = true;
-            }
-
-            let mut next_xml = raw_xml.clone();
-            if let Some(ref xml) = raw_xml {
-                let (updated_xml, xml_changed) = rewrite_keyboard_xml_plu_keys(xml, &remap_lookup);
-                changed |= xml_changed;
-                next_xml = Some(updated_xml);
-            }
-
-            if changed {
-                sqlx::query(
-                    "UPDATE keyboard_designs SET definition_json = ?, raw_xml = ?, sync_version = sync_version + 1, updated_at = ? WHERE id = ?",
-                )
-                .bind(&next_def_json)
-                .bind(&next_xml)
-                .bind(now_str)
-                .bind(&kb_id)
-                .execute(&mut *tx)
-                .await?;
-                updated_keyboards += 1;
-            }
-        }
+        let keys = KeyboardRemap {
+            plus: effective_remaps.iter().map(|r| (r.from, r.to)).collect(),
+            departments: HashMap::new(),
+        };
+        updated_keyboards = rewrite_keyboards(&mut tx, &store_str, now_str, &keys).await?;
     }
 
     tx.commit().await?;
@@ -809,190 +712,6 @@ async fn apply_migration_sql_tx(
     ))
 }
 
-/// Keyboard operation that calls a PLU: `reference1` is the department and `reference2` the PLU.
-const KEYBOARD_OP_PLU: u64 = 300;
-
-const BRANCH_PLUS: &str = "branch_plus";
-const BRANCH_PRICES: &str = "branch_plu_prices";
-
-fn key_columns(key: PluKey) -> (i64, i64) {
-    (i64::from(key.did), key.plu as i64)
-}
-
-fn parked_did(idx: usize) -> i64 {
-    -1 - idx as i64
-}
-
-async fn move_catalog_key(
-    conn: &mut sqlx::SqliteConnection,
-    store_id: &str,
-    now_str: &str,
-    from: (i64, i64),
-    to: (i64, i64),
-) -> Result<usize, StorageError> {
-    let res = sqlx::query(
-        r#"
-        UPDATE plus
-        SET did = ?, plu_number = ?, sync_version = sync_version + 1, updated_at = ?
-        WHERE store_id = ? AND did = ? AND plu_number = ? AND deleted_at IS NULL
-        "#,
-    )
-    .bind(to.0)
-    .bind(to.1)
-    .bind(now_str)
-    .bind(store_id)
-    .bind(from.0)
-    .bind(from.1)
-    .execute(conn)
-    .await?;
-    Ok(res.rows_affected() as usize)
-}
-
-/// `table` must be [`BRANCH_PLUS`] or [`BRANCH_PRICES`]. Neither has a store column, so the store is
-/// matched through its branches.
-async fn move_branch_key(
-    conn: &mut sqlx::SqliteConnection,
-    table: &'static str,
-    store_id: &str,
-    from: (i64, i64),
-    to: (i64, i64),
-) -> Result<usize, StorageError> {
-    let sql = format!(
-        "UPDATE {table} SET did = ?, plu_number = ? WHERE did = ? AND plu_number = ? \
-         AND branch_id IN (SELECT id FROM branches WHERE store_id = ?)"
-    );
-    let res = sqlx::query(&sql)
-        .bind(to.0)
-        .bind(to.1)
-        .bind(from.0)
-        .bind(from.1)
-        .bind(store_id)
-        .execute(conn)
-        .await?;
-    Ok(res.rows_affected() as usize)
-}
-
-async fn clear_branch_key(
-    conn: &mut sqlx::SqliteConnection,
-    table: &'static str,
-    store_id: &str,
-    key: (i64, i64),
-) -> Result<(), StorageError> {
-    let sql = format!(
-        "DELETE FROM {table} WHERE did = ? AND plu_number = ? \
-         AND branch_id IN (SELECT id FROM branches WHERE store_id = ?)"
-    );
-    sqlx::query(&sql)
-        .bind(key.0)
-        .bind(key.1)
-        .bind(store_id)
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-/// Rewrites the PLU keys of a stored `KeyboardDesignModel`.
-fn rewrite_keyboard_json_plu_keys(
-    value: &mut serde_json::Value,
-    remap_lookup: &HashMap<PluKey, PluKey>,
-) -> bool {
-    let mut changed = false;
-    match value {
-        serde_json::Value::Object(map) => {
-            let number = |name: &str| map.get(name).and_then(serde_json::Value::as_u64);
-            if number("operationId") == Some(KEYBOARD_OP_PLU)
-                && let (Some(did), Some(plu)) = (number("reference1"), number("reference2"))
-                && let Some((from, to)) = lookup_remap(remap_lookup, did, plu)
-            {
-                map.insert("reference1".to_string(), serde_json::json!(to.did));
-                map.insert("reference2".to_string(), serde_json::json!(to.plu));
-                // The number printed on the key; a custom text is left alone.
-                let printed = map.get("pluNumber").and_then(serde_json::Value::as_str);
-                if printed == Some(from.plu.to_string().as_str()) {
-                    map.insert(
-                        "pluNumber".to_string(),
-                        serde_json::json!(to.plu.to_string()),
-                    );
-                }
-                changed = true;
-            }
-            for child in map.values_mut() {
-                changed |= rewrite_keyboard_json_plu_keys(child, remap_lookup);
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            for child in arr {
-                changed |= rewrite_keyboard_json_plu_keys(child, remap_lookup);
-            }
-        }
-        _ => {}
-    }
-    changed
-}
-
-/// Same as [`rewrite_keyboard_json_plu_keys`] for the `<menu>` XML sent to XTi scales.
-fn rewrite_keyboard_xml_plu_keys(
-    xml: &str,
-    remap_lookup: &HashMap<PluKey, PluKey>,
-) -> (String, bool) {
-    let mut out = String::with_capacity(xml.len());
-    let mut changed = false;
-    // Each piece starts at one `<key `, so a key's properties are never mixed with its neighbour's.
-    for (idx, piece) in xml.split("<key ").enumerate() {
-        if idx > 0 {
-            out.push_str("<key ");
-        }
-        let number = |name: &str| {
-            xml_property(piece, name).and_then(|range| piece[range].trim().parse::<u64>().ok())
-        };
-        let remap = if number("operation_id") == Some(KEYBOARD_OP_PLU)
-            && let (Some(did), Some(plu)) = (number("reference_1"), number("reference_2"))
-        {
-            lookup_remap(remap_lookup, did, plu)
-        } else {
-            None
-        };
-        let Some((from, to)) = remap else {
-            out.push_str(piece);
-            continue;
-        };
-        let mut piece = piece.to_string();
-        replace_xml_property(&mut piece, "reference_1", &to.did.to_string());
-        replace_xml_property(&mut piece, "reference_2", &to.plu.to_string());
-        if xml_property(&piece, "plu_number")
-            .is_some_and(|range| piece[range] == from.plu.to_string())
-        {
-            replace_xml_property(&mut piece, "plu_number", &to.plu.to_string());
-        }
-        out.push_str(&piece);
-        changed = true;
-    }
-    (out, changed)
-}
-
-fn lookup_remap(
-    remap_lookup: &HashMap<PluKey, PluKey>,
-    did: u64,
-    plu: u64,
-) -> Option<(PluKey, PluKey)> {
-    let from = PluKey::new(u32::try_from(did).ok()?, plu).ok()?;
-    remap_lookup.get(&from).map(|to| (from, *to))
-}
-
-/// Position of the text of `<property ... name="{name}">text</property>`.
-fn xml_property(xml: &str, name: &str) -> Option<std::ops::Range<usize>> {
-    let marker = format!("name=\"{name}\">");
-    let start = xml.find(&marker)? + marker.len();
-    let end = start + xml[start..].find('<')?;
-    Some(start..end)
-}
-
-fn replace_xml_property(xml: &mut String, name: &str, value: &str) {
-    if let Some(range) = xml_property(xml, name) {
-        xml.replace_range(range, value);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use openscale_domain::{
@@ -1002,11 +721,6 @@ mod tests {
     use openscale_storage::repos::{BranchRepository, KeyboardDesignRepository};
 
     use super::*;
-
-    const KEYBOARD_XML: &str = r#"<menu id="1"><keyboard reference="1"><keys>
-<key id="1"><property type="behaviour" name="operation_id">300</property><property type="behaviour" name="reference_1">150</property><property type="behaviour" name="reference_2">500</property><property type="text" name="plu_number">500</property><contains><key id="2"/></contains></key>
-<key id="3"><property type="behaviour" name="operation_id">144</property><property type="behaviour" name="reference_1">150</property><property type="behaviour" name="reference_2">500</property><property type="text" name="plu_number">500</property></key>
-</keys></keyboard></menu>"#;
 
     fn key(did: u32, plu: u64) -> PluKey {
         PluKey::new(did, plu).unwrap()
@@ -1165,31 +879,6 @@ mod tests {
         assert!(remap(&app, &db, &[(key(5, 1), key(6, 1))]).await.is_err());
     }
 
-    #[test]
-    fn keyboard_rewrite_changes_only_plu_keys() {
-        let lookup = HashMap::from([(key(150, 500), key(1, 501)), (key(1, 501), key(2, 7))]);
-        let (xml, changed) = rewrite_keyboard_xml_plu_keys(KEYBOARD_XML, &lookup);
-        assert!(changed);
-        let (plu_key, tare_key) = xml.split_once(r#"<key id="3">"#).unwrap();
-        assert!(plu_key.contains(r#"name="reference_1">1<"#));
-        assert!(plu_key.contains(r#"name="reference_2">501<"#));
-        assert!(plu_key.contains(r#"name="plu_number">501<"#));
-        assert!(plu_key.contains(r#"<contains><key id="2"/></contains>"#));
-        assert!(KEYBOARD_XML.ends_with(tare_key));
-
-        let mut json = serde_json::json!([
-            {"operationId": 300, "reference1": 150, "reference2": 500, "pluNumber": "Oferta"},
-            {"operationId": 144, "reference1": 150, "reference2": 500, "pluNumber": "500"},
-        ]);
-        let untouched = json[1].clone();
-        assert!(rewrite_keyboard_json_plu_keys(&mut json, &lookup));
-        assert_eq!(
-            json[0],
-            serde_json::json!({"operationId": 300, "reference1": 1, "reference2": 501, "pluNumber": "Oferta"})
-        );
-        assert_eq!(json[1], untouched);
-    }
-
     #[tokio::test]
     async fn suggestions_never_share_a_destination() {
         let db = Database::connect_in_memory().await.unwrap();
@@ -1299,7 +988,7 @@ mod tests {
                 capability_id: "xti".to_string(),
                 keyboard_type: 60,
                 definition_json: r#"{"keyboards":[{"keys":[{"id":1,"operationId":300,"reference1":150,"reference2":500,"pluNumber":"500"}]}]}"#.to_string(),
-                raw_xml: Some(KEYBOARD_XML.to_string()),
+                raw_xml: Some(crate::key_remap::tests::KEYBOARD_XML.to_string()),
                 source_scale_id: None,
                 meta: SyncMetadata::new(store_id),
             })
