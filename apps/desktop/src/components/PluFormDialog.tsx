@@ -472,6 +472,7 @@ export function PluFormDialog({
     const tareGramsVal = form.tareGrams.trim() ? Number.parseInt(form.tareGrams, 10) : null;
     const tareIdVal = parseIntClamped(form.tareId, 0, 0, 39);
 
+    const extraTextAreas = editingPlu?.text_areas.slice(6, 12) ?? [];
     const textAreas = [
       form.textArea1,
       form.textArea2,
@@ -479,6 +480,7 @@ export function PluFormDialog({
       form.textArea4,
       form.textArea5,
       form.textArea6,
+      ...extraTextAreas,
     ];
     while (textAreas.length > 0 && textAreas[textAreas.length - 1] === "") {
       textAreas.pop();
@@ -544,9 +546,9 @@ export function PluFormDialog({
       product_type: form.productType,
       ean: form.ean.trim() || null,
       sku: form.sku.trim() || null,
-      group_id: parseIntClamped(form.groupId, 0, 0, 99),
+      group_id: parseIntClamped(form.groupId, 0, 0, 999_999),
       barcode_format_id: parseIntClamped(form.barcodeFormatId, 0, 0, 32),
-      label_format_id: parseIntClamped(form.labelFormatId, 0, 0, 99),
+      label_format_id: parseIntClamped(form.labelFormatId, 0, 0, 120),
       tare_id: tareIdVal,
       tare_grams:
         tareGramsVal !== null && Number.isFinite(tareGramsVal) ? Math.max(0, tareGramsVal) : null,
@@ -584,6 +586,62 @@ export function PluFormDialog({
   const storedTexts = textsQuery.data ?? [];
   const barcodeFormats = barcodesQuery.data ?? [];
   const labelFormats = labelsQuery.data ?? [];
+
+  const compatibilityNotes = useMemo(() => {
+    const notes: string[] = [];
+    const did = Number.parseInt(form.did, 10);
+    const pluNum = Number.parseInt(form.plu, 10);
+    const groupId = Number.parseInt(form.groupId, 10);
+    const labelFormatId = Number.parseInt(form.labelFormatId, 10);
+    const tareId = Number.parseInt(form.tareId, 10);
+    const tareGrams = form.tareGrams.trim() ? Number.parseInt(form.tareGrams, 10) : 0;
+    const dpc1 = Number.parseInt(form.datePrintControl1, 10);
+    const dpc2 = Number.parseInt(form.datePrintControl2, 10);
+    const eanTrimmed = form.ean.trim();
+
+    if (Number.isFinite(did) && did === 0) {
+      notes.push("DID 0 solo es válido en XS; en XTi se omitirá o requerirá remapeo.");
+    } else if (Number.isFinite(did) && did > 99) {
+      notes.push("DID > 99 solo es compatible con XTi (XS admite 0–99).");
+    }
+    if (Number.isFinite(pluNum) && pluNum > 9_999_999_999_999) {
+      notes.push("PLU de 14 dígitos solo es compatible con XTi (XS admite hasta 13 dígitos).");
+    }
+    if (eanTrimmed.length > 0 && /\D/.test(eanTrimmed)) {
+      notes.push("EAN no numérico solo es compatible con XTi (XS requiere solo dígitos).");
+    }
+    if (Number.isFinite(labelFormatId) && labelFormatId > 99) {
+      notes.push("Formato de etiqueta > 99 solo aplica en XTi (XS usará PFID 0).");
+    }
+    if (Number.isFinite(groupId) && groupId > 99) {
+      notes.push("Grupo > 99 solo aplica en XTi (XS lo ajustará a 99).");
+    }
+    if (
+      Number.isFinite(tareGrams) &&
+      tareGrams > 0 &&
+      (!Number.isFinite(tareId) || tareId === 0) &&
+      !tares.some((tr) => tr.cid >= 1 && tr.cid <= 39 && tr.weight_grams === tareGrams)
+    ) {
+      notes.push(
+        `Tara directa (${tareGrams} g) sin Tara ID ni coincidencia en tabla de taras: XTi la aplicará, pero XS enviará sin tara.`,
+      );
+    }
+    if (dpc1 === 4 || dpc2 === 4) {
+      notes.push("Control de fecha 4 solo aplica en XS (XTi lo ajustará a 3).");
+    }
+    return notes;
+  }, [
+    form.did,
+    form.plu,
+    form.groupId,
+    form.labelFormatId,
+    form.tareId,
+    form.tareGrams,
+    form.datePrintControl1,
+    form.datePrintControl2,
+    form.ean,
+    tares,
+  ]);
 
   return (
     <Dialog
@@ -637,14 +695,14 @@ export function PluFormDialog({
         <datalist id="plu-labels-list">
           {labelFormats.map((lf) => (
             <option key={lf.id} value={lf.pfid}>
-              {lf.pfid} — {lf.name}
+              [{lf.family === "avery_berkel_xti" ? "XTi" : "XS"}] {lf.pfid} — {lf.name}
             </option>
           ))}
         </datalist>
         <datalist id="plu-barcodes-list">
           {barcodeFormats.map((bf) => (
             <option key={bf.id} value={bf.bid}>
-              {bf.bid} — {bf.name}
+              [{bf.family === "avery_berkel_xti" ? "XTi" : "XS"}] {bf.bid} — {bf.name}
             </option>
           ))}
         </datalist>
@@ -670,6 +728,20 @@ export function PluFormDialog({
               })}
             </span>
           </div>
+        )}
+
+        {compatibilityNotes.length > 0 && (
+          <output className="flex items-start gap-2.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-900 dark:text-sky-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">Compatibilidad XS / XTi</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {compatibilityNotes.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+            </div>
+          </output>
         )}
 
         {/* MXBusiness Tab Navigation */}
@@ -760,7 +832,7 @@ export function PluFormDialog({
                     <input
                       type="number"
                       min={0}
-                      max={99}
+                      max={999999}
                       value={form.groupId}
                       onChange={(ev) => setForm({ ...form, groupId: ev.target.value })}
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
@@ -774,7 +846,7 @@ export function PluFormDialog({
                       type="number"
                       list="plu-labels-list"
                       min={0}
-                      max={99}
+                      max={120}
                       value={form.labelFormatId}
                       onChange={(ev) => setForm({ ...form, labelFormatId: ev.target.value })}
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
