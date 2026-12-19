@@ -1,11 +1,15 @@
-import type {
-  ImportCategory,
-  ImportConflict,
-  ImportSelection,
-  Scale,
-  ScaleImportApplyRequest,
-  ScaleImportPreview,
-  ScaleImportResult,
+import {
+  type ImportCategory,
+  type ImportResolution,
+  type ImportSelection,
+  type Scale,
+  type ScaleImportPreview,
+  type ScaleImportResult,
+  buildScaleImportRequest,
+  canImportCategory,
+  importConflictId,
+  importNeedsReview,
+  selectImportCategories,
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import {
@@ -23,7 +27,6 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-type ResolutionChoice = "local" | "scale";
 type WizardStep = "select" | "loading" | "conflicts" | "applying";
 
 interface ScaleImportDialogProps {
@@ -37,7 +40,6 @@ interface ScaleImportDialogProps {
 interface CategoryMeta {
   key: keyof ImportSelection;
   category: ImportCategory;
-  xsOnly: boolean;
   icon: ReactNode;
 }
 
@@ -45,63 +47,39 @@ const CATEGORIES: CategoryMeta[] = [
   {
     key: "plus",
     category: "plu",
-    xsOnly: false,
     icon: <Database className="h-4 w-4 text-primary" />,
   },
   {
     key: "departments",
     category: "department",
-    xsOnly: true,
     icon: <Layers className="h-4 w-4 text-primary" />,
   },
   {
     key: "tares",
     category: "tare",
-    xsOnly: true,
     icon: <Weight className="h-4 w-4 text-primary" />,
   },
   {
     key: "tax_rates",
     category: "tax_rate",
-    xsOnly: true,
     icon: <Percent className="h-4 w-4 text-primary" />,
   },
   {
     key: "stored_texts",
     category: "stored_text",
-    xsOnly: true,
     icon: <FileText className="h-4 w-4 text-primary" />,
   },
   {
     key: "barcode_formats",
     category: "barcode_format",
-    xsOnly: true,
     icon: <Barcode className="h-4 w-4 text-primary" />,
   },
   {
     key: "label_formats",
     category: "label_format",
-    xsOnly: true,
     icon: <FileCode2 className="h-4 w-4 text-primary" />,
   },
 ];
-
-function conflictId(conflict: Pick<ImportConflict, "category" | "key">): string {
-  return `${conflict.category}::${conflict.key}`;
-}
-
-function defaultSelectionForScale(scale: Scale | null): ImportSelection {
-  const isXs = scale?.family === "avery_berkel_xs";
-  return {
-    plus: true,
-    departments: isXs,
-    tares: isXs,
-    tax_rates: isXs,
-    stored_texts: isXs,
-    barcode_formats: isXs,
-    label_formats: isXs,
-  };
-}
 
 function countUnchanged(preview: ScaleImportPreview): number {
   const c = preview.unchanged_counts;
@@ -128,52 +106,6 @@ function countNew(preview: ScaleImportPreview): number {
   );
 }
 
-function buildApplyRequest(
-  preview: ScaleImportPreview,
-  resolutions: Record<string, ResolutionChoice>,
-): ScaleImportApplyRequest {
-  const keepScale = (category: ImportCategory, key: string) =>
-    resolutions[`${category}::${key}`] === "scale";
-
-  const keptLocalConflicts = preview.conflicts.filter(
-    (c) => resolutions[conflictId(c)] !== "scale",
-  ).length;
-
-  return {
-    scale_id: preview.scale_id,
-    plus: [
-      ...preview.new_plus,
-      ...preview.conflict_plus.filter((p) => keepScale("plu", `${p.key.did}:${p.key.plu}`)),
-    ],
-    departments: [
-      ...preview.new_departments,
-      ...preview.conflict_departments.filter((d) => keepScale("department", String(d.did))),
-    ],
-    tares: [
-      ...preview.new_tares,
-      ...preview.conflict_tares.filter((t) => keepScale("tare", String(t.cid))),
-    ],
-    tax_rates: [
-      ...preview.new_tax_rates,
-      ...preview.conflict_tax_rates.filter((t) => keepScale("tax_rate", String(t.tax_id))),
-    ],
-    stored_texts: [
-      ...preview.new_stored_texts,
-      ...preview.conflict_stored_texts.filter((t) => keepScale("stored_text", String(t.text_id))),
-    ],
-    barcode_formats: [
-      ...preview.new_barcode_formats,
-      ...preview.conflict_barcode_formats.filter((b) => keepScale("barcode_format", String(b.bid))),
-    ],
-    label_formats: [
-      ...preview.new_label_formats,
-      ...preview.conflict_label_formats.filter((l) => keepScale("label_format", String(l.pfid))),
-    ],
-    kept_local_conflicts: keptLocalConflicts,
-    skipped_unchanged: countUnchanged(preview),
-  };
-}
-
 export function ScaleImportDialog({
   open,
   scale,
@@ -186,19 +118,21 @@ export function ScaleImportDialog({
 
   const [step, setStep] = useState<WizardStep>("select");
   const [selection, setSelection] = useState<ImportSelection>(() =>
-    defaultSelectionForScale(scale),
+    selectImportCategories(scale?.family),
   );
   const [preview, setPreview] = useState<ScaleImportPreview | null>(null);
-  const [resolutions, setResolutions] = useState<Record<string, ResolutionChoice>>({});
+  const [resolutions, setResolutions] = useState<Record<string, ImportResolution>>({});
+  const [createMissing, setCreateMissing] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<ImportCategory | "all">("all");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && scale) {
       setStep("select");
-      setSelection(defaultSelectionForScale(scale));
+      setSelection(selectImportCategories(scale?.family));
       setPreview(null);
       setResolutions({});
+      setCreateMissing(true);
       setCategoryFilter("all");
       setErrorMessage(null);
     }
@@ -233,7 +167,7 @@ export function ScaleImportDialog({
     if (!preview) {
       return 0;
     }
-    return preview.conflicts.filter((c) => resolutions[conflictId(c)] === "scale").length;
+    return preview.conflicts.filter((c) => resolutions[importConflictId(c)] === "scale").length;
   }, [preview, resolutions]);
 
   const localChoiceCount = (preview?.conflicts.length ?? 0) - scaleChoiceCount;
@@ -243,15 +177,7 @@ export function ScaleImportDialog({
   }
 
   const toggleAll = (checked: boolean) => {
-    setSelection({
-      plus: checked,
-      departments: checked && isXs,
-      tares: checked && isXs,
-      tax_rates: checked && isXs,
-      stored_texts: checked && isXs,
-      barcode_formats: checked && isXs,
-      label_formats: checked && isXs,
-    });
+    setSelection(selectImportCategories(scale.family, checked));
   };
 
   const handleStartPreview = async () => {
@@ -261,18 +187,18 @@ export function ScaleImportDialog({
       const nextPreview = await transport.previewImportFromScale(scale.id, selection);
       setPreview(nextPreview);
 
-      if (nextPreview.conflicts.length === 0) {
+      if (!importNeedsReview(nextPreview)) {
         setStep("applying");
-        const request = buildApplyRequest(nextPreview, {});
+        const request = buildScaleImportRequest(nextPreview, {}, false);
         const result = await transport.applyScaleImport(request);
         onCompleted(result, scale);
         onClose();
         return;
       }
 
-      const initialResolutions: Record<string, ResolutionChoice> = {};
+      const initialResolutions: Record<string, ImportResolution> = {};
       for (const conflict of nextPreview.conflicts) {
-        initialResolutions[conflictId(conflict)] = "local";
+        initialResolutions[importConflictId(conflict)] = "local";
       }
       setResolutions(initialResolutions);
       setCategoryFilter("all");
@@ -290,7 +216,7 @@ export function ScaleImportDialog({
     setErrorMessage(null);
     setStep("applying");
     try {
-      const request = buildApplyRequest(preview, resolutions);
+      const request = buildScaleImportRequest(preview, resolutions, createMissing);
       const result = await transport.applyScaleImport(request);
       onCompleted(result, scale);
       onClose();
@@ -300,29 +226,40 @@ export function ScaleImportDialog({
     }
   };
 
-  const setAllResolutions = (choice: ResolutionChoice) => {
+  const setAllResolutions = (choice: ImportResolution) => {
     if (!preview) {
       return;
     }
-    const next: Record<string, ResolutionChoice> = {};
+    const next: Record<string, ImportResolution> = {};
     for (const conflict of preview.conflicts) {
-      next[conflictId(conflict)] = choice;
+      next[importConflictId(conflict)] = choice;
     }
     setResolutions(next);
   };
 
   const isBusy = step === "loading" || step === "applying";
 
+  const hasConflicts = (preview?.conflicts.length ?? 0) > 0;
+  const missingDepartments = preview?.missing_departments ?? [];
+
   const dialogTitle =
     step === "conflicts"
-      ? t("scales.importDialog.conflictsTitle")
+      ? t(
+          hasConflicts
+            ? "scales.importDialog.conflictsTitle"
+            : "scales.importDialog.missingDepartmentsTitle",
+        )
       : fromSave
         ? t("scales.importDialog.titleAfterSave")
         : t("scales.importDialog.titleManual");
 
   const dialogDescription =
     step === "conflicts"
-      ? t("scales.importDialog.conflictsDescription")
+      ? t(
+          hasConflicts
+            ? "scales.importDialog.conflictsDescription"
+            : "scales.importDialog.missingDepartmentsDescription",
+        )
       : fromSave
         ? t("scales.importDialog.descriptionAfterSave", {
             name: scale.name,
@@ -352,10 +289,11 @@ export function ScaleImportDialog({
       return (
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground tabular-nums">
-            {t("scales.importDialog.resolutionCount", {
-              scale: scaleChoiceCount,
-              local: localChoiceCount,
-            })}
+            {hasConflicts &&
+              t("scales.importDialog.resolutionCount", {
+                scale: scaleChoiceCount,
+                local: localChoiceCount,
+              })}
           </span>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" onClick={onClose}>
@@ -420,7 +358,7 @@ export function ScaleImportDialog({
 
           <div className="space-y-2">
             {CATEGORIES.map((item) => {
-              const disabled = item.xsOnly && !isXs;
+              const disabled = !canImportCategory(item.key, scale.family);
               const checked = selection[item.key];
               return (
                 <label
@@ -490,19 +428,46 @@ export function ScaleImportDialog({
               <Badge variant="default">
                 {t("scales.importDialog.summaryUnchanged", { count: countUnchanged(preview) })}
               </Badge>
-              <Badge variant="warning">
-                {t("scales.importDialog.summaryConflicts", { count: preview.conflicts.length })}
-              </Badge>
+              {hasConflicts && (
+                <Badge variant="warning">
+                  {t("scales.importDialog.summaryConflicts", { count: preview.conflicts.length })}
+                </Badge>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" variant="outline" onClick={() => setAllResolutions("local")}>
-                {t("scales.importDialog.keepAllLocal")}
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setAllResolutions("scale")}>
-                {t("scales.importDialog.keepAllScale")}
-              </Button>
-            </div>
+            {hasConflicts && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="outline" onClick={() => setAllResolutions("local")}>
+                  {t("scales.importDialog.keepAllLocal")}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setAllResolutions("scale")}>
+                  {t("scales.importDialog.keepAllScale")}
+                </Button>
+              </div>
+            )}
           </div>
+
+          {missingDepartments.length > 0 && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3">
+              <input
+                type="checkbox"
+                checked={createMissing}
+                onChange={(ev) => setCreateMissing(ev.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {t("scales.importDialog.createMissingDepartments", {
+                    count: missingDepartments.length,
+                  })}
+                </span>
+                <span className="block break-words text-xs text-muted-foreground">
+                  {t("scales.importDialog.createMissingDepartmentsHint", {
+                    dids: missingDepartments.map((d) => d.did).join(", "),
+                  })}
+                </span>
+              </span>
+            </label>
+          )}
 
           {conflictCategoriesPresent.length > 1 && (
             <div className="flex flex-wrap gap-1.5">
@@ -528,7 +493,7 @@ export function ScaleImportDialog({
 
           <div className="max-h-[45vh] space-y-3 overflow-y-auto pr-1">
             {filteredConflicts.map((conflict) => {
-              const id = conflictId(conflict);
+              const id = importConflictId(conflict);
               const choice = resolutions[id] ?? "local";
               return (
                 <div
@@ -577,6 +542,12 @@ export function ScaleImportDialog({
                       </button>
                     </div>
                   </div>
+
+                  {conflict.category === "department" && (
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      {t("scales.importDialog.departmentRenameWarning")}
+                    </p>
+                  )}
 
                   <div className="overflow-x-auto rounded border border-border/70">
                     <table className="w-full text-left text-xs">

@@ -476,6 +476,105 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
 }
 
 #[tokio::test]
+async fn importing_xti_departments_names_blanks_and_reports_missing_ones() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let dept = |did: u32, name: &str| Department {
+        id: new_id(),
+        did,
+        name: name.to_string(),
+        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+    };
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: "XTi Import Test".to_string(),
+            family: ScaleFamily::AveryBerkelXti,
+            ip_address: "192.168.9.201".to_string(),
+            data_port: 3002,
+            service_port: None,
+            serial_number: None,
+            model: None,
+            firmware_version: None,
+            protocol_version: None,
+            mac_address: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    for local in [dept(1, "GENERAL"), dept(2, "LACTEOS"), dept(3, "FRUTAS")] {
+        app.upsert_department(local).await.unwrap();
+    }
+
+    let state = Arc::new(Mutex::new(InMemoryDriverState::default()));
+    {
+        let mut st = state.lock().unwrap();
+        st.departments = vec![
+            dept(1, "CARNES"),
+            dept(2, "LACTEOS"),
+            dept(3, " "),
+            dept(1500, ""),
+            dept(999_999, "PRODUCTOS"),
+        ];
+        // Departments 1 and 1500 are known; 77 is on no table and is used by two PLUs.
+        for (did, plu) in [(1, 10), (1500, 11), (77, 12), (77, 13)] {
+            let mut p = sample_plu(plu, "PRODUCTO", 1000);
+            p.key = PluKey::new(did, plu).unwrap();
+            st.plus.insert(p.key, p);
+        }
+    }
+    app.scales
+        .register_driver(
+            scale_id,
+            Box::new(MockScaleDriver {
+                state: state.clone(),
+            }),
+        )
+        .await;
+
+    let dids = |list: &[Department]| list.iter().map(|d| d.did).collect::<Vec<_>>();
+    let preview = app
+        .preview_import_from_scale(scale_id, ImportSelection::default())
+        .await
+        .unwrap();
+
+    assert_eq!(dids(&preview.conflict_departments), [1]);
+    assert_eq!(preview.unchanged_counts.departments, 2); // same name, and blank on the scale
+    assert_eq!(dids(&preview.new_departments), [1500, 999_999]);
+    assert_eq!(preview.new_departments[0].name, "Departamento 1500");
+    assert_eq!(dids(&preview.missing_departments), [77]);
+    assert_eq!(preview.missing_departments[0].name, "Departamento 77");
+
+    // Without reading the department table, its departments are missing as well.
+    let only_plus = ImportSelection {
+        departments: false,
+        ..ImportSelection::default()
+    };
+    let preview = app
+        .preview_import_from_scale(scale_id, only_plus)
+        .await
+        .unwrap();
+    assert!(preview.new_departments.is_empty());
+    assert_eq!(dids(&preview.missing_departments), [77, 1500]);
+
+    // Nothing to create when no PLU is imported.
+    let only_departments = ImportSelection {
+        plus: false,
+        ..ImportSelection::default()
+    };
+    let preview = app
+        .preview_import_from_scale(scale_id, only_departments)
+        .await
+        .unwrap();
+    assert!(preview.missing_departments.is_empty());
+}
+
+#[tokio::test]
 async fn selective_import_with_conflict_resolution_e2e() {
     let db = Database::connect_in_memory().await.unwrap();
     let app = OpenScaleApp::new(db);

@@ -1,10 +1,12 @@
 //! Previews data imported from scales and applies the user's selected conflict decisions.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::Utc;
+use openscale_domain::types::new_id;
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, StoredText, Tare, TaxRate,
+    BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, StoredText, SyncMetadata,
+    Tare, TaxRate,
 };
 use openscale_driver::DriverError;
 use openscale_storage::Database;
@@ -117,6 +119,11 @@ pub struct ScaleImportPreview {
     pub conflicts: Vec<ImportConflict>,
     pub unchanged_counts: ImportCategoryCounts,
     pub unsupported_categories: Vec<ImportCategory>,
+    /// Departments used by `new_plus` that exist neither locally nor in `new_departments`.
+    ///
+    /// They carry a placeholder name. Nothing creates them unless the user adds them to the
+    /// [`ScaleImportApplyRequest`].
+    pub missing_departments: Vec<Department>,
 }
 
 /// The records and conflict counts the user chose to apply after reviewing a preview.
@@ -191,6 +198,7 @@ pub async fn preview_import_from_scale(
         conflicts: Vec::new(),
         unchanged_counts: ImportCategoryCounts::default(),
         unsupported_categories: Vec::new(),
+        missing_departments: Vec::new(),
     };
 
     if selection.plus {
@@ -242,10 +250,15 @@ pub async fn preview_import_from_scale(
                     .map(|d| (d.did, d))
                     .collect();
 
-                for remote in remote_depts {
+                for mut remote in remote_depts {
+                    let unnamed = remote.name.trim().is_empty();
+                    if unnamed {
+                        remote.name = default_department_name(remote.did);
+                    }
                     if let Some(local) = local_map.get(&remote.did) {
                         let diffs = diff_department(local, &remote);
-                        if diffs.is_empty() {
+                        // A scale without a name has nothing to contribute over the local one.
+                        if unnamed || diffs.is_empty() {
                             preview.unchanged_counts.departments += 1;
                         } else {
                             let key = remote.did.to_string();
@@ -474,7 +487,37 @@ pub async fn preview_import_from_scale(
         }
     }
 
+    if !preview.new_plus.is_empty() {
+        let known: HashSet<u32> = master_repo
+            .list_departments(store_id)
+            .await?
+            .iter()
+            .chain(&preview.new_departments)
+            .map(|d| d.did)
+            .collect();
+        let missing: BTreeSet<u32> = preview
+            .new_plus
+            .iter()
+            .map(|p| p.key.did)
+            .filter(|did| !known.contains(did))
+            .collect();
+        preview.missing_departments = missing
+            .into_iter()
+            .map(|did| Department {
+                id: new_id(),
+                did,
+                name: default_department_name(did),
+                meta: SyncMetadata::new(store_id),
+            })
+            .collect();
+    }
+
     Ok(preview)
+}
+
+/// Name for a department the scale uses but does not name, as MXBusiness does.
+fn default_department_name(did: u32) -> String {
+    format!("Departamento {did}")
 }
 
 /// Applies the user's resolved import plan to the local SQLite database.

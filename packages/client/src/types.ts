@@ -540,6 +540,8 @@ export interface ScaleImportPreview {
   conflicts: ImportConflict[];
   unchanged_counts: ImportCategoryCounts;
   unsupported_categories: ImportCategory[];
+  /** Departments used by `new_plus` that are in no table, with a placeholder name. */
+  missing_departments: Department[];
 }
 
 export interface ScaleImportApplyRequest {
