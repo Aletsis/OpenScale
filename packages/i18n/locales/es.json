@@ -204,6 +204,7 @@
       "matchingPlus": "Iguales: {{count}}",
       "modifiedPlus": "Modificados: {{count}}",
       "extraPlus": "Extra en báscula: {{count}}",
+      "movingPlus": "Movimiento de departamento pendiente: {{count}} claves sin comparar",
       "missingPlus": "Faltantes en báscula: {{count}}",
       "plusAllMatch": "Todos los PLUs de la báscula coinciden exactamente con la base de datos.",
       "configAllMatch": "Todos los parámetros de esta sección coinciden con la configuración esperada en la base de datos.",
@@ -236,6 +237,9 @@
       "newCount": "+{{count}} nuevos",
       "modifiedCount": "~{{count}} modificados",
       "deletedCount": "-{{count}} bajas",
+      "excludedTitle": "Departamentos que no llegarán a estas básculas porque no admiten su número",
+      "excludedDepartment": "Departamento {{did}}: {{count}} productos",
+      "movingCount": "Movimiento de departamento pendiente: {{count}} pasos",
       "unchangedCount": "({{count}} sin cambios)",
       "noReportError": "No se recibió reporte de sincronización"
     },

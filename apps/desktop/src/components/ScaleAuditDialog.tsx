@@ -921,6 +921,13 @@ export function ScaleAuditDialog({
                                 })}
                               </Badge>
                             )}
+                            {(activeEntry.pluReport.moving_plus ?? 0) > 0 && (
+                              <Badge variant="warning">
+                                {t("scales.auditDialog.movingPlus", {
+                                  count: activeEntry.pluReport.moving_plus,
+                                })}
+                              </Badge>
+                            )}
                           </div>
 
                           {countPluDiffs(activeEntry.pluReport) === 0 ? (

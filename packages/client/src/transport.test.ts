@@ -382,9 +382,7 @@ describe("HttpWsTransport", () => {
       expect.any(Object),
     );
 
-    expect(await transport.syncScalesBatch(["scale-1"], "delta", true, { mode: "skip" })).toEqual(
-      [],
-    );
+    expect(await transport.syncScalesBatch(["scale-1"], "delta", true)).toEqual([]);
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,
       "http://localhost:8080/api/v1/sync/batch",
@@ -394,7 +392,6 @@ describe("HttpWsTransport", () => {
           scale_ids: ["scale-1"],
           mode: "delta",
           include_deletes: true,
-          zero_dept_policy: { mode: "skip" },
         }),
       }),
     );
@@ -900,13 +897,7 @@ describe("HttpWsTransport", () => {
       expect.any(Object),
     );
 
-    await transport.previewDeltaSync("sc-1", { mode: "remap", target_did: 5 });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "http://localhost:8080/api/v1/scales/sc-1/sync/preview?zero_dept_mode=remap&target_did=5",
-      expect.any(Object),
-    );
-
-    await transport.syncScaleWithOptions("sc-1", "full", true, { mode: "skip" });
+    await transport.syncScaleWithOptions("sc-1", "full", true);
     expect(fetchMock).toHaveBeenLastCalledWith(
       "http://localhost:8080/api/v1/scales/sc-1/sync",
       expect.objectContaining({
@@ -914,7 +905,6 @@ describe("HttpWsTransport", () => {
         body: JSON.stringify({
           mode: "full",
           include_deletes: true,
-          zero_dept_policy: { mode: "skip" },
         }),
       }),
     );

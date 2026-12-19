@@ -403,8 +403,6 @@ export interface ScaleHealthCheckResult {
 
 export type SyncMode = "delta" | "full";
 
-export type ZeroDeptPolicy = { mode: "skip" } | { mode: "remap"; target_did: number };
-
 export type SyncErrorKind = "network" | "protocol" | "other";
 
 export interface SyncItemFailure {
@@ -427,8 +425,8 @@ export interface SyncReport {
   job_id?: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
-  skipped_zero_dept?: number;
-  remapped_zero_dept?: number;
+  /** PLUs left out because the scale's family does not accept their department number. */
+  excluded_plus?: number;
   warnings?: string[];
 }
 
@@ -466,7 +464,17 @@ export interface DeltaSyncPreview {
   modified_plus: Plu[];
   deleted_keys: PluKey[];
   unchanged_count: number;
-  zero_dept_plus?: Plu[];
+  /** Departments whose PLUs are not sent because the scale's family does not accept them. */
+  excluded_departments?: ExcludedDepartment[];
+  /** PLUs not counted above because a department move is still pending on the scale. */
+  moving_plus?: number;
+}
+
+export interface ExcludedDepartment {
+  did: number;
+  plus: number;
+  /** The user chose to leave it out. */
+  acknowledged: boolean;
 }
 
 export interface PriceChangeItem {
@@ -483,8 +491,6 @@ export interface PriceChangeScaleResult {
   error: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
-  skipped_zero_dept?: number;
-  remapped_zero_dept?: number;
   warnings?: string[];
 }
 
@@ -682,6 +688,8 @@ export interface ScalePluAuditReport {
   modified_plus: PluAuditDiff[];
   extra_on_scale_plus: PluAuditSummary[];
   missing_on_scale_plus: PluAuditSummary[];
+  /** PLU keys not compared because a department move is still pending on the scale. */
+  moving_plus?: number;
 }
 
 export interface GrandTotals {

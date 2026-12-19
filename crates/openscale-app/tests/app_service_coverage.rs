@@ -1595,7 +1595,7 @@ async fn delta_sync_resends_plus_whose_tare_weight_changed() {
     app.upsert_tare(make_tare(3, 50)).await.unwrap();
     let preview = app
         .sync
-        .preview_delta_sync(app.store_id, scale.id, openscale_app::ZeroDeptPolicy::Skip)
+        .preview_delta_sync(app.store_id, scale.id)
         .await
         .unwrap();
     let modified: Vec<PluKey> = preview.modified_plus.iter().map(|p| p.key).collect();

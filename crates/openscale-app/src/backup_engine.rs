@@ -55,6 +55,7 @@ const CATALOG_TABLES: &[&str] = &[
     KEYBOARD_DESIGNS_TABLE,
     "department_moves",
     "plu_moves",
+    "department_family_exclusions",
 ];
 
 /// Saved keyboards call PLUs by key, so they are restored together with the catalog.
@@ -67,6 +68,7 @@ const SCALES_AND_BRANCHES_TABLES: &[&str] = &[
     "branch_plus",
     "branch_plu_prices",
     "scale_plu_checksums",
+    "scale_move_tasks",
 ];
 
 const OPERATORS_TABLES: &[&str] = &["branch_operators"];

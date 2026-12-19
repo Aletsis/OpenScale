@@ -15,6 +15,7 @@ pub mod import_engine;
 pub mod install;
 mod key_remap;
 pub mod migration_engine;
+pub mod move_delivery;
 mod persistence_issues;
 pub mod scale_manager;
 pub mod service;
@@ -57,6 +58,7 @@ pub use migration_engine::{
     MigrationDirection, MigrationIssue, MigrationSeverity, PluEanUpdate, PluKeyRemap,
     ProposedTareCreation,
 };
+pub use move_delivery::{MoveDeliveryReport, ScaleMoveStatus};
 pub use scale_manager::{ScaleHandle, ScaleManager, forward_scale_events};
 pub use service::{
     BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp, OperatorImportResult,
@@ -65,6 +67,6 @@ pub use service::{
 };
 pub use service_port::ServicePortPool;
 pub use sync_engine::{
-    DeltaSyncPreview, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode, SyncReport,
-    ZeroDeptPolicy,
+    DeltaSyncPreview, ExcludedDepartment, SyncEngine, SyncErrorKind, SyncItemFailure, SyncMode,
+    SyncReport,
 };

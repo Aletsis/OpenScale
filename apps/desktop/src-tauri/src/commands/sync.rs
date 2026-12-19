@@ -1,6 +1,6 @@
 use openscale_app::{
     DeltaSyncPreview, ImportSelection, ScaleImportApplyRequest, ScaleImportPreview,
-    ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport, ZeroDeptPolicy,
+    ScaleImportResult, ScalePluAuditReport, SyncMode, SyncReport,
 };
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
 use tauri::State;
@@ -70,13 +70,11 @@ pub async fn sync_scale(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
     mode: SyncMode,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!("scale_id={scale_id} mode={mode:?} policy={policy:?}");
+    let ctx = format!("scale_id={scale_id} mode={mode:?}");
     state
         .app
-        .sync_scale_with_policy(scale_id, mode, false, policy)
+        .sync_scale(scale_id, mode)
         .await
         .map_err(|e| log_cmd_err("sync_scale", &ctx, e))
 }
@@ -85,13 +83,11 @@ pub async fn sync_scale(
 pub async fn preview_delta_sync(
     state: State<'_, DesktopState>,
     scale_id: Uuid,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<DeltaSyncPreview, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!("scale_id={scale_id} policy={policy:?}");
+    let ctx = format!("scale_id={scale_id}");
     state
         .app
-        .preview_delta_sync_with_policy(scale_id, policy)
+        .preview_delta_sync(scale_id)
         .await
         .map_err(|e| log_cmd_err("preview_delta_sync", &ctx, e))
 }
@@ -102,15 +98,11 @@ pub async fn sync_scale_with_options(
     scale_id: Uuid,
     mode: SyncMode,
     include_deletes: bool,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<SyncReport, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
-    let ctx = format!(
-        "scale_id={scale_id} mode={mode:?} include_deletes={include_deletes} policy={policy:?}"
-    );
+    let ctx = format!("scale_id={scale_id} mode={mode:?} include_deletes={include_deletes}");
     state
         .app
-        .sync_scale_with_policy(scale_id, mode, include_deletes, policy)
+        .sync_scale_with_options(scale_id, mode, include_deletes)
         .await
         .map_err(|e| log_cmd_err("sync_scale_with_options", &ctx, e))
 }
@@ -121,16 +113,14 @@ pub async fn sync_scales_batch(
     scale_ids: Vec<Uuid>,
     mode: SyncMode,
     include_deletes: bool,
-    zero_dept_policy: Option<ZeroDeptPolicy>,
 ) -> Result<Vec<SyncReport>, String> {
-    let policy = zero_dept_policy.unwrap_or_default();
     let ctx = format!(
-        "scales={} mode={mode:?} include_deletes={include_deletes} policy={policy:?}",
+        "scales={} mode={mode:?} include_deletes={include_deletes}",
         scale_ids.len()
     );
     state
         .app
-        .sync_scales_batch_with_policy(scale_ids, mode, include_deletes, policy)
+        .sync_scales_batch(scale_ids, mode, include_deletes)
         .await
         .map_err(|e| log_cmd_err("sync_scales_batch", &ctx, e))
 }

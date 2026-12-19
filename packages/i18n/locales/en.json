@@ -204,6 +204,7 @@
       "matchingPlus": "Matching: {{count}}",
       "modifiedPlus": "Modified: {{count}}",
       "extraPlus": "Extra on scale: {{count}}",
+      "movingPlus": "Department move pending: {{count}} keys not compared",
       "missingPlus": "Missing on scale: {{count}}",
       "plusAllMatch": "All PLUs on the scale match the database exactly.",
       "configAllMatch": "All parameters in this section match the expected database configuration.",
@@ -236,6 +237,9 @@
       "newCount": "+{{count}} new",
       "modifiedCount": "~{{count}} modified",
       "deletedCount": "-{{count}} removed",
+      "excludedTitle": "Departments that will not reach these scales because they do not accept their number",
+      "excludedDepartment": "Department {{did}}: {{count}} products",
+      "movingCount": "Department move pending: {{count}} steps",
       "unchangedCount": "({{count}} unchanged)",
       "noReportError": "No sync report received"
     },

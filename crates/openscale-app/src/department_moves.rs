@@ -9,8 +9,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
-use openscale_domain::{Department, MoneyCents, Plu, PluKey, ScaleFamily};
-use openscale_driver::DriverCapabilities;
+use openscale_domain::{Department, MoneyCents, Plu, PluKey, Scale, ScaleFamily};
 use openscale_storage::repos::{MasterTablesRepository, PluRepository, ScaleRepository};
 use openscale_storage::{Database, StorageError};
 use serde::{Deserialize, Serialize};
@@ -24,6 +23,9 @@ use crate::key_remap::{
     parked_did, remap_plu_keys, rewrite_keyboards,
 };
 use crate::migration_engine::PluKeyRemap;
+use crate::move_delivery::{
+    MovedCatalog, MovedDepartment, accepts_did, create_move_tasks, scales_with_unfinished_moves,
+};
 use crate::service::OpenScaleApp;
 
 /// Highest department number any supported scale accepts.
@@ -206,6 +208,14 @@ async fn build_plan(
     // Taken before reading, so a change made meanwhile makes the plan stale instead of wrong.
     let fingerprint = {
         let mut conn = db.pool().acquire().await.map_err(StorageError::from)?;
+        let touched = sources.union(&targets).copied().collect();
+        let busy = scales_with_unfinished_moves(&mut conn, store_id, Some(&touched)).await?;
+        if !busy.is_empty() {
+            return Err(invalid(format!(
+                "Estos departamentos tienen un movimiento pendiente en: {}",
+                busy.join(", ")
+            )));
+        }
         fingerprint(&mut conn, store_id, moves).await?
     };
     let plus = PluRepository::new(db.pool().clone())
@@ -424,6 +434,14 @@ pub(crate) async fn apply_department_moves(
         None => None,
     };
 
+    // Lets every sync in progress finish: one that already read the old numbers would send them
+    // after the move. Always in the same order, so two moves cannot wait for each other.
+    let scales = scales_with_department(app).await?;
+    let mut guards = Vec::with_capacity(scales.len());
+    for (scale, _) in &scales {
+        guards.push(app.sync.lock_scale(scale.id).await);
+    }
+
     // Takes the write lock first: nothing can change between the check and the writes.
     let mut tx = app
         .db
@@ -440,6 +458,7 @@ pub(crate) async fn apply_department_moves(
         req,
         &plan,
         &steps,
+        &scales,
         backup_id.as_deref(),
     )
     .await?;
@@ -460,6 +479,7 @@ async fn write_moves(
     req: &DepartmentMoveApplyRequest,
     plan: &DepartmentMovePlan,
     steps: &MoveSteps,
+    scales: &[(Scale, Option<u32>)],
     backup_id: Option<&str>,
 ) -> Result<usize, StorageError> {
     let store = store_id.to_string();
@@ -519,8 +539,41 @@ async fn write_moves(
     move_department_rows(conn, &store, &now, &req.moves, plan).await?;
     let keyboards =
         rewrite_keyboards(conn, &store, &now, &keyboard_remap(&req.moves, steps)).await?;
-    record_moves(conn, &store, &now, req, plan, steps, backup_id).await?;
+    let departments = record_moves(conn, &store, &now, req, plan, steps, backup_id).await?;
+    create_move_tasks(
+        conn,
+        &store,
+        &now,
+        scales,
+        &MovedCatalog {
+            departments: &departments,
+            keys: &steps.key_map(),
+            removed: &steps.removed,
+        },
+    )
+    .await?;
     Ok(keyboards)
+}
+
+/// Active scales ordered by id, each with the number of the department it is assigned to.
+async fn scales_with_department(app: &OpenScaleApp) -> Result<Vec<(Scale, Option<u32>)>, AppError> {
+    let dids: HashMap<Uuid, u32> = MasterTablesRepository::new(app.db.pool().clone())
+        .list_departments(app.store_id)
+        .await?
+        .into_iter()
+        .map(|d| (d.id, d.did))
+        .collect();
+    let mut scales = ScaleRepository::new(app.db.pool().clone())
+        .list_active(app.store_id)
+        .await?;
+    scales.sort_by_key(|s| s.id);
+    Ok(scales
+        .into_iter()
+        .map(|s| {
+            let did = s.department_id.and_then(|id| dids.get(&id).copied());
+            (s, did)
+        })
+        .collect())
 }
 
 async fn move_department_rows(
@@ -617,7 +670,7 @@ async fn record_moves(
     plan: &DepartmentMovePlan,
     steps: &MoveSteps,
     backup_id: Option<&str>,
-) -> Result<(), StorageError> {
+) -> Result<Vec<MovedDepartment>, StorageError> {
     let mut move_ids = HashMap::new();
     for (m, preview) in req.moves.iter().zip(&plan.moves) {
         let id = new_id().to_string();
@@ -654,7 +707,15 @@ async fn record_moves(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(())
+    Ok(req
+        .moves
+        .iter()
+        .map(|m| MovedDepartment {
+            move_id: move_ids[&m.from_did].clone(),
+            from_did: m.from_did,
+            to_did: m.to_did,
+        })
+        .collect())
 }
 
 fn keyboard_remap(moves: &[DepartmentMove], steps: &MoveSteps) -> KeyboardRemap {
@@ -662,14 +723,6 @@ fn keyboard_remap(moves: &[DepartmentMove], steps: &MoveSteps) -> KeyboardRemap 
         plus: steps.key_map(),
         departments: moves.iter().map(|m| (m.from_did, m.to_did)).collect(),
     }
-}
-
-fn accepts_did(family: ScaleFamily, did: u32) -> bool {
-    let capabilities = match family {
-        ScaleFamily::AveryBerkelXs => DriverCapabilities::xs_default(),
-        ScaleFamily::AveryBerkelXti => DriverCapabilities::xti_default(),
-    };
-    capabilities.did_range.contains(did)
 }
 
 /// Hash of the departments and PLUs the moves touch. Edits elsewhere do not change it.

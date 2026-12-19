@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use openscale_app::{
     CatalogMigrationApplyRequest, ImportCategory, ImportSelection, OpenScaleApp, PluKeyRemap,
-    ScaleImportApplyRequest, SyncMode, ZeroDeptPolicy,
+    PriceChangeItem, ScaleImportApplyRequest, SyncMode,
 };
 use openscale_domain::types::new_id;
 use openscale_domain::{
@@ -2023,7 +2023,7 @@ async fn per_branch_price_override_and_partial_send_visibility() {
 }
 
 #[tokio::test]
-async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
+async fn departments_a_scale_cannot_hold_are_left_out_without_errors() {
     let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
     let scale_id = new_id();
     app.scale_repo()
@@ -2065,68 +2065,82 @@ async fn remapped_zero_dept_plu_survives_repeated_syncs_with_deletes() {
         .await
         .unwrap();
 
-    let remapped_key = PluKey::new(5, 100).unwrap();
-    let policy = ZeroDeptPolicy::Remap { target_did: 5 };
-    // (new, modified, unchanged, deleted) announced for a policy.
-    let preview = |policy| {
-        let app = app.clone();
-        async move {
-            let p = app
-                .preview_delta_sync_with_policy(scale_id, policy)
-                .await
-                .unwrap();
-            assert!(p.zero_dept_plus.iter().all(|plu| plu.key.did == 0));
-            (
-                p.new_plus.len(),
-                p.modified_plus.len(),
-                p.unchanged_count,
-                p.deleted_keys,
-            )
-        }
-    };
-    assert_eq!(preview(policy).await, (2, 0, 0, vec![]));
-    assert_eq!(preview(ZeroDeptPolicy::Skip).await, (1, 0, 0, vec![]));
+    // Older versions sent department 0 to XTi scales under another number.
+    let old_copy = PluKey::new(5, 100).unwrap();
+    app.sync
+        .record_full_plu_sync(scale_id, &plu_at(5, 100, "SIN DEPARTAMENTO"))
+        .await
+        .unwrap();
+    state
+        .lock()
+        .unwrap()
+        .plus
+        .insert(old_copy, plu_at(5, 100, "SIN DEPARTAMENTO"));
 
+    // Leaving a department out sends nothing, deletes nothing and warns until the user decides.
+    let preview = app.preview_delta_sync(scale_id).await.unwrap();
+    assert_eq!(preview.new_plus.len(), 1);
+    assert!(preview.deleted_keys.is_empty());
+    assert_eq!(preview.excluded_departments.len(), 1);
+    assert!(!preview.excluded_departments[0].acknowledged);
     let first = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
-    assert_eq!((first.sent_plus, first.deleted_plus), (2, 0));
-
-    // Already delivered: nothing to send or delete. Skipping it instead would remove it.
-    assert_eq!(preview(policy).await, (0, 0, 2, vec![]));
     assert_eq!(
-        preview(ZeroDeptPolicy::Skip).await,
-        (0, 0, 1, vec![remapped_key])
+        (first.sent_plus, first.deleted_plus, first.failed_plus),
+        (1, 0, 0)
     );
+    assert_eq!((first.excluded_plus, first.warnings.len()), (1, 1));
+    assert!(state.lock().unwrap().plus.contains_key(&old_copy));
 
-    let second = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
-        .await
-        .unwrap();
-    assert_eq!((second.sent_plus, second.deleted_plus), (0, 0));
-    assert!(state.lock().unwrap().plus.contains_key(&remapped_key));
-
-    // A price change is announced as a modification of the remapped PLU, and sent once.
-    let mut changed = app
-        .get_plu(PluKey::new(0, 100).unwrap())
+    // Nor do its prices or its absence count as errors.
+    let prices = |app: OpenScaleApp| async move {
+        app.apply_price_changes(
+            vec![PriceChangeItem {
+                key: PluKey::new(0, 100).unwrap(),
+                price_1: MoneyCents(1200),
+                price_2: None,
+                price_3: None,
+            }],
+            vec![scale_id],
+            true,
+            None,
+        )
         .await
         .unwrap()
-        .unwrap();
-    changed.price_1 = MoneyCents(1200);
-    app.upsert_plu(changed).await.unwrap();
-    assert_eq!(preview(policy).await, (0, 1, 1, vec![]));
-    let updated = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .scale_results
+        .remove(0)
+    };
+    let result = prices(app.clone()).await;
+    assert_eq!(
+        (result.updated, result.failed, result.warnings.len()),
+        (0, 0, 1)
+    );
+    let audit = app.audit_scale_plus(scale_id).await.unwrap();
+    assert!(audit.missing_on_scale_plus.is_empty());
+
+    // Once the user answers "leave it out", it stops being announced.
+    app.set_department_exclusion(ScaleFamily::AveryBerkelXti, 0, true)
         .await
         .unwrap();
-    assert_eq!((updated.sent_plus, updated.deleted_plus), (1, 0));
+    assert!(
+        app.set_department_exclusion(ScaleFamily::AveryBerkelXs, 0, true)
+            .await
+            .is_err()
+    );
+    let second = app
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!((second.excluded_plus, second.warnings.len()), (1, 0));
+    assert!(prices(app.clone()).await.warnings.is_empty());
 
     // Genuine removals must still propagate.
     app.delete_plu(PluKey::new(1, 7).unwrap()).await.unwrap();
     app.delete_plu(PluKey::new(0, 100).unwrap()).await.unwrap();
     let third = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, policy)
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
     assert_eq!(third.deleted_plus, 2);
@@ -2210,7 +2224,7 @@ async fn renumbered_plus_replace_their_old_copies_on_scales() {
     assert_eq!(stale, 2);
 
     let report = app
-        .sync_scale_with_policy(scale_id, SyncMode::Delta, true, ZeroDeptPolicy::Skip)
+        .sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
     assert_eq!((report.sent_plus, report.deleted_plus), (2, 1));
@@ -2253,7 +2267,7 @@ async fn queued_delete_is_dropped_when_its_key_is_reused() {
     app.delete_plu(reused).await.unwrap();
     app.delete_plu(unused).await.unwrap();
     state.lock().unwrap().reachable = false;
-    app.sync_scale_with_policy(scale_id, SyncMode::Delta, true, ZeroDeptPolicy::Skip)
+    app.sync_scale_with_options(scale_id, SyncMode::Delta, true)
         .await
         .unwrap();
     assert_eq!(

@@ -75,7 +75,6 @@ import type {
   XtiOperatorRoleDto,
   XtiPrinterRecordDto,
   XtiRebootType,
-  ZeroDeptPolicy,
 } from "@openscale/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -381,10 +380,9 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<SyncReport>("sync_scale", { scaleId, mode });
   }
 
-  previewDeltaSync(scaleId: string, zeroDeptPolicy?: ZeroDeptPolicy): Promise<DeltaSyncPreview> {
+  previewDeltaSync(scaleId: string): Promise<DeltaSyncPreview> {
     return invoke<DeltaSyncPreview>("preview_delta_sync", {
       scaleId,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 
@@ -392,13 +390,11 @@ export class TauriIpcTransport implements OpenScaleTransport {
     scaleId: string,
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport> {
     return invoke<SyncReport>("sync_scale_with_options", {
       scaleId,
       mode,
       includeDeletes,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 
@@ -406,13 +402,11 @@ export class TauriIpcTransport implements OpenScaleTransport {
     scaleIds: string[],
     mode: SyncMode,
     includeDeletes: boolean,
-    zeroDeptPolicy?: ZeroDeptPolicy,
   ): Promise<SyncReport[]> {
     return invoke<SyncReport[]>("sync_scales_batch", {
       scaleIds,
       mode,
       includeDeletes,
-      zeroDeptPolicy: zeroDeptPolicy ?? null,
     });
   }
 
