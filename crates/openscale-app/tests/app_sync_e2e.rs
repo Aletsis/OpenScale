@@ -2227,3 +2227,58 @@ async fn renumbered_plus_replace_their_old_copies_on_scales() {
     );
     app.scales.unregister(scale_id).await;
 }
+
+/// A delete queued while the scale was offline must not remove the PLU that took over its key.
+#[tokio::test]
+async fn queued_delete_is_dropped_when_its_key_is_reused() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let state = Arc::new(Mutex::new(OutboxTestState {
+        reachable: true,
+        ..Default::default()
+    }));
+    let scale_id = add_xs_scale(
+        &app,
+        Box::new(OutboxTestDriver {
+            state: Arc::clone(&state),
+        }),
+    )
+    .await;
+    let reused = PluKey::new(5, 100).unwrap();
+    let unused = PluKey::new(5, 200).unwrap();
+    app.upsert_plu(plu_at(0, 100, "QUESO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 100, "VIEJO")).await.unwrap();
+    app.upsert_plu(plu_at(5, 200, "OTRO VIEJO")).await.unwrap();
+    app.sync_scale(scale_id, SyncMode::Delta).await.unwrap();
+
+    app.delete_plu(reused).await.unwrap();
+    app.delete_plu(unused).await.unwrap();
+    state.lock().unwrap().reachable = false;
+    app.sync_scale_with_policy(scale_id, SyncMode::Delta, true, ZeroDeptPolicy::Skip)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.list_pending_sync_items(Some(scale_id))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    move_plus(&app, &[((0, 100), (5, 100))]).await;
+    state.lock().unwrap().reachable = true;
+    let retry = app
+        .sync
+        .retry_pending_for_scale(DEFAULT_LOCAL_STORE_ID, scale_id, false)
+        .await
+        .unwrap();
+    assert_eq!((retry.deleted_plus, retry.failed_plus), (1, 0));
+    assert!(state.lock().unwrap().stored.contains_key(&reused));
+    assert!(!state.lock().unwrap().stored.contains_key(&unused));
+    assert!(
+        app.list_pending_sync_items(Some(scale_id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    app.scales.unregister(scale_id).await;
+}

@@ -1004,6 +1004,30 @@ impl SyncEngine {
 
             match item.action.as_str() {
                 "delete" => {
+                    // The key may belong to another PLU since this delete was queued.
+                    match self.effective_plu_for_scale(store_id, scale_id, key).await {
+                        Ok(None) => {}
+                        Ok(Some(_)) => {
+                            issues.check_recorded(
+                                &item.entity_key,
+                                job_repo.dismiss_item(item.id).await,
+                            );
+                            continue;
+                        }
+                        Err(err) => {
+                            failures.push(SyncItemFailure {
+                                entity_type: item.entity_type.clone(),
+                                entity_key: item.entity_key.clone(),
+                                action: item.action.clone(),
+                                error: err.to_string(),
+                                error_kind: SyncErrorKind::Other,
+                                retryable: item.retryable,
+                            });
+                            failed_plus += 1;
+                            continue;
+                        }
+                    }
+
                     let res = match handle.delete_plu(key).await {
                         Ok(()) => Ok(()),
                         Err(err) if is_transient_network_error(&err) => {
