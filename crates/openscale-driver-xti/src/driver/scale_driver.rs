@@ -187,7 +187,8 @@ impl ScaleDriver for XtiDriver {
         Ok(())
     }
 
-    /// Safe XTi price change: `READONE` -> patch `P1` / `P2FS` -> `PLU:WRITE`.
+    /// Safe XTi price change: raw `PLU:READONE` -> patch `P1` / `P2FS` -> `PLU:WRITE`,
+    /// preserving all other XTi fields on the scale without round-tripping through domain `Plu`.
     async fn change_price(
         &mut self,
         key: PluKey,
@@ -195,12 +196,48 @@ impl ScaleDriver for XtiDriver {
         price_2: Option<MoneyCents>,
         _price_3: Option<MoneyCents>,
     ) -> Result<(), DriverError> {
-        let mut plu = self.read_plu(key).await?.ok_or(DriverError::NotFound)?;
-        plu.price_1 = price_1;
-        if let Some(p2) = price_2 {
-            plu.price_2 = p2;
+        if key.did == 0 {
+            return Err(DriverError::Protocol {
+                code: None,
+                message: "XTi requires DID >= 1 (department 0 is not supported on XTRA)"
+                    .to_string(),
+            });
         }
-        self.upsert_plu(&plu).await
+        let read_fields = vec![
+            ("F1".to_string(), key.did.to_string().into_bytes()),
+            ("F2".to_string(), key.plu.to_string().into_bytes()),
+        ];
+        let batch = self
+            .send_instruction("PLU", "READONE", &read_fields)
+            .await?;
+        let mut raw = batch
+            .records
+            .into_iter()
+            .next()
+            .ok_or(DriverError::NotFound)?;
+
+        raw.entry("DID".to_string())
+            .or_insert_with(|| key.did.to_string().into_bytes());
+        raw.entry("PLU".to_string())
+            .or_insert_with(|| key.plu.to_string().into_bytes());
+        raw.insert(
+            "P1".to_string(),
+            price_1
+                .as_i64()
+                .clamp(0, 99_999_999)
+                .to_string()
+                .into_bytes(),
+        );
+        if let Some(p2) = price_2 {
+            raw.insert(
+                "P2FS".to_string(),
+                p2.as_i64().clamp(0, 99_999_999).to_string().into_bytes(),
+            );
+        }
+
+        let write_fields: Vec<(String, Vec<u8>)> = raw.into_iter().collect();
+        let _ = self.send_instruction("PLU", "WRITE", &write_fields).await?;
+        Ok(())
     }
 
     async fn delete_plu(&mut self, key: PluKey) -> Result<(), DriverError> {

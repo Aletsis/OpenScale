@@ -105,6 +105,49 @@ pub enum ScaleFamily {
     AveryBerkelXti,
 }
 
+/// Modo operativo del catálogo maestro según las familias de báscula activas en la tienda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogFleetMode {
+    /// Solo existen básculas XS en la tienda (o el usuario eligió iniciar en modo XS).
+    XsOnly,
+    /// Solo existen básculas XTi en la tienda (o el usuario eligió iniciar en modo XTi).
+    XtiOnly,
+    /// Coexisten básculas XS y XTi en la tienda (o el usuario eligió modo mixto).
+    Mixed,
+}
+
+/// Origen de la determinación del modo de flota activo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetModeSource {
+    /// Calculado automáticamente a partir de las básculas activas en la BD.
+    Scales,
+    /// Seleccionado explícitamente por el usuario antes de registrar básculas.
+    InitialSetting,
+    /// Sin básculas ni configuración inicial aún (requiere selección inicial).
+    Default,
+}
+
+/// Resumen del modo de flota de la tienda para adaptar validaciones, UI y exportaciones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetModeSummary {
+    /// Modo efectivo actual del catálogo.
+    pub mode: CatalogFleetMode,
+    /// Cómo se determinó el modo.
+    pub source: FleetModeSource,
+    /// Cantidad de básculas XS activas en la tienda.
+    pub xs_count: usize,
+    /// Cantidad de básculas XTi activas en la tienda.
+    pub xti_count: usize,
+    /// Indica si existe al menos una báscula XTi con firmware/schema 5.1 (donde `FT` admite `0..=2`).
+    pub has_xti_51: bool,
+    /// Verdadero cuando hay 0 básculas activas y aún no se ha guardado un modo inicial.
+    pub needs_initial_mode_setup: bool,
+    /// Modo inicial guardado en configuración, si existe.
+    pub initial_fleet_mode: Option<CatalogFleetMode>,
+}
+
 /// Estado actual de conectividad de una báscula registrada.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
