@@ -13,6 +13,7 @@ import type {
   Branch,
   BranchOperator,
   BranchPluPrice,
+  CatalogFleetMode,
   DatabaseBackupSelection,
   DatabaseRestoreResult,
   DeltaSyncPreview,
@@ -20,6 +21,7 @@ import type {
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
+  FleetModeSummary,
   ImportSelection,
   InstallCheckResult,
   KeyboardDeployPayload,
@@ -83,6 +85,8 @@ export interface OpenScaleTransport {
   listScaleConfigProfiles?(family?: string | null): Promise<ScaleConfigProfile[]>;
   saveScaleConfigProfile?(profile: ScaleConfigProfile): Promise<ScaleConfigProfile>;
   deleteScaleConfigProfile?(scope: string, targetId: string, family: string): Promise<boolean>;
+  getFleetModeSummary?(): Promise<FleetModeSummary>;
+  setInitialFleetMode?(mode: CatalogFleetMode): Promise<FleetModeSummary>;
   getAppSetting?(key: string): Promise<string | null>;
   setAppSetting?(key: string, valueJson: string): Promise<void>;
   upsertBranch?(branch: Branch): Promise<Branch>;

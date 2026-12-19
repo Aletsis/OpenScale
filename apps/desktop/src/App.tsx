@@ -85,6 +85,7 @@ import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
+import { InitialFleetModeDialog } from "./components/InitialFleetModeDialog.js";
 import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
 import { OperatorsView } from "./components/OperatorsView.js";
@@ -177,6 +178,8 @@ export function App() {
   const [inlinePriceValue, setInlinePriceValue] = useState("");
   const [isSavingInlinePrice, setIsSavingInlinePrice] = useState(false);
 
+  const [isSavingInitialFleetMode, setIsSavingInitialFleetMode] = useState(false);
+
   const branchesQuery = useQuery({
     queryKey: ["branches"],
     queryFn: () => (transport.listBranches ? transport.listBranches() : Promise.resolve([])),
@@ -204,6 +207,16 @@ export function App() {
   const scalesQuery = useQuery({
     queryKey: ["scales"],
     queryFn: () => transport.listScales(),
+  });
+
+  const fleetFingerprint = (scalesQuery.data ?? [])
+    .map((s) => `${s.id}:${s.family}:${s.protocol_version ?? ""}:${s.firmware_version ?? ""}`)
+    .join("|");
+
+  const fleetModeQuery = useQuery({
+    queryKey: ["fleet_mode_summary", fleetFingerprint],
+    queryFn: () =>
+      transport.getFleetModeSummary ? transport.getFleetModeSummary() : Promise.resolve(null),
   });
 
   const plusQuery = useQuery({
@@ -2581,6 +2594,23 @@ export function App() {
         onStatus={(message) => toast({ variant: "info", message })}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ["scale_config_profiles"] });
+        }}
+      />
+
+      <InitialFleetModeDialog
+        open={fleetModeQuery.data?.needs_initial_mode_setup === true}
+        isSaving={isSavingInitialFleetMode}
+        onConfirm={async (mode) => {
+          if (!transport.setInitialFleetMode) {
+            return;
+          }
+          setIsSavingInitialFleetMode(true);
+          try {
+            await transport.setInitialFleetMode(mode);
+            await queryClient.invalidateQueries({ queryKey: ["fleet_mode_summary"] });
+          } finally {
+            setIsSavingInitialFleetMode(false);
+          }
         }}
       />
 

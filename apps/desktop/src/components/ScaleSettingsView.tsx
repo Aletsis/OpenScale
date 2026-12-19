@@ -1,10 +1,12 @@
 import {
   type Branch,
+  type CatalogFleetMode,
   DEFAULT_BANKS_748,
   DEFAULT_MACHINE_DEFAULTS,
   DEFAULT_NETWORK_DEFAULTS,
   type Department,
   type DepartmentTemplateScope,
+  type FleetModeSummary,
   type InstallCheckResult,
   type InstallKind,
   type LogInfoDto,
@@ -135,6 +137,8 @@ export function ScaleSettingsView({
   // Application log viewer state
   const [logInfo, setLogInfo] = useState<LogInfoDto | null>(null);
   const [installInfo, setInstallInfo] = useState<InstallCheckResult | null>(null);
+  const [fleetSummary, setFleetSummary] = useState<FleetModeSummary | null>(null);
+  const [isSavingFleetMode, setIsSavingFleetMode] = useState(false);
   const [logChannelFilter, setLogChannelFilter] = useState<string>("ALL");
   const [selectedLogFile, setSelectedLogFile] = useState<string>("");
   const [logLevelFilter, setLogLevelFilter] = useState<"ALL" | "ERROR" | "WARN">("ALL");
@@ -559,6 +563,14 @@ export function ScaleSettingsView({
         void transport
           .getInstallInfo()
           .then(setInstallInfo)
+          .catch(() => {
+            // Non-Tauri environments
+          });
+      }
+      if (transport.getFleetModeSummary) {
+        void transport
+          .getFleetModeSummary()
+          .then(setFleetSummary)
           .catch(() => {
             // Non-Tauri environments
           });
@@ -1076,6 +1088,69 @@ export function ScaleSettingsView({
               <span className="text-xs">{t("settings.app.blockSyncOnConflict")}</span>
             </label>
           </div>
+
+          {fleetSummary && (
+            <div className="space-y-2.5 rounded-md border border-border bg-card p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">Modo de catálogo (Flota XS / XTi)</h3>
+                  <Badge variant={fleetSummary.mode === "mixed" ? "warning" : "default"}>
+                    {fleetSummary.mode === "xs_only"
+                      ? "Solo XS"
+                      : fleetSummary.mode === "xti_only"
+                        ? "Solo XTi"
+                        : "Mixto (XS + XTi)"}
+                  </Badge>
+                </div>
+                <span className="font-mono text-muted-foreground">
+                  XS: {fleetSummary.xs_count} · XTi: {fleetSummary.xti_count}
+                  {fleetSummary.has_xti_51 ? " (incluye XTi 5.1)" : ""}
+                </span>
+              </div>
+              {fleetSummary.source === "scales" ? (
+                <p className="text-muted-foreground">
+                  Calculado automáticamente a partir de las básculas activas registradas en la
+                  tienda.
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-muted-foreground">
+                    Sin básculas registradas aún. Puedes cambiar el modo inicial del catálogo:
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        ["xs_only", "Solo XS"],
+                        ["xti_only", "Solo XTi"],
+                        ["mixed", "Mixto"],
+                      ] as Array<[CatalogFleetMode, string]>
+                    ).map(([mode, label]) => (
+                      <Button
+                        key={mode}
+                        size="sm"
+                        variant={fleetSummary.mode === mode ? "default" : "outline"}
+                        disabled={isSavingFleetMode}
+                        onClick={async () => {
+                          if (!transport.setInitialFleetMode) {
+                            return;
+                          }
+                          setIsSavingFleetMode(true);
+                          try {
+                            const updated = await transport.setInitialFleetMode(mode);
+                            setFleetSummary(updated);
+                          } finally {
+                            setIsSavingFleetMode(false);
+                          }
+                        }}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {installInfo && (
             <div className="space-y-2 rounded-md border border-border bg-card p-4 text-xs">

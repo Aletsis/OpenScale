@@ -2,6 +2,20 @@ export const DEFAULT_STORE_ID = "01900000-0000-7000-8000-000000000001";
 
 export type ScaleFamily = "avery_berkel_xs" | "avery_berkel_xti";
 
+export type CatalogFleetMode = "xs_only" | "xti_only" | "mixed";
+
+export type FleetModeSource = "scales" | "initial_setting" | "default";
+
+export interface FleetModeSummary {
+  mode: CatalogFleetMode;
+  source: FleetModeSource;
+  xs_count: number;
+  xti_count: number;
+  has_xti_51: boolean;
+  needs_initial_mode_setup: boolean;
+  initial_fleet_mode: CatalogFleetMode | null;
+}
+
 export type ScaleStatus = "unknown" | "online" | "offline" | "syncing" | "error";
 
 export type ProductType =
