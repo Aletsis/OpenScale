@@ -125,14 +125,14 @@ recibe sincronizaciones** hasta resolverlo.
   el número y **el precio** anteriores: los cambios de precio esperan a que termine el movimiento. El aviso debe decirlo.
 - No se puede iniciar otro movimiento sobre los mismos departamentos mientras haya uno pendiente.
 
-### Datos nuevos (migración `0014`)
+### Datos nuevos
 
-| Tabla | Contenido | Para qué |
-|---|---|---|
-| `department_family_exclusions` | tienda, familia, número | Recordar el "no" |
-| `department_moves` | origen, destino, modo, fecha, respaldo | Historial y bloqueo |
-| `plu_moves` | movimiento, clave anterior, clave nueva | Reconocer `0:100` si reaparece en un Excel o en una báscula y proponer `5:100` |
-| `scale_move_tasks` | movimiento, báscula, clave, acción, estado | Completar básculas apagadas |
+| Tabla | Migración | Contenido | Para qué |
+|---|---|---|---|
+| `department_moves` | `0014` | origen, destino, modo, fecha, respaldo | Historial |
+| `plu_moves` | `0014` | movimiento, clave anterior, clave nueva | Reconocer `0:100` si reaparece en un Excel o en una báscula y proponer `5:100` |
+| `department_family_exclusions` | fase 4 | tienda, familia, número | Recordar el "no" |
+| `scale_move_tasks` | fase 4 | movimiento, báscula, clave, acción, estado | Completar básculas apagadas y bloquear otro movimiento |
 
 ## 5. Fases
 
@@ -170,15 +170,28 @@ cualquier momento antes de la 4.
 **Límite:** todavía renumera producto por producto y en dos transacciones; mover el departamento completo es la fase 3.
 
 ### Fase 3 — Motor de movimientos
-- [ ] Migración `0014` y repositorios, incluidos en el respaldo de base de datos.
-- [ ] `plan_department_move`: calcula choques, conteos y básculas afectadas, sin escribir.
-- [ ] `apply_department_move`: mueve el departamento y sus productos, con respaldo y en una sola transacción. Incluye
-      las teclas de departamento (operaciones 301 y 316) de los teclados. Rechaza el plan si el catálogo cambió desde la revisión.
-- [ ] Pruebas: mover, unir, reemplazar, cadenas, límites 0/99/100/999999, varias sucursales y fallo a mitad.
+En [department_moves.rs](../crates/openscale-app/src/department_moves.rs).
 
-**Listo cuando:** un fallo en cualquier punto deja el catálogo igual que antes.
+- [x] Migración `0014` con el historial, incluida en el respaldo de base de datos.
+- [x] `plan_department_moves`: calcula choques, conteos, teclados y básculas afectadas, sin escribir.
+- [x] `apply_department_moves`: mueve el departamento y sus productos, con respaldo y en una sola transacción. Incluye
+      las teclas de departamento (operaciones 301 y 316) de los teclados. Rechaza el plan si los departamentos
+      afectados cambiaron desde la revisión o si falta alguna decisión.
+- [x] Los teclados guardados se restauran con el catálogo: antes no pertenecían a ninguna sección del respaldo. Un
+      respaldo sin teclados no borra los actuales.
+- [x] Pruebas: mover, unir, reemplazar, cadenas, intercambios, límites 0/99/100/999999, revisión caducada, fallo a
+      mitad y restauración.
+
+**Cómo se comporta al unir:**
+- El departamento de destino conserva su nombre; al reemplazar, toma el del que llega.
+- Si se conserva el producto del destino, las sucursales que vendían el otro pasan a vender ese, y las teclas también
+  apuntan a él.
+
+**Límite:** aún no hay pantalla ni comandos de escritorio (fase 5), y las básculas se actualizan con la sincronización
+normal con "incluir eliminados" (fase 4).
 
 ### Fase 4 — Envío a las básculas
+- [ ] Migración con las exclusiones y las tareas por báscula, creadas en la misma transacción que el movimiento.
 - [ ] Tareas por báscula con reintento al reconectar, en el orden escribir, verificar y borrar.
 - [ ] Cambios de precio y sincronizaciones respetan los movimientos pendientes.
 - [ ] Retirar `ZeroDeptPolicy` (P6–P10). La cola antigua con claves remapeadas se descarta y se recalcula.
@@ -188,6 +201,8 @@ cualquier momento antes de la 4.
 **Listo cuando:** ambas básculas terminan con `5:100`, sin `0:100`, aunque una se desconecte a mitad.
 
 ### Fase 5 — Asistente
+- [ ] Comandos de escritorio y tipos de cliente para revisar y aplicar movimientos.
+- [ ] Proponer la clave nueva cuando un Excel o una báscula traiga una anterior (`plu_moves`).
 - [ ] Sustituir `CatalogMigrationDialog` por el flujo de la sección 4, por departamento y no por producto.
 - [ ] Abrirlo en todos los casos de la tabla, antes del diálogo de importación.
 - [ ] Aviso fijo en la báscula para exclusiones, revisión incompleta y movimientos pendientes.
