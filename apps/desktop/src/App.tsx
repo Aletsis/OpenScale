@@ -1,9 +1,11 @@
 import {
   type Branch,
+  type CatalogFleetMode,
   DEFAULT_STORE_ID,
   type DepartmentTemplateScope,
   type DiscoveredScale,
   type DiscoveredScaleMatch,
+  type MigrationDirection,
   type Plu,
   type PluKey,
   ReleaseCheckError,
@@ -23,6 +25,7 @@ import {
   resolveScaleConfig,
   serializePlusToCsv,
   summarizeReportWarnings,
+  validateImportedPlusForFleetMode,
 } from "@openscale/client";
 import {
   Badge,
@@ -84,7 +87,9 @@ import { BackupsView } from "./components/BackupsView.js";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
+import { CatalogMigrationDialog } from "./components/CatalogMigrationDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
+import { InitialFleetModeDialog } from "./components/InitialFleetModeDialog.js";
 import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
 import { LabelDesignerView } from "./components/LabelDesignerView.js";
 import { OperatorsView } from "./components/OperatorsView.js";
@@ -177,6 +182,11 @@ export function App() {
   const [inlinePriceValue, setInlinePriceValue] = useState("");
   const [isSavingInlinePrice, setIsSavingInlinePrice] = useState(false);
 
+  const [isSavingInitialFleetMode, setIsSavingInitialFleetMode] = useState(false);
+  const [showMigrationDialog, setShowMigrationDialog] = useState(false);
+  const [migrationDirection, setMigrationDirection] = useState<MigrationDirection>("mixed_audit");
+  const prevFleetModeRef = useRef<CatalogFleetMode | null>(null);
+
   const branchesQuery = useQuery({
     queryKey: ["branches"],
     queryFn: () => (transport.listBranches ? transport.listBranches() : Promise.resolve([])),
@@ -206,10 +216,33 @@ export function App() {
     queryFn: () => transport.listScales(),
   });
 
+  const fleetFingerprint = (scalesQuery.data ?? [])
+    .map((s) => `${s.id}:${s.family}:${s.protocol_version ?? ""}:${s.firmware_version ?? ""}`)
+    .join("|");
+
+  const fleetModeQuery = useQuery({
+    queryKey: ["fleet_mode_summary", fleetFingerprint],
+    queryFn: () =>
+      transport.getFleetModeSummary ? transport.getFleetModeSummary() : Promise.resolve(null),
+  });
+
   const plusQuery = useQuery({
     queryKey: ["plus"],
     queryFn: () => transport.listPlus(),
   });
+
+  useEffect(() => {
+    const currentMode = fleetModeQuery.data?.mode ?? null;
+    if (!currentMode) {
+      return;
+    }
+    const prev = prevFleetModeRef.current;
+    prevFleetModeRef.current = currentMode;
+    if (prev && prev !== "mixed" && currentMode === "mixed" && (plusQuery.data?.length ?? 0) > 0) {
+      setMigrationDirection(prev === "xs_only" ? "xs_to_mixed" : "xti_to_mixed");
+      setShowMigrationDialog(true);
+    }
+  }, [fleetModeQuery.data?.mode, plusQuery.data?.length]);
 
   const pendingSyncQuery = useQuery({
     queryKey: ["pending_sync_items"],
@@ -1189,17 +1222,38 @@ export function App() {
         ? parsePlusFromXlsxBuffer(await file.arrayBuffer(), DEFAULT_STORE_ID)
         : parsePlusFromCsv(await file.text(), DEFAULT_STORE_ID);
 
+      const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+      const validation = validateImportedPlusForFleetMode(parsed, activeFleetMode);
+      if (validation.blockingErrors.length > 0) {
+        const preview = validation.blockingErrors
+          .slice(0, 3)
+          .map((e) => `Fila ${e.row ?? "?"} (${e.key ?? e.field}): ${e.message}`)
+          .join(" | ");
+        toast({
+          variant: "error",
+          message: `Importación detenida (${validation.blockingErrors.length} incompatibilidades con modo ${activeFleetMode}): ${preview}`,
+        });
+        return;
+      }
+
       for (const item of parsed) {
         await transport.upsertPlu(item);
       }
       await queryClient.invalidateQueries({ queryKey: ["plus"] });
-      toast({
-        variant: "success",
-        message: t("notifications.importedFromFile", {
-          count: parsed.length,
-          filename: file.name,
-        }),
-      });
+      if (validation.warnings.length > 0) {
+        toast({
+          variant: "warning",
+          message: `Se importaron ${parsed.length} PLUs con ${validation.warnings.length} advertencia(s) de compatibilidad XS/XTi (ej. ${validation.warnings[0]?.message}).`,
+        });
+      } else {
+        toast({
+          variant: "success",
+          message: t("notifications.importedFromFile", {
+            count: parsed.length,
+            filename: file.name,
+          }),
+        });
+      }
     } catch (err) {
       toast({
         variant: "error",
@@ -1209,7 +1263,8 @@ export function App() {
   };
 
   const handleExportCsv = () => {
-    const csv = serializePlusToCsv(filteredPlus);
+    const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+    const csv = serializePlusToCsv(filteredPlus, activeFleetMode);
     triggerBlobDownload(csv, "openscale-plus.csv", "text/csv;charset=utf-8");
     toast({
       variant: "info",
@@ -1218,7 +1273,8 @@ export function App() {
   };
 
   const handleExportXlsx = () => {
-    const bytes = exportPlusToXlsxBuffer(filteredPlus);
+    const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+    const bytes = exportPlusToXlsxBuffer(filteredPlus, activeFleetMode);
     triggerBlobDownload(
       bytes.buffer as ArrayBuffer,
       "openscale-plus.xlsx",
@@ -2296,6 +2352,17 @@ export function App() {
                   <Button
                     size="sm"
                     variant="outline"
+                    onClick={() => {
+                      setMigrationDirection("mixed_audit");
+                      setShowMigrationDialog(true);
+                    }}
+                    disabled={allPlus.length === 0}
+                  >
+                    Asistente XS/XTi
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
                     onClick={handleExportCsv}
                     disabled={filteredPlus.length === 0}
                   >
@@ -2584,11 +2651,41 @@ export function App() {
         }}
       />
 
+      <CatalogMigrationDialog
+        open={showMigrationDialog}
+        initialDirection={migrationDirection}
+        onClose={() => setShowMigrationDialog(false)}
+        onCompleted={() => {
+          void queryClient.invalidateQueries({ queryKey: ["plus"] });
+          void queryClient.invalidateQueries({ queryKey: ["tares"] });
+          void queryClient.invalidateQueries({ queryKey: ["branches"] });
+          void queryClient.invalidateQueries({ queryKey: ["keyboard_designs"] });
+        }}
+      />
+
+      <InitialFleetModeDialog
+        open={fleetModeQuery.data?.needs_initial_mode_setup === true}
+        isSaving={isSavingInitialFleetMode}
+        onConfirm={async (mode) => {
+          if (!transport.setInitialFleetMode) {
+            return;
+          }
+          setIsSavingInitialFleetMode(true);
+          try {
+            await transport.setInitialFleetMode(mode);
+            await queryClient.invalidateQueries({ queryKey: ["fleet_mode_summary"] });
+          } finally {
+            setIsSavingInitialFleetMode(false);
+          }
+        }}
+      />
+
       <PluFormDialog
         open={showForm}
         editingPlu={editingPlu}
         existingPlus={allPlus}
         storeId={DEFAULT_STORE_ID}
+        fleetSummary={fleetModeQuery.data ?? null}
         isSaving={isSavingPlu}
         onClose={() => {
           setShowForm(false);

@@ -5,9 +5,11 @@ import {
   CATALOG_IO_HEADERS,
   applyBulkPriceAdjustment,
   exportPlusToXlsxBuffer,
+  getCatalogHeadersForFleetMode,
   parsePlusFromCsv,
   parsePlusFromXlsxBuffer,
   serializePlusToCsv,
+  validateImportedPlusForFleetMode,
 } from "./catalog-io.js";
 import { DEFAULT_PLU_EXTENDED } from "./plu-extended.js";
 import type { Plu, PluExtended } from "./types.js";
@@ -181,12 +183,19 @@ describe("catalog-io (CSV, XLSX, bulk price)", () => {
       trace_scheme_id: 4,
       trace_mode: 1,
       gtin: "07501055300075",
-      nominal_weight: 500,
+      nominal_weight: 125_000,
+      nominal_weight_id: 7,
       nominal_volume: 1250,
       proportional_tare: 375,
       container_tare_type: 1,
+      forced_tare: 3,
+      override_sales_mode: 25,
+      date_offset_3: 21,
+      date_print_control_3: 2,
       message_id_1: 11,
       message_id_2: 22,
+      extra_message_ids: [300, 0, 500],
+      message_category_ids: [1, 2, 14, 5],
       label_format_type_control: 2,
       nutritional_label_format_id: 102,
       promo_enabled: true,
@@ -371,5 +380,34 @@ describe("catalog-io (CSV, XLSX, bulk price)", () => {
     const minus1000 = applyBulkPriceAdjustment(items, { mode: "fixed_cents", value: -1000 });
     expect(minus1000[0]?.price_1).toBe(9000);
     expect(minus1000[1]?.price_1).toBe(0);
+  });
+
+  it("adapts exported headers and validates cross-family imports per fleet mode", () => {
+    const xsHeaders = getCatalogHeadersForFleetMode("xs_only");
+    expect(xsHeaders).toContain("price_3");
+    expect(xsHeaders).toContain("tare_id");
+    expect(xsHeaders).not.toContain("sku");
+    expect(xsHeaders).not.toContain("button_text");
+    expect(xsHeaders).not.toContain("date_offset_3");
+
+    const xtiHeaders = getCatalogHeadersForFleetMode("xti_only");
+    expect(xtiHeaders).toContain("sku");
+    expect(xtiHeaders).toContain("button_text");
+    expect(xtiHeaders).toContain("date_offset_3");
+    expect(xtiHeaders).toContain("text_area_12");
+    expect(xtiHeaders).not.toContain("price_3");
+    expect(xtiHeaders).not.toContain("tare_id");
+
+    const xtiOnlyPlu = makeSamplePlu({
+      key: { did: 150, plu: 100 },
+      ean: "ABC-123",
+    });
+    const xsValidation = validateImportedPlusForFleetMode([xtiOnlyPlu], "xs_only");
+    expect(xsValidation.blockingErrors.length).toBeGreaterThanOrEqual(2);
+
+    const xsZeroDept = makeSamplePlu({ key: { did: 0, plu: 50 }, price_3: 2500 });
+    const xtiValidation = validateImportedPlusForFleetMode([xsZeroDept], "xti_only");
+    expect(xtiValidation.blockingErrors.some((e) => e.field === "did")).toBe(true);
+    expect(xtiValidation.warnings.some((w) => w.field === "price_3")).toBe(true);
   });
 });

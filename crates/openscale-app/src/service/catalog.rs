@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use openscale_domain::types::new_id;
-use openscale_domain::{BranchPluPrice, Permission, Plu, PluKey};
+use openscale_domain::{BranchPluPrice, Permission, Plu, PluKey, ScaleFamily};
 use openscale_storage::repos::{SyncJobItemRecord, SyncJobRecord};
 use serde_json::json;
 use tokio::task::JoinSet;
@@ -313,12 +313,27 @@ impl OpenScaleApp {
                     let mut failed = 0usize;
                     let mut last_err = None;
                     let mut failures = Vec::new();
+                    let mut warnings = Vec::new();
                     let mut scale_unreachable_reason: Option<String> = None;
+                    let is_xti = app
+                        .scale_repo()
+                        .get_by_id(app.store_id, scale_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
 
                     for plu in records.iter() {
                         let Some(eff_plu) = effective_map.get(&plu.key) else {
                             continue;
                         };
+                        if is_xti && eff_plu.key.did == 0 {
+                            warnings.push(format!(
+                                "Cambio de precio omitido para PLU 0:{} ({}) en XTi: DID=0 no soportado (requiere DID >= 1)",
+                                eff_plu.key.plu, eff_plu.description
+                            ));
+                            continue;
+                        }
                         let entity_key = format!("{}:{}", eff_plu.key.did, eff_plu.key.plu);
 
                         if let Some(ref offline_reason) = scale_unreachable_reason {
@@ -351,6 +366,7 @@ impl OpenScaleApp {
                             continue;
                         }
 
+                        let mut sent_whole_plu = false;
                         let res = match handle
                             .change_price(
                                 eff_plu.key,
@@ -375,12 +391,24 @@ impl OpenScaleApp {
                                         .await
                                 }
                             }
+                            Err(AppError::Driver(
+                                openscale_driver::DriverError::NotFound
+                                | openscale_driver::DriverError::Unsupported(_),
+                            )) => {
+                                sent_whole_plu = true;
+                                handle.upsert_plu(eff_plu.clone()).await
+                            }
                             Err(e) => Err(e),
                         };
 
                         match res {
                             Ok(()) => {
-                                issues.check_recorded(&entity_key, app.sync.record_price_change(scale_id, eff_plu).await);
+                                let recorded = if sent_whole_plu {
+                                    app.sync.record_full_plu_sync(scale_id, eff_plu).await
+                                } else {
+                                    app.sync.record_price_change(scale_id, eff_plu).await
+                                };
+                                issues.check_recorded(&entity_key, recorded);
                                 issues.check_recorded(&entity_key, job_repo
                                     .mark_scale_entity_resolved(scale_id, "plu", &entity_key)
                                     .await);
@@ -427,7 +455,6 @@ impl OpenScaleApp {
                         }
                     }
 
-                    let mut warnings = Vec::new();
                     issues.report_into(&mut warnings);
                     (
                         idx,
@@ -486,6 +513,50 @@ impl OpenScaleApp {
             updated_catalog: updated_records.len(),
             scale_results,
         })
+    }
+
+    /// Diagnoses XS/XTi catalog compatibility issues for the requested migration direction.
+    pub async fn diagnose_catalog_migration(
+        &self,
+        direction: crate::migration_engine::MigrationDirection,
+    ) -> Result<crate::migration_engine::MigrationDiagnosticReport, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        crate::migration_engine::diagnose_catalog_migration(&self.db, self.store_id, direction)
+            .await
+    }
+
+    /// Applies a user-approved XS/XTi catalog migration plan transactionally, creating a
+    /// pre-migration database backup when `backups_dir` is provided.
+    pub async fn apply_catalog_migration(
+        &self,
+        req: crate::migration_engine::CatalogMigrationApplyRequest,
+        backups_dir: Option<&std::path::Path>,
+        app_version: &str,
+    ) -> Result<crate::migration_engine::CatalogMigrationApplyResult, AppError> {
+        self.authorize(Permission::EditPlu)?;
+        let res = crate::migration_engine::apply_catalog_migration(
+            self,
+            &self.db,
+            self.store_id,
+            req,
+            backups_dir,
+            app_version,
+        )
+        .await?;
+        self.record_audit(
+            "catalog_migration",
+            "catalog",
+            None,
+            Some(json!({
+                "backup_id": res.backup_id,
+                "remapped_keys": res.remapped_keys,
+                "created_tares": res.created_tares,
+                "updated_plus": res.updated_plus,
+                "updated_keyboards": res.updated_keyboards,
+            })),
+        )
+        .await;
+        Ok(res)
     }
 
     // --- Master Tables (v0.2) ---

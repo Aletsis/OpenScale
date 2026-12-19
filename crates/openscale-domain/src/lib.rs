@@ -23,5 +23,6 @@ pub use sales::{
     DeptTotals, GrandTotals, GroupTotals, MachTotals, OperatorTotals, PluTotals, ScaleSalesReport,
 };
 pub use types::{
-    MoneyCents, PluKey, ProductType, ScaleFamily, ScaleStatus, SyncMetadata, TareMode,
+    CatalogFleetMode, FleetModeSource, FleetModeSummary, MoneyCents, PluKey, ProductType,
+    ScaleFamily, ScaleStatus, SyncMetadata, TareMode,
 };

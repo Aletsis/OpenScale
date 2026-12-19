@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::import_engine::FieldDiff;
 use crate::scale_manager::{ScaleHandle, ScaleManager};
-use crate::sync_engine::{SyncEngine, is_transient_network_error};
+use crate::sync_engine::{SyncEngine, ZeroDeptPolicy, is_transient_network_error};
 
 /// Compact summary of a PLU that is either missing from or unexpectedly present on a scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +59,19 @@ pub async fn audit_scale_plus(
     store_id: Uuid,
     scale_id: Uuid,
 ) -> Result<ScalePluAuditReport, AppError> {
+    audit_scale_plus_with_policy(db, scales, sync, store_id, scale_id, ZeroDeptPolicy::Skip).await
+}
+
+/// Same as [`audit_scale_plus`], applying `zero_dept_policy` to expected `DID=0` PLUs on XTi
+/// scales so remapped or intentionally skipped PLUs do not appear as false missing/extra items.
+pub async fn audit_scale_plus_with_policy(
+    db: &Database,
+    scales: &ScaleManager,
+    sync: &SyncEngine,
+    store_id: Uuid,
+    scale_id: Uuid,
+    zero_dept_policy: ZeroDeptPolicy,
+) -> Result<ScalePluAuditReport, AppError> {
     let scale_repo = ScaleRepository::new(db.pool().clone());
     let scale = scale_repo
         .get_by_id(store_id, scale_id)
@@ -77,7 +90,9 @@ pub async fn audit_scale_plus(
         Err(err) => return Err(err),
     };
 
-    let expected_plus = sync.effective_catalog_for_scale(store_id, scale_id).await?;
+    let raw_expected = sync.effective_catalog_for_scale(store_id, scale_id).await?;
+    let expected_plus =
+        apply_zero_dept_policy_for_audit(raw_expected, scale.family, zero_dept_policy)?;
 
     Ok(compare_plu_catalogs(
         scale_id,
@@ -85,6 +100,30 @@ pub async fn audit_scale_plus(
         &expected_plus,
         &remote_plus,
     ))
+}
+
+/// Applies `ZeroDeptPolicy` to the expected catalog when auditing an XTi scale.
+pub fn apply_zero_dept_policy_for_audit(
+    expected_plus: Vec<Plu>,
+    family: ScaleFamily,
+    policy: ZeroDeptPolicy,
+) -> Result<Vec<Plu>, AppError> {
+    if family != ScaleFamily::AveryBerkelXti {
+        return Ok(expected_plus);
+    }
+    let mut out = Vec::with_capacity(expected_plus.len());
+    for mut plu in expected_plus {
+        if plu.key.did == 0 {
+            match policy {
+                ZeroDeptPolicy::Skip => continue,
+                ZeroDeptPolicy::Remap { target_did } => {
+                    plu.key = PluKey::new(target_did.max(1), plu.key.plu)?;
+                }
+            }
+        }
+        out.push(plu);
+    }
+    Ok(out)
 }
 
 /// Pure comparison helper between the expected DB catalog and the actual PLUs read from a scale.
@@ -174,12 +213,37 @@ fn normalize_ean(ean: &Option<String>, family: ScaleFamily) -> String {
     trimmed.to_string()
 }
 
-fn normalize_text_areas(areas: &[String]) -> String {
-    let mut trimmed: Vec<&str> = areas.iter().map(|s| s.trim_end()).collect();
+fn normalize_text_areas(areas: &[String], max_slots: usize) -> String {
+    let mut trimmed: Vec<&str> = areas.iter().take(max_slots).map(|s| s.trim_end()).collect();
     while trimmed.last().is_some_and(|s| s.is_empty()) {
         trimmed.pop();
     }
     trimmed.join(" | ")
+}
+
+fn normalize_product_type_for_family(
+    pt: openscale_domain::ProductType,
+    family: ScaleFamily,
+) -> openscale_domain::ProductType {
+    if family == ScaleFamily::AveryBerkelXti {
+        match pt {
+            openscale_domain::ProductType::ByCount
+            | openscale_domain::ProductType::NegativeByCount => {
+                openscale_domain::ProductType::ByCount
+            }
+            openscale_domain::ProductType::FixedWeight => {
+                openscale_domain::ProductType::FixedWeight
+            }
+            openscale_domain::ProductType::ByVolume => openscale_domain::ProductType::ByVolume,
+            openscale_domain::ProductType::ByWeight
+            | openscale_domain::ProductType::FixedPrice
+            | openscale_domain::ProductType::ManualWeight => {
+                openscale_domain::ProductType::ByWeight
+            }
+        }
+    } else {
+        pt
+    }
 }
 
 /// Protocol-aware field diff between an expected DB PLU (`local_value`) and a live scale PLU (`remote_value`).
@@ -222,11 +286,12 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
         );
     }
 
-    push(
-        "price_1",
-        fmt_money(expected.price_1),
-        fmt_money(actual.price_1),
-    );
+    let expected_p1 = if expected.extended.open_plu {
+        MoneyCents(0)
+    } else {
+        expected.price_1
+    };
+    push("price_1", fmt_money(expected_p1), fmt_money(actual.price_1));
     push(
         "price_2",
         fmt_money(expected.price_2),
@@ -243,8 +308,14 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
 
     push(
         "product_type",
-        format!("{:?}", expected.product_type),
-        format!("{:?}", actual.product_type),
+        format!(
+            "{:?}",
+            normalize_product_type_for_family(expected.product_type, family)
+        ),
+        format!(
+            "{:?}",
+            normalize_product_type_for_family(actual.product_type, family)
+        ),
     );
     push(
         "ean",
@@ -260,19 +331,38 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
         );
     }
 
+    let expected_group = if family == ScaleFamily::AveryBerkelXs {
+        expected.group_id.min(99)
+    } else {
+        expected.group_id.min(999_999)
+    };
     push(
         "group_id",
-        expected.group_id.to_string(),
+        expected_group.to_string(),
         actual.group_id.to_string(),
     );
+    let expected_bid = if family == ScaleFamily::AveryBerkelXs && expected.barcode_format_id > 32 {
+        0
+    } else {
+        expected.barcode_format_id.min(32)
+    };
     push(
         "barcode_format_id",
-        expected.barcode_format_id.to_string(),
+        expected_bid.to_string(),
         actual.barcode_format_id.to_string(),
     );
+    let expected_pfid = if family == ScaleFamily::AveryBerkelXs {
+        if expected.label_format_id <= 99 {
+            expected.label_format_id
+        } else {
+            0
+        }
+    } else {
+        expected.label_format_id.min(120)
+    };
     push(
         "label_format_id",
-        expected.label_format_id.to_string(),
+        expected_pfid.to_string(),
         actual.label_format_id.to_string(),
     );
 
@@ -294,38 +384,75 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
 
     push(
         "date_offset_1",
-        expected.date_offset_1.to_string(),
-        actual.date_offset_1.to_string(),
+        expected.date_offset_1.min(999).to_string(),
+        actual.date_offset_1.min(999).to_string(),
     );
+    let max_dpc = if family == ScaleFamily::AveryBerkelXti {
+        3
+    } else {
+        4
+    };
     push(
         "date_print_control_1",
-        expected.date_print_control_1.to_string(),
-        actual.date_print_control_1.to_string(),
+        expected.date_print_control_1.min(max_dpc).to_string(),
+        actual.date_print_control_1.min(max_dpc).to_string(),
     );
     push(
         "date_offset_2",
-        expected.date_offset_2.to_string(),
-        actual.date_offset_2.to_string(),
+        expected.date_offset_2.min(999).to_string(),
+        actual.date_offset_2.min(999).to_string(),
     );
     push(
         "date_print_control_2",
-        expected.date_print_control_2.to_string(),
-        actual.date_print_control_2.to_string(),
+        expected.date_print_control_2.min(max_dpc).to_string(),
+        actual.date_print_control_2.min(max_dpc).to_string(),
     );
+    if family == ScaleFamily::AveryBerkelXti {
+        push(
+            "date_offset_3",
+            expected.extended.date_offset_3.min(999).to_string(),
+            actual.extended.date_offset_3.min(999).to_string(),
+        );
+        push(
+            "date_print_control_3",
+            expected.extended.date_print_control_3.min(3).to_string(),
+            actual.extended.date_print_control_3.min(3).to_string(),
+        );
+        push(
+            "forced_tare",
+            expected.extended.forced_tare.min(4).to_string(),
+            actual.extended.forced_tare.min(4).to_string(),
+        );
+        push(
+            "override_sales_mode",
+            expected.extended.override_sales_mode.to_string(),
+            actual.extended.override_sales_mode.to_string(),
+        );
+        push(
+            "nominal_weight_id",
+            expected.extended.nominal_weight_id.min(99).to_string(),
+            actual.extended.nominal_weight_id.min(99).to_string(),
+        );
+    }
     push(
         "tax_rate_id_1",
-        expected.tax_rate_id_1.to_string(),
-        actual.tax_rate_id_1.to_string(),
+        expected.tax_rate_id_1.min(9).to_string(),
+        actual.tax_rate_id_1.min(9).to_string(),
     );
     push(
         "tax_rate_id_2",
-        expected.tax_rate_id_2.to_string(),
-        actual.tax_rate_id_2.to_string(),
+        expected.tax_rate_id_2.min(9).to_string(),
+        actual.tax_rate_id_2.min(9).to_string(),
     );
+    let max_text_areas = if family == ScaleFamily::AveryBerkelXs {
+        6
+    } else {
+        12
+    };
     push(
         "text_areas",
-        normalize_text_areas(&expected.text_areas),
-        normalize_text_areas(&actual.text_areas),
+        normalize_text_areas(&expected.text_areas, max_text_areas),
+        normalize_text_areas(&actual.text_areas, max_text_areas),
     );
 
     diffs
@@ -446,5 +573,56 @@ mod tests {
             .map(|d| d.field.as_str())
             .collect();
         assert_eq!(fields, vec!["tare_grams"]);
+    }
+
+    #[test]
+    fn xs_audit_ignores_xti_extra_text_areas_and_xti_audit_normalizes_product_type_and_dpc() {
+        let scale_id = new_id();
+        let mut exp = sample_plu(1, 300, "CARNE", 12000);
+        exp.product_type = ProductType::FixedPrice;
+        exp.date_print_control_1 = 4;
+        exp.text_areas = vec![
+            "Linea 1".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            "Solo XTi 7".to_string(),
+        ];
+
+        // XS scale only has the first 6 text areas
+        let mut act_xs = exp.clone();
+        act_xs.button_text = None;
+        act_xs.sku = None;
+        act_xs.tare_grams = None;
+        act_xs.text_areas = vec!["Linea 1".to_string()];
+
+        let xs_report = compare_plu_catalogs(
+            scale_id,
+            ScaleFamily::AveryBerkelXs,
+            &[exp.clone()],
+            &[act_xs],
+        );
+        assert!(
+            xs_report.modified_plus.is_empty(),
+            "XS audit should ignore GPTA7..12: {:?}",
+            xs_report.modified_plus
+        );
+
+        // XTi scale maps FixedPrice -> ByWeight and clamps DPC 4 -> 3
+        let mut act_xti = exp.clone();
+        act_xti.price_3 = MoneyCents(0);
+        act_xti.tare_id = None;
+        act_xti.product_type = ProductType::ByWeight;
+        act_xti.date_print_control_1 = 3;
+
+        let xti_report =
+            compare_plu_catalogs(scale_id, ScaleFamily::AveryBerkelXti, &[exp], &[act_xti]);
+        assert!(
+            xti_report.modified_plus.is_empty(),
+            "XTi audit should normalize product_type and DPC: {:?}",
+            xti_report.modified_plus
+        );
     }
 }

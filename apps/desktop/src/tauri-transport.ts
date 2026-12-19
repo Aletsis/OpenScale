@@ -8,6 +8,9 @@ import type {
   Branch,
   BranchOperator,
   BranchPluPrice,
+  CatalogFleetMode,
+  CatalogMigrationApplyRequest,
+  CatalogMigrationApplyResult,
   DatabaseBackupSelection,
   DatabaseRestoreResult,
   DeltaSyncPreview,
@@ -15,6 +18,7 @@ import type {
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
+  FleetModeSummary,
   ImportSelection,
   InstallCheckResult,
   KeyboardDeployPayload,
@@ -27,6 +31,8 @@ import type {
   LogInfoDto,
   LogReadResultDto,
   MachineParametersWireDto,
+  MigrationDiagnosticReport,
+  MigrationDirection,
   NetworkParametersWireDto,
   OpenScaleTransport,
   OperatorImportResult,
@@ -93,6 +99,24 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   deleteScaleConfigProfile(scope: string, targetId: string, family: string): Promise<boolean> {
     return invoke<boolean>("delete_scale_config_profile", { scope, targetId, family });
+  }
+
+  getFleetModeSummary(): Promise<FleetModeSummary> {
+    return invoke<FleetModeSummary>("get_fleet_mode_summary");
+  }
+
+  setInitialFleetMode(mode: CatalogFleetMode): Promise<FleetModeSummary> {
+    return invoke<FleetModeSummary>("set_initial_fleet_mode", { mode });
+  }
+
+  diagnoseCatalogMigration(direction: MigrationDirection): Promise<MigrationDiagnosticReport> {
+    return invoke<MigrationDiagnosticReport>("diagnose_catalog_migration", { direction });
+  }
+
+  applyCatalogMigration(
+    request: CatalogMigrationApplyRequest,
+  ): Promise<CatalogMigrationApplyResult> {
+    return invoke<CatalogMigrationApplyResult>("apply_catalog_migration", { request });
   }
 
   getAppSetting(key: string): Promise<string | null> {

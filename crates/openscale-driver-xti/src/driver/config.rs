@@ -46,6 +46,25 @@ impl XtiDriver {
             .collect()
     }
 
+    /// Reads the raw wire field map for a single PLU (`PLU:READONE`).
+    pub async fn read_plu_raw(
+        &mut self,
+        key: PluKey,
+    ) -> Result<Option<BTreeMap<String, Vec<u8>>>, DriverError> {
+        let fields = vec![
+            ("F1".to_string(), key.did.to_string().into_bytes()),
+            ("F2".to_string(), key.plu.to_string().into_bytes()),
+        ];
+        let batch = self.send_instruction("PLU", "READONE", &fields).await?;
+        Ok(batch.records.into_iter().next())
+    }
+
+    /// Writes an arbitrary raw field map to `PLU:WRITE` (used for diagnostics and hardware probes).
+    pub async fn write_plu_raw(&mut self, fields: &[(String, Vec<u8>)]) -> Result<(), DriverError> {
+        let _ = self.send_instruction("PLU", "WRITE", fields).await?;
+        Ok(())
+    }
+
     // --- Control & Maintenance (`DT`, `REB`, `ASSET`, `DIAG`) ---
 
     /// Updates the scale's real-time clock (`DT:WRITE`) with explicit `TSRC` and `TZOFF`.
