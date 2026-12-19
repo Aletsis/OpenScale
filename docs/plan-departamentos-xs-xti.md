@@ -131,8 +131,8 @@ recibe sincronizaciones** hasta resolverlo.
 |---|---|---|---|
 | `department_moves` | `0014` | origen, destino, modo, fecha, respaldo | Historial |
 | `plu_moves` | `0014` | movimiento, clave anterior, clave nueva | Reconocer `0:100` si reaparece en un Excel o en una báscula y proponer `5:100` |
-| `department_family_exclusions` | fase 4 | tienda, familia, número | Recordar el "no" |
-| `scale_move_tasks` | fase 4 | movimiento, báscula, clave, acción, estado | Completar básculas apagadas y bloquear otro movimiento |
+| `department_family_exclusions` | `0015` | tienda, familia, número | Recordar el "no" |
+| `scale_move_tasks` | `0015` | movimiento, báscula, clave, acción, estado | Completar básculas apagadas y bloquear otro movimiento |
 
 ## 5. Fases
 
@@ -159,7 +159,7 @@ cualquier momento antes de la 4.
 - [x] Conservar del PR la importación que no borra datos, el formulario adaptable, el Excel y el respaldo previo.
 - [x] Corregir su renumeración, con pruebas:
   - Perdía el rastro de `0:100` en cada báscula, así que nunca se borraba. Ahora lo elimina una sincronización con
-    "incluir eliminados"; el borrado automático llega en la fase 4.
+    "incluir eliminados".
   - Fallaba con cadenas (0 → 5 y 5 → 8) e intercambios.
   - Cambiaba precios, surtido y checksums de otras tiendas.
   - Al ocupar la clave de un producto eliminado, heredaba su precio por sucursal.
@@ -188,17 +188,35 @@ En [department_moves.rs](../crates/openscale-app/src/department_moves.rs).
   apuntan a él.
 
 **Límite:** aún no hay pantalla ni comandos de escritorio (fase 5), y las básculas se actualizan con la sincronización
-normal con "incluir eliminados" (fase 4).
+normal con "incluir eliminados" (resuelto en la fase 4).
 
 ### Fase 4 — Envío a las básculas
-- [ ] Migración con las exclusiones y las tareas por báscula, creadas en la misma transacción que el movimiento.
-- [ ] Tareas por báscula con reintento al reconectar, en el orden escribir, verificar y borrar.
-- [ ] Cambios de precio y sincronizaciones respetan los movimientos pendientes.
-- [ ] Retirar `ZeroDeptPolicy` (P6–P10). La cola antigua con claves remapeadas se descarta y se recalcula.
-- [ ] Sincronización, precios y auditoría respetan las exclusiones: un producto excluido no es un error ni un faltante.
-- [ ] Prueba con una XS y una XTi simuladas: mover, desconectar a la mitad, reconectar, cambiar precio y auditar.
+En [move_delivery.rs](../crates/openscale-app/src/move_delivery.rs).
 
-**Listo cuando:** ambas básculas terminan con `5:100`, sin `0:100`, aunque una se desconecte a mitad.
+- [x] Migración `0015` con las exclusiones y las tareas por báscula, creadas en la misma transacción que el movimiento.
+- [x] Tareas por báscula en el orden departamento, productos, departamento predeterminado y borrados. Cada producto se
+      lee de vuelta antes de borrar su clave anterior.
+- [x] Se reanudan al reconectar, y también si la báscula sigue en línea pero quedó trabajo (la aplicación se cerró a
+      la mitad). Lo que la báscula **rechaza** espera a que el usuario sincronice o reintente.
+- [x] Sincronizaciones, precios y auditoría no tocan los productos en movimiento. Tampoco se puede importar desde esa
+      báscula ni mover otra vez esos departamentos.
+- [x] `ZeroDeptPolicy` retirada en motor, comandos, cliente y pantalla. La cola antigua de las XTi se descarta.
+- [x] Un producto excluido no es un error ni un faltante. Se avisa una vez por departamento hasta que el usuario
+      decide dejarlo fuera.
+- [x] Pruebas con una XS y una XTi simuladas: corte en cada paso, respuesta perdida, intercambio, rechazo, cambio de
+      precio y auditoría.
+- [ ] Probar con básculas reales (fase 0).
+
+**Cómo se comporta:**
+- Si la báscula tiene en el destino un producto que OpenScale nunca envió, no lo sobrescribe: ese paso queda rechazado.
+- Al intercambiar dos departamentos (0 ↔ 5) no hay un orden sin huecos: cada producto puede faltar un momento.
+- Si el número nuevo no cabe en una familia, sus básculas conservan la última copia. Una sincronización con "incluir
+  eliminados" la borra.
+- Las copias que versiones anteriores enviaron a las XTi "remapeando el 0" se conservan, pero **dejan de recibir
+  precios** hasta mover el departamento 0.
+- El nombre del departamento anterior permanece en la báscula: el driver aún no puede borrar departamentos.
+
+**Límite:** no hay pantalla para mover departamentos (fase 5). **No publicar una versión antes de terminarla.**
 
 ### Fase 5 — Asistente
 - [ ] Comandos de escritorio y tipos de cliente para revisar y aplicar movimientos.
@@ -207,6 +225,9 @@ normal con "incluir eliminados" (fase 4).
 - [ ] Abrirlo en todos los casos de la tabla, antes del diálogo de importación.
 - [ ] Aviso fijo en la báscula para exclusiones, revisión incompleta y movimientos pendientes.
 - [ ] Textos en español e inglés.
+- [ ] Al confirmar, llamar a `deliver_department_moves` por báscula y mostrar el avance.
+- [ ] Sobrescribir en la báscula, con respaldo previo, los productos que la fase 4 deja rechazados.
+- [ ] No sincronizar una báscula agregada hasta terminar su revisión.
 - [ ] Pruebas de extremo a extremo de "no", "sí sin choque", "unir", "reemplazar" y "sobrescribir en la báscula".
 
 **Listo cuando:** agregar una XTi con 1 "CARNES" a una tienda con 1 "GENERAL" no mezcla productos sin confirmación.
