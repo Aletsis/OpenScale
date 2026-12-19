@@ -228,6 +228,11 @@ impl SyncEngine {
     /// Reads all PLUs from a physical scale and imports them into the local SQLite Master Catalog,
     /// non-destructively preserving family-specific fields on PLUs that already exist locally.
     pub async fn import_from_scale(&self, scale_id: Uuid) -> Result<usize, AppError> {
+        if self.review_pending(scale_id).await? {
+            return Err(AppError::Validation(
+                "Falta revisar los departamentos de esta báscula antes de importar".to_string(),
+            ));
+        }
         self.ensure_no_unfinished_moves(scale_id).await?;
         let handle = self.scales.get(scale_id).await?;
         let remote_plus = match handle.list_plus(None, None).await {
@@ -541,6 +546,7 @@ impl SyncEngine {
         include_deletes: bool,
     ) -> Result<SyncReport, AppError> {
         let _guard = self.lock_scale(scale_id).await;
+        self.require_reviewed(store_id, scale_id).await?;
         // Pending department moves go first. What they could not finish is left alone below.
         let moves = self.deliver_moves_locked(store_id, scale_id, true).await?;
         let mut report = self
@@ -949,6 +955,7 @@ impl SyncEngine {
         include_rejected: bool,
     ) -> Result<SyncReport, AppError> {
         let _guard = self.lock_scale(scale_id).await;
+        self.require_reviewed(store_id, scale_id).await?;
         let moves = self
             .deliver_moves_locked(store_id, scale_id, include_rejected)
             .await?;

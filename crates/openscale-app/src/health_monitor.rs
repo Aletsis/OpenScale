@@ -144,6 +144,7 @@ pub async fn check_scale_health(
             // moves are also resumed while the scale stays online: the app may have been closed
             // halfway, or the scale may have been back before anyone noticed it was gone.
             let resume = next_status == ScaleStatus::Online
+                && !app.sync.review_pending(scale_id).await?
                 && (previous_status != next_status
                     || app.sync.has_runnable_moves(scale_id).await?);
             if resume {

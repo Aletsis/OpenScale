@@ -228,6 +228,23 @@ impl OpenScaleApp {
                 join_set.spawn(async move {
                     let job_repo = app.sync_job_repo();
                     let mut issues = PersistenceIssues::new(scale_id);
+                    if app.sync.review_pending(scale_id).await.unwrap_or(true) {
+                        return (
+                            idx,
+                            PriceChangeScaleResult {
+                                scale_id,
+                                updated: 0,
+                                failed: 0,
+                                error: None,
+                                aborted_offline: false,
+                                failures: Vec::new(),
+                                warnings: vec![
+                                    "Los precios no se enviaron: falta revisar los departamentos de esta báscula"
+                                        .to_string(),
+                                ],
+                            },
+                        );
+                    }
                     let mut warnings: Vec<String> = Vec::new();
                     let effective_map: HashMap<PluKey, Plu> = match app
                         .sync

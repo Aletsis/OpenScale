@@ -540,9 +540,16 @@ async fn write_moves(
     let keyboards =
         rewrite_keyboards(conn, &store, &now, &keyboard_remap(&req.moves, steps)).await?;
     let departments = record_moves(conn, &store, &now, req, plan, steps, backup_id).await?;
+    // The answer "leave it out" was about a number the department no longer has.
+    for m in &req.moves {
+        sqlx::query("DELETE FROM department_family_exclusions WHERE store_id = ? AND did = ?")
+            .bind(&store)
+            .bind(i64::from(m.from_did))
+            .execute(&mut *conn)
+            .await?;
+    }
     create_move_tasks(
         conn,
-        &store,
         &now,
         scales,
         &MovedCatalog {

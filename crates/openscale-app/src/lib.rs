@@ -7,6 +7,7 @@ pub mod audit_engine;
 pub mod backup_engine;
 pub mod context;
 pub mod department_moves;
+pub mod department_review;
 pub mod error;
 pub mod hardware;
 pub mod health_monitor;
@@ -38,6 +39,11 @@ pub use department_moves::{
     DepartmentMove, DepartmentMoveApplyRequest, DepartmentMovePlan, DepartmentMovePreview,
     DepartmentMoveResult, MoveScaleImpact, MovedPlu, OccupiedAction, PluCollision,
     PluCollisionAction, PluCollisionDecision,
+};
+pub use department_review::{
+    DepartmentContent, MovedKey, ReviewDecisions, ReviewIssue, ReviewIssueKind,
+    ScaleDepartmentMove, ScaleDepartmentNotice, ScaleDepartmentReview, ScaleReviewApplyRequest,
+    ScaleReviewPlan, ScaleReviewResult,
 };
 pub use error::AppError;
 pub use health_monitor::{DEFAULT_HEALTH_CHECK_INTERVAL, ScaleHealthCheckResult};

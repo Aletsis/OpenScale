@@ -58,6 +58,25 @@ impl MasterTablesRepository {
             .collect()
     }
 
+    pub(crate) async fn exclude_department_with(
+        executor: impl SqliteExecutor<'_>,
+        store_id: Uuid,
+        family: ScaleFamily,
+        did: u32,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO department_family_exclusions \
+             (store_id, family, did, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(store_id.to_string())
+        .bind(family_to_str(family))
+        .bind(i64::from(did))
+        .bind(Utc::now().to_rfc3339())
+        .execute(executor)
+        .await?;
+        Ok(())
+    }
+
     /// Recuerda u olvida que un departamento queda fuera de una familia de básculas.
     pub async fn set_department_exclusion(
         &self,
@@ -66,27 +85,18 @@ impl MasterTablesRepository {
         did: u32,
         excluded: bool,
     ) -> Result<(), StorageError> {
-        let query = if excluded {
-            sqlx::query(
-                "INSERT OR IGNORE INTO department_family_exclusions \
-                 (store_id, family, did, created_at) VALUES (?, ?, ?, ?)",
-            )
-        } else {
-            sqlx::query(
-                "DELETE FROM department_family_exclusions \
-                 WHERE store_id = ? AND family = ? AND did = ?",
-            )
-        };
-        let query = query
-            .bind(store_id.to_string())
-            .bind(family_to_str(family))
-            .bind(i64::from(did));
-        let query = if excluded {
-            query.bind(Utc::now().to_rfc3339())
-        } else {
-            query
-        };
-        query.execute(&self.pool).await?;
+        if excluded {
+            return Self::exclude_department_with(&self.pool, store_id, family, did).await;
+        }
+        sqlx::query(
+            "DELETE FROM department_family_exclusions \
+             WHERE store_id = ? AND family = ? AND did = ?",
+        )
+        .bind(store_id.to_string())
+        .bind(family_to_str(family))
+        .bind(i64::from(did))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

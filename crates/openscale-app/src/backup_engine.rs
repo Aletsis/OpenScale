@@ -69,6 +69,7 @@ const SCALES_AND_BRANCHES_TABLES: &[&str] = &[
     "branch_plu_prices",
     "scale_plu_checksums",
     "scale_move_tasks",
+    "scale_department_reviews",
 ];
 
 const OPERATORS_TABLES: &[&str] = &["branch_operators"];

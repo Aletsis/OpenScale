@@ -274,7 +274,6 @@ fn tasks_for_scale(
 /// Creates the tasks of every scale, inside the transaction that moves the catalog.
 pub(crate) async fn create_move_tasks(
     conn: &mut SqliteConnection,
-    store: &str,
     now: &str,
     scales: &[(Scale, Option<u32>)],
     moved: &MovedCatalog<'_>,
@@ -328,36 +327,64 @@ pub(crate) async fn create_move_tasks(
         }
 
         let tasks = tasks_for_scale(scale.family, *assigned_did, &held, moved);
-        for (seq, task) in tasks.into_iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO scale_move_tasks \
-                 (id, move_id, scale_id, seq, action, did, plu_number, depends_on, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(task.id)
-            .bind(task.move_id)
-            .bind(&scale_id)
-            .bind(seq as i64)
-            .bind(task.action.as_str())
-            .bind(task.did.map(i64::from))
-            .bind(task.plu.map(|p| p as i64))
-            .bind(task.depends_on)
-            .bind(now)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        }
-    }
-
-    // The answer "leave it out" was about a number the department no longer has.
-    for dept in moved.departments {
-        sqlx::query("DELETE FROM department_family_exclusions WHERE store_id = ? AND did = ?")
-            .bind(store)
-            .bind(i64::from(dept.from_did))
-            .execute(&mut *conn)
-            .await?;
+        insert_tasks(conn, &scale_id, tasks, now).await?;
     }
     Ok(())
+}
+
+async fn insert_tasks(
+    conn: &mut SqliteConnection,
+    scale_id: &str,
+    tasks: Vec<NewTask>,
+    now: &str,
+) -> Result<(), StorageError> {
+    for (seq, task) in tasks.into_iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO scale_move_tasks \
+             (id, move_id, scale_id, seq, action, did, plu_number, depends_on, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(task.id)
+        .bind(task.move_id)
+        .bind(scale_id)
+        .bind(seq as i64)
+        .bind(task.action.as_str())
+        .bind(task.did.map(i64::from))
+        .bind(task.plu.map(|p| p as i64))
+        .bind(task.depends_on)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Plans replacing a whole department of a scale with the catalog's: every key in `wanted` is
+/// written and the rest are deleted.
+pub(crate) async fn create_overwrite_tasks(
+    conn: &mut SqliteConnection,
+    scale_id: Uuid,
+    move_id: &str,
+    did: u32,
+    keys: &[PluKey],
+    wanted: &HashSet<PluKey>,
+    now: &str,
+) -> Result<(), StorageError> {
+    let mut tasks = vec![NewTask::new(
+        move_id,
+        MoveAction::Department,
+        Some(did),
+        None,
+    )];
+    for action in [MoveAction::UpsertPlu, MoveAction::DeletePlu] {
+        tasks.extend(
+            keys.iter()
+                .filter(|k| wanted.contains(k) == (action == MoveAction::UpsertPlu))
+                .map(|k| NewTask::new(move_id, action, Some(k.did), Some(k.plu))),
+        );
+    }
+    insert_tasks(conn, &scale_id.to_string(), tasks, now).await
 }
 
 /// Names of the scales still finishing a move of this store. With `dids`, only moves that involve
@@ -484,6 +511,17 @@ impl SyncEngine {
             .collect())
     }
 
+    /// Destinations of the PLUs the scale refused.
+    pub(crate) async fn refused_keys(&self, scale_id: Uuid) -> Result<Vec<PluKey>, AppError> {
+        Ok(self
+            .unfinished_tasks(scale_id)
+            .await?
+            .iter()
+            .filter(|t| t.status == "rejected" && t.action == MoveAction::UpsertPlu.as_str())
+            .filter_map(TaskRow::key)
+            .collect())
+    }
+
     pub(crate) async fn ensure_no_unfinished_moves(&self, scale_id: Uuid) -> Result<(), AppError> {
         if self.unfinished_tasks(scale_id).await?.is_empty() {
             return Ok(());
@@ -549,6 +587,8 @@ impl SyncEngine {
         include_rejected: bool,
     ) -> Result<MoveDeliveryReport, AppError> {
         let _guard = self.lock_scale(scale_id).await;
+        // It may be another device now.
+        self.require_reviewed(store_id, scale_id).await?;
         self.deliver_moves_locked(store_id, scale_id, include_rejected)
             .await
     }
