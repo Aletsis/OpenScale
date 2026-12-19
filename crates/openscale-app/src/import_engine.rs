@@ -638,11 +638,27 @@ pub fn merge_imported_plu(local: &Plu, remote: &Plu, source_family: ScaleFamily)
                 merged.text_areas = combined;
             }
 
-            // Preserve local-only / non-XS-decoded extended attributes.
+            // Preserve local-only / XTi-only / non-XS-decoded extended attributes.
             if remote.price_1.0 == 0 && local.extended.open_plu {
                 merged.extended.open_plu = true;
                 merged.price_1 = local.price_1;
             }
+            if local.extended.nominal_weight > 9999 && remote.extended.nominal_weight == 9999 {
+                merged.extended.nominal_weight = local.extended.nominal_weight;
+            }
+            if local.extended.message_id_1 > 99 && remote.extended.message_id_1 == 99 {
+                merged.extended.message_id_1 = local.extended.message_id_1;
+            }
+            if local.extended.message_id_2 > 99 && remote.extended.message_id_2 == 99 {
+                merged.extended.message_id_2 = local.extended.message_id_2;
+            }
+            merged.extended.nominal_weight_id = local.extended.nominal_weight_id;
+            merged.extended.forced_tare = local.extended.forced_tare;
+            merged.extended.override_sales_mode = local.extended.override_sales_mode;
+            merged.extended.date_offset_3 = local.extended.date_offset_3;
+            merged.extended.date_print_control_3 = local.extended.date_print_control_3;
+            merged.extended.extra_message_ids = local.extended.extra_message_ids.clone();
+            merged.extended.message_category_ids = local.extended.message_category_ids.clone();
             merged.extended.cost_price = local.extended.cost_price;
             merged.extended.margin_basis_points = local.extended.margin_basis_points;
             merged.extended.gtin = local.extended.gtin.clone();

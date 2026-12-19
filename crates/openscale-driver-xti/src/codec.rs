@@ -62,6 +62,13 @@ fn normalize_xti_price_base(price_base: u8) -> u8 {
     }
 }
 
+fn normalize_xti_osm(osm: u8) -> u8 {
+    match osm {
+        0 | 25 | 33 | 34 => osm,
+        _ => 34,
+    }
+}
+
 /// Converts a domain `Plu` into `XtraDataPort` `PLU:WRITE` key/value fields.
 ///
 /// Only emits fields present in both `XMP5.1.0.0.DRI` and `XMP5.3.0.0.DRI` so writes stay
@@ -166,6 +173,14 @@ pub fn plu_to_xti_fields(plu: &Plu) -> Result<Vec<(String, Vec<u8>)>, DriverErro
             plu.date_print_control_2.min(3).to_string().into_bytes(),
         ),
         (
+            "DO3".to_string(),
+            ext.date_offset_3.min(999).to_string().into_bytes(),
+        ),
+        (
+            "DPC3".to_string(),
+            ext.date_print_control_3.min(3).to_string().into_bytes(),
+        ),
+        (
             "LGID".to_string(),
             plu.group_id.min(999_999).to_string().into_bytes(),
         ),
@@ -195,19 +210,33 @@ pub fn plu_to_xti_fields(plu: &Plu) -> Result<Vec<(String, Vec<u8>)>, DriverErro
         ("GTIN".to_string(), wire_gtin.as_bytes().to_vec()),
         (
             "NWV".to_string(),
-            ext.nominal_weight.to_string().into_bytes(),
+            ext.nominal_weight.min(999_999).to_string().into_bytes(),
+        ),
+        (
+            "NWID".to_string(),
+            ext.nominal_weight_id.min(99).to_string().into_bytes(),
         ),
         (
             "NV".to_string(),
             ext.nominal_volume.min(65_000).to_string().into_bytes(),
         ),
         (
+            "FT".to_string(),
+            ext.forced_tare.min(4).to_string().into_bytes(),
+        ),
+        (
+            "OSM".to_string(),
+            normalize_xti_osm(ext.override_sales_mode)
+                .to_string()
+                .into_bytes(),
+        ),
+        (
             "STRID1".to_string(),
-            ext.message_id_1.to_string().into_bytes(),
+            ext.message_id_1.min(999_999).to_string().into_bytes(),
         ),
         (
             "STRID2".to_string(),
-            ext.message_id_2.to_string().into_bytes(),
+            ext.message_id_2.min(999_999).to_string().into_bytes(),
         ),
         (
             "PC".to_string(),
@@ -292,6 +321,26 @@ pub fn plu_to_xti_fields(plu: &Plu) -> Result<Vec<(String, Vec<u8>)>, DriverErro
         ),
     ];
 
+    // Emit STRID3..=STRID10 and STTID1..=STTID10 (default category 14 per XMP5.1/5.3 DRI).
+    for idx in 0..8 {
+        let msg_id = ext
+            .extra_message_ids
+            .get(idx)
+            .copied()
+            .unwrap_or(0)
+            .min(999_999);
+        fields.push((format!("STRID{}", idx + 3), msg_id.to_string().into_bytes()));
+    }
+    for idx in 0..10 {
+        let cat_id = ext
+            .message_category_ids
+            .get(idx)
+            .copied()
+            .unwrap_or(14)
+            .clamp(1, 9999);
+        fields.push((format!("STTID{}", idx + 1), cat_id.to_string().into_bytes()));
+    }
+
     // Emit all 12 GPTA slots so clearing a previously populated area overwrites it cleanly on XTi.
     for idx in 0..XTI_TEXT_AREA_COUNT {
         let value = plu
@@ -342,15 +391,36 @@ pub fn xti_record_to_plu(
         .unwrap_or(0)
         .min(99) as u8;
 
+    let mut extra_message_ids: Vec<u32> = (3..=10)
+        .map(|idx| get_u64(&format!("STRID{idx}")).unwrap_or(0).min(999_999) as u32)
+        .collect();
+    while extra_message_ids.last().is_some_and(|&v| v == 0) {
+        extra_message_ids.pop();
+    }
+
+    let mut message_category_ids: Vec<u16> = (1..=10)
+        .map(|idx| get_u64(&format!("STTID{idx}")).unwrap_or(14).clamp(1, 9999) as u16)
+        .collect();
+    while message_category_ids.last().is_some_and(|&v| v == 14) {
+        message_category_ids.pop();
+    }
+
     let extended = PluExtended {
         info_voucher_id: get_u64("PDIDIV").unwrap_or(0).min(99) as u8,
         price_base: normalize_xti_price_base(get_u64("PMD").unwrap_or(1) as u8),
         item_count: get_u64("PMN").unwrap_or(1).clamp(1, 99) as u8,
         gtin,
-        nominal_weight: get_u64("NWV").unwrap_or(0).min(u64::from(u16::MAX)) as u16,
+        nominal_weight: get_u64("NWV").unwrap_or(0).min(999_999) as u32,
+        nominal_weight_id: get_u64("NWID").unwrap_or(0).min(99) as u8,
         nominal_volume: get_u64("NV").unwrap_or(0).min(65_000) as u16,
-        message_id_1: get_u64("STRID1").unwrap_or(0).min(99) as u8,
-        message_id_2: get_u64("STRID2").unwrap_or(0).min(99) as u8,
+        forced_tare: get_u64("FT").unwrap_or(0).min(4) as u8,
+        override_sales_mode: normalize_xti_osm(get_u64("OSM").unwrap_or(34) as u8),
+        date_offset_3: get_u64("DO3").unwrap_or(0).min(999) as u16,
+        date_print_control_3: get_u64("DPC3").unwrap_or(0).min(3) as u8,
+        message_id_1: get_u64("STRID1").unwrap_or(0).min(999_999) as u32,
+        message_id_2: get_u64("STRID2").unwrap_or(0).min(999_999) as u32,
+        extra_message_ids,
+        message_category_ids,
         promo_enabled: get_u64("PC").unwrap_or(0) != 0,
         promo_type: get_u64("PRT").unwrap_or(0).min(11) as u8,
         promo_discount_type: get_u64("PLUDT").unwrap_or(1).clamp(1, 2) as u8,
@@ -446,10 +516,17 @@ mod tests {
                 price_base: 10,
                 item_count: 3,
                 gtin: Some("07501234567890".to_string()),
-                nominal_weight: 500,
+                nominal_weight: 125_000,
+                nominal_weight_id: 7,
                 nominal_volume: 250,
-                message_id_1: 11,
-                message_id_2: 12,
+                forced_tare: 3,
+                override_sales_mode: 25,
+                date_offset_3: 21,
+                date_print_control_3: 2,
+                message_id_1: 1100,
+                message_id_2: 1200,
+                extra_message_ids: vec![1300, 0, 1500],
+                message_category_ids: vec![1, 2, 14, 5],
                 promo_enabled: true,
                 promo_type: 2,
                 promo_discount_type: 1,
@@ -486,10 +563,17 @@ mod tests {
         assert_eq!(decoded.extended.price_base, 10);
         assert_eq!(decoded.extended.item_count, 3);
         assert_eq!(decoded.extended.gtin.as_deref(), Some("07501234567890"));
-        assert_eq!(decoded.extended.nominal_weight, 500);
+        assert_eq!(decoded.extended.nominal_weight, 125_000);
+        assert_eq!(decoded.extended.nominal_weight_id, 7);
         assert_eq!(decoded.extended.nominal_volume, 250);
-        assert_eq!(decoded.extended.message_id_1, 11);
-        assert_eq!(decoded.extended.message_id_2, 12);
+        assert_eq!(decoded.extended.forced_tare, 3);
+        assert_eq!(decoded.extended.override_sales_mode, 25);
+        assert_eq!(decoded.extended.date_offset_3, 21);
+        assert_eq!(decoded.extended.date_print_control_3, 2);
+        assert_eq!(decoded.extended.message_id_1, 1100);
+        assert_eq!(decoded.extended.message_id_2, 1200);
+        assert_eq!(decoded.extended.extra_message_ids, vec![1300, 0, 1500]);
+        assert_eq!(decoded.extended.message_category_ids, vec![1, 2, 14, 5]);
         assert!(decoded.extended.promo_enabled);
         assert_eq!(decoded.extended.promo_type, 2);
         assert_eq!(decoded.extended.promo_discount_percent, 1500);

@@ -161,7 +161,7 @@ pub fn encode_plu_write(
     let nominal_val = if plu.product_type == ProductType::ByVolume {
         ext.nominal_volume.min(65000)
     } else {
-        ext.nominal_weight.min(9999)
+        ext.nominal_weight.min(9999) as u16
     };
     rec[0x0A..0x0C].copy_from_slice(&nominal_val.to_be_bytes());
     rec[0x0C] = plu.group_id.min(99) as u8;
@@ -189,8 +189,8 @@ pub fn encode_plu_write(
         0
     };
     rec[0x1C..0x24].copy_from_slice(&ean_num.to_be_bytes());
-    rec[0x24] = ext.message_id_1.min(99);
-    rec[0x25] = ext.message_id_2.min(99);
+    rec[0x24] = ext.message_id_1.min(99) as u8;
+    rec[0x25] = ext.message_id_2.min(99) as u8;
     rec[0x26..0x28].copy_from_slice(&plu.date_offset_1.min(999).to_be_bytes());
     rec[0x28] = plu.date_print_control_1.min(4);
     rec[0x29..0x2B].copy_from_slice(&plu.date_offset_2.min(999).to_be_bytes());
@@ -307,9 +307,9 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
     let proportional_tare = u16::from_be_bytes([rec[0x08], rec[0x09]]);
     let nominal_raw = u16::from_be_bytes([rec[0x0A], rec[0x0B]]);
     let (nominal_weight, nominal_volume) = if product_type == ProductType::ByVolume {
-        (0, nominal_raw)
+        (0u32, nominal_raw)
     } else {
-        (nominal_raw, 0)
+        (u32::from(nominal_raw), 0u16)
     };
     let (label_format_id, label_format_type_control, nutritional_label_format_id) =
         if (100..=103).contains(&rec[0x1B]) {
@@ -353,8 +353,8 @@ pub fn decode_plu_read(payload: &[u8], store_id: Uuid) -> Result<(Plu, [u8; 2]),
         nominal_weight,
         nominal_volume,
         proportional_tare,
-        message_id_1: rec[0x24],
-        message_id_2: rec[0x25],
+        message_id_1: u32::from(rec[0x24]),
+        message_id_2: u32::from(rec[0x25]),
         label_format_type_control,
         nutritional_label_format_id,
         promo_message_id: rec[0x2E] >> 1,

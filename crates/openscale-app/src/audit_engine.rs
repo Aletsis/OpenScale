@@ -368,6 +368,33 @@ pub fn diff_plu_for_audit(expected: &Plu, actual: &Plu, family: ScaleFamily) -> 
         expected.date_print_control_2.min(max_dpc).to_string(),
         actual.date_print_control_2.min(max_dpc).to_string(),
     );
+    if family == ScaleFamily::AveryBerkelXti {
+        push(
+            "date_offset_3",
+            expected.extended.date_offset_3.min(999).to_string(),
+            actual.extended.date_offset_3.min(999).to_string(),
+        );
+        push(
+            "date_print_control_3",
+            expected.extended.date_print_control_3.min(3).to_string(),
+            actual.extended.date_print_control_3.min(3).to_string(),
+        );
+        push(
+            "forced_tare",
+            expected.extended.forced_tare.min(4).to_string(),
+            actual.extended.forced_tare.min(4).to_string(),
+        );
+        push(
+            "override_sales_mode",
+            expected.extended.override_sales_mode.to_string(),
+            actual.extended.override_sales_mode.to_string(),
+        );
+        push(
+            "nominal_weight_id",
+            expected.extended.nominal_weight_id.min(99).to_string(),
+            actual.extended.nominal_weight_id.min(99).to_string(),
+        );
+    }
     push(
         "tax_rate_id_1",
         expected.tax_rate_id_1.min(9).to_string(),

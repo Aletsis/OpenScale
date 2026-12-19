@@ -38,7 +38,6 @@ async fn live_xti_read_only_smoke_test() {
 
     driver.disconnect().await.expect("disconnect XTi");
 }
-
 #[tokio::test]
 #[ignore = "requires physical XTi scale reachable via OPENSCALE_TEST_XTI_IP"]
 async fn live_xti_read_only_fase1_configs_test() {
@@ -106,7 +105,6 @@ async fn live_xti_read_only_fase1_configs_test() {
 
     driver.disconnect().await.expect("disconnect XTi");
 }
-
 #[tokio::test]
 #[ignore = "requires physical XTi scale reachable via OPENSCALE_TEST_XTI_IP"]
 async fn live_xti_read_only_fase2_catalogs_and_totals_test() {
@@ -199,6 +197,89 @@ async fn live_xti_read_only_fase2_catalogs_and_totals_test() {
             println!("PLUTOT: not present on this firmware ({err})");
         }
         Err(err) => panic!("PLUTOT:READ failed unexpectedly: {err}"),
+    }
+
+    driver.disconnect().await.expect("disconnect XTi");
+}
+
+/// Opt-in hardware probe to test whether a partial `PLU:WRITE` (sending only `DID`, `PLU`, `P1`,
+/// `P2FS`) preserves untouched columns on a physical XTi scale or overwrites them with defaults.
+///
+/// Requires both `OPENSCALE_TEST_XTI_IP` and `OPENSCALE_TEST_XTI_ALLOW_WRITE_PLU=<did>:<plu>`.
+/// Restores the full original raw record before disconnecting.
+#[tokio::test]
+#[ignore = "requires physical XTi scale and explicit OPENSCALE_TEST_XTI_ALLOW_WRITE_PLU=<did>:<plu>"]
+async fn live_xti_partial_plu_write_check() {
+    let ip = std::env::var("OPENSCALE_TEST_XTI_IP")
+        .expect("set OPENSCALE_TEST_XTI_IP to run partial PLU:WRITE probe");
+    let raw_key = std::env::var("OPENSCALE_TEST_XTI_ALLOW_WRITE_PLU")
+        .expect("set OPENSCALE_TEST_XTI_ALLOW_WRITE_PLU=<did>:<plu>");
+    let (did_s, plu_s) = raw_key
+        .split_once(':')
+        .expect("OPENSCALE_TEST_XTI_ALLOW_WRITE_PLU must be <did>:<plu>");
+    let key = openscale_domain::PluKey::new(
+        did_s.parse::<u32>().expect("valid DID"),
+        plu_s.parse::<u64>().expect("valid PLU"),
+    )
+    .expect("valid PluKey");
+
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    driver.connect().await.expect("connect XTi");
+
+    let original = driver
+        .read_plu_raw(key)
+        .await
+        .expect("PLU:READONE original")
+        .expect("target PLU must exist on scale");
+
+    let p1 = original.get("P1").cloned().unwrap_or_else(|| b"0".to_vec());
+    let p2 = original
+        .get("P2FS")
+        .cloned()
+        .unwrap_or_else(|| b"0".to_vec());
+    let partial = vec![
+        ("DID".to_string(), key.did.to_string().into_bytes()),
+        ("PLU".to_string(), key.plu.to_string().into_bytes()),
+        ("P1".to_string(), p1),
+        ("P2FS".to_string(), p2),
+    ];
+    driver
+        .write_plu_raw(&partial)
+        .await
+        .expect("partial PLU:WRITE");
+
+    let after = driver
+        .read_plu_raw(key)
+        .await
+        .expect("PLU:READONE after partial write")
+        .expect("PLU still exists");
+
+    let mut changed_fields = Vec::new();
+    for (k, orig_v) in &original {
+        let after_v = after.get(k);
+        if after_v != Some(orig_v) {
+            changed_fields.push((
+                k.clone(),
+                String::from_utf8_lossy(orig_v).into_owned(),
+                after_v
+                    .map(|v| String::from_utf8_lossy(v).into_owned())
+                    .unwrap_or_else(|| "<missing>".to_string()),
+            ));
+        }
+    }
+    println!(
+        "Partial PLU:WRITE changed {} fields: {:?}",
+        changed_fields.len(),
+        changed_fields
+    );
+
+    // Always restore original record cleanly.
+    if !changed_fields.is_empty() {
+        let restore: Vec<(String, Vec<u8>)> = original.into_iter().collect();
+        driver
+            .write_plu_raw(&restore)
+            .await
+            .expect("restore original PLU record");
     }
 
     driver.disconnect().await.expect("disconnect XTi");
