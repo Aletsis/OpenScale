@@ -155,19 +155,25 @@ cualquier momento antes de la 4.
 **Límite:** el mismo número con distinto nombre solo se avisa; se resuelve en la fase 4.
 
 ### Fase 2 — Base común con el PR 18
-- [ ] Fusionar el [PR 18](https://github.com/Aletsis/OpenScale/pull/18) en `main` y traer `main` a esta rama. Hoy el
-      único conflicto está en `import_engine.rs`.
-- [ ] Conservar del PR la importación que no borra datos, el formulario adaptable, el Excel y el respaldo previo.
-- [ ] Corregir en su renumeración, con una prueba para cada punto:
-  - Renombra los checksums de cada báscula, así que se pierde el rastro de `0:100` y **nunca se borra de las básculas**.
-  - Aplica los cambios uno por uno y choca con cadenas como 0 → 5 y 5 → 8.
-  - Actualiza precios, surtido y checksums sin filtrar por tienda.
-  - No mueve el departamento, solo los productos.
+- [x] Fusionar el [PR 18](https://github.com/Aletsis/OpenScale/pull/18) en `main` y traer `main` a esta rama.
+- [x] Conservar del PR la importación que no borra datos, el formulario adaptable, el Excel y el respaldo previo.
+- [x] Corregir su renumeración, con pruebas:
+  - Perdía el rastro de `0:100` en cada báscula, así que nunca se borraba. Ahora lo elimina una sincronización con
+    "incluir eliminados"; el borrado automático llega en la fase 4.
+  - Fallaba con cadenas (0 → 5 y 5 → 8) e intercambios.
+  - Cambiaba precios, surtido y checksums de otras tiendas.
+  - Al ocupar la clave de un producto eliminado, heredaba su precio por sucursal.
+  - No actualizaba los teclados reales, que guardan la clave en `reference1` y `reference2`.
+  - Sugería el mismo destino para dos productos.
+- [x] Un borrado pendiente se descarta al reconectar si su clave ya pertenece a otro producto.
+
+**Límite:** todavía renumera producto por producto y en dos transacciones; mover el departamento completo es la fase 3.
 
 ### Fase 3 — Motor de movimientos
 - [ ] Migración `0014` y repositorios, incluidos en el respaldo de base de datos.
 - [ ] `plan_department_move`: calcula choques, conteos y básculas afectadas, sin escribir.
-- [ ] `apply_department_move`: respaldo y una sola transacción. Rechaza el plan si el catálogo cambió desde la revisión.
+- [ ] `apply_department_move`: mueve el departamento y sus productos, con respaldo y en una sola transacción. Incluye
+      las teclas de departamento (operaciones 301 y 316) de los teclados. Rechaza el plan si el catálogo cambió desde la revisión.
 - [ ] Pruebas: mover, unir, reemplazar, cadenas, límites 0/99/100/999999, varias sucursales y fallo a mitad.
 
 **Listo cuando:** un fallo en cualquier punto deja el catálogo igual que antes.
