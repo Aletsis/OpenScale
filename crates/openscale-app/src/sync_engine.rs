@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::import_engine::merge_imported_plu;
 use crate::persistence_issues::PersistenceIssues;
 use crate::scale_manager::ScaleManager;
 
@@ -170,7 +171,8 @@ impl SyncEngine {
         SyncJobRepository::new(self.db.pool().clone())
     }
 
-    /// Reads all PLUs from a physical scale and imports them into the local SQLite Master Catalog.
+    /// Reads all PLUs from a physical scale and imports them into the local SQLite Master Catalog,
+    /// non-destructively preserving family-specific fields on PLUs that already exist locally.
     pub async fn import_from_scale(&self, scale_id: Uuid) -> Result<usize, AppError> {
         let handle = self.scales.get(scale_id).await?;
         let remote_plus = match handle.list_plus(None, None).await {
@@ -182,17 +184,39 @@ impl SyncEngine {
             Err(err) => return Err(err),
         };
 
+        let store_id = remote_plus.first().map(|p| p.meta.store_id);
+        let scale_family = match store_id {
+            Some(sid) => ScaleRepository::new(self.db.pool().clone())
+                .get_by_id(sid, scale_id)
+                .await?
+                .map(|s| s.family),
+            None => None,
+        };
+        let existing_plus: HashMap<PluKey, Plu> = match store_id {
+            Some(sid) => PluRepository::new(self.db.pool().clone())
+                .list_active(sid)
+                .await?
+                .into_iter()
+                .map(|p| (p.key, p))
+                .collect(),
+            None => HashMap::new(),
+        };
+
         let now = Utc::now().to_rfc3339();
         let mut imported = 0usize;
 
         let mut unit = self.db.begin_unit_of_work().await?;
         for plu in &remote_plus {
-            unit.upsert_plu(plu).await?;
+            let to_save = match (scale_family, existing_plus.get(&plu.key)) {
+                (Some(family), Some(local)) => merge_imported_plu(local, plu, family),
+                _ => plu.clone(),
+            };
+            unit.upsert_plu(&to_save).await?;
             unit.upsert_plu_checksum(
                 scale_id,
-                plu.key,
-                &plu.delta_hash,
-                Some((plu.price_1, plu.price_2, plu.price_3)),
+                to_save.key,
+                &to_save.delta_hash,
+                Some((to_save.price_1, to_save.price_2, to_save.price_3)),
                 &now,
             )
             .await?;
@@ -203,31 +227,54 @@ impl SyncEngine {
         Ok(imported)
     }
 
-    /// Fills in the weight of each PLU's tare when the scale is an XTi.
-    ///
-    /// XTi PLUs carry the tare weight itself (`CTV`), not a reference to the tare table.
+    /// Resolves tares bidirectionally for XS/XTi coexistence:
+    /// - For XTi: fills `tare_grams` (`CTV`) from the store tare table when only `tare_id` (`CID`) is set.
+    /// - For XS: fills `tare_id` (`CID` `1..=39`) from the store tare table when only `tare_grams` is set
+    ///   and an exact weight match exists.
     async fn resolve_tares_for_scale(
         &self,
         scale: &Scale,
         plus: &mut [Plu],
     ) -> Result<(), AppError> {
-        if scale.family != ScaleFamily::AveryBerkelXti {
-            return Ok(());
-        }
-        let tare_weights: HashMap<u16, u32> = MasterTablesRepository::new(self.db.pool().clone())
+        let tares = MasterTablesRepository::new(self.db.pool().clone())
             .list_tares(scale.meta.store_id)
-            .await?
-            .into_iter()
-            .map(|t| (t.cid, t.weight_grams))
-            .collect();
-        for plu in plus {
-            if plu.tare_grams.is_none()
-                && let Some(cid) = plu.tare_id
-                && let Some(&grams) = tare_weights.get(&cid)
-            {
-                plu.tare_grams = Some(grams);
-                // A new weight in the tare table must make the PLU count as modified.
-                plu.delta_hash = plu.compute_delta_hash();
+            .await?;
+
+        match scale.family {
+            ScaleFamily::AveryBerkelXti => {
+                let tare_weights: HashMap<u16, u32> =
+                    tares.into_iter().map(|t| (t.cid, t.weight_grams)).collect();
+                for plu in plus {
+                    if plu.tare_grams.is_none()
+                        && let Some(cid) = plu.tare_id
+                        && let Some(&grams) = tare_weights.get(&cid)
+                    {
+                        plu.tare_grams = Some(grams);
+                        // A new weight in the tare table must make the PLU count as modified.
+                        plu.delta_hash = plu.compute_delta_hash();
+                    }
+                }
+            }
+            ScaleFamily::AveryBerkelXs => {
+                // Prefer the lowest CID (1..=39) for deterministic resolution by weight.
+                let mut weight_to_cid: HashMap<u32, u16> = HashMap::new();
+                for t in tares {
+                    if (1..=39).contains(&t.cid) && t.weight_grams > 0 {
+                        weight_to_cid
+                            .entry(t.weight_grams)
+                            .and_modify(|cid| *cid = (*cid).min(t.cid))
+                            .or_insert(t.cid);
+                    }
+                }
+                for plu in plus {
+                    if plu.tare_id.unwrap_or(0) == 0
+                        && let Some(grams) = plu.tare_grams.filter(|&g| g > 0)
+                        && let Some(&cid) = weight_to_cid.get(&grams)
+                    {
+                        plu.tare_id = Some(cid);
+                        plu.delta_hash = plu.compute_delta_hash();
+                    }
+                }
             }
         }
         Ok(())
@@ -539,6 +586,33 @@ impl SyncEngine {
             if !needs_send {
                 skipped_unchanged += 1;
                 continue;
+            }
+
+            if !is_xti {
+                if let Some(grams) = outgoing.tare_grams.filter(|&g| g > 0)
+                    && outgoing.tare_id.unwrap_or(0) == 0
+                {
+                    warnings.push(format!(
+                        "PLU {}:{} ({}) tiene tara directa de {}g sin tara equivalente en tabla CID para XS (se enviará sin tara)",
+                        outgoing.key.did, outgoing.key.plu, outgoing.description, grams
+                    ));
+                }
+                if outgoing.label_format_id > 99 && outgoing.extended.label_format_type_control == 0
+                {
+                    warnings.push(format!(
+                        "PLU {}:{} ({}) usa PFID={} (>99); en XS se enviará PFID=0 (formato predeterminado)",
+                        outgoing.key.did,
+                        outgoing.key.plu,
+                        outgoing.description,
+                        outgoing.label_format_id
+                    ));
+                }
+                if outgoing.group_id > 99 {
+                    warnings.push(format!(
+                        "PLU {}:{} ({}) usa grupo {} (>99); en XS se ajustará a 99",
+                        outgoing.key.did, outgoing.key.plu, outgoing.description, outgoing.group_id
+                    ));
+                }
             }
 
             let entity_key = format!("{}:{}", outgoing.key.did, outgoing.key.plu);
@@ -1241,6 +1315,23 @@ impl SyncEngine {
             remapped_zero_dept: 0,
             warnings,
         })
+    }
+
+    /// Records that a scale received the full `plu` (e.g. fallback upsert during price change).
+    pub async fn record_full_plu_sync(&self, scale_id: Uuid, plu: &Plu) -> Result<(), AppError> {
+        let hash = if plu.delta_hash.is_empty() {
+            plu.compute_delta_hash()
+        } else {
+            plu.delta_hash.clone()
+        };
+        self.record_checksum(
+            scale_id,
+            plu.key,
+            &hash,
+            Some((plu.price_1, plu.price_2, plu.price_3)),
+            &Utc::now().to_rfc3339(),
+        )
+        .await
     }
 
     /// Records that a scale received only the prices of `plu`.

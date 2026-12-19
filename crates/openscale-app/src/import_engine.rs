@@ -4,14 +4,16 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use openscale_domain::{
-    BarcodeFormat, Department, LabelFormat, MoneyCents, Plu, PluKey, StoredText, Tare, TaxRate,
+    BarcodeFormat, Department, LabelFormat, Plu, PluKey, ProductType, ScaleFamily, StoredText,
+    Tare, TaxRate,
 };
 use openscale_driver::DriverError;
 use openscale_storage::Database;
-use openscale_storage::repos::{MasterTablesRepository, PluRepository};
+use openscale_storage::repos::{MasterTablesRepository, PluRepository, ScaleRepository};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::audit_engine::diff_plu_for_audit;
 use crate::error::AppError;
 use crate::scale_manager::{ScaleHandle, ScaleManager};
 
@@ -171,6 +173,11 @@ pub async fn preview_import_from_scale(
 
     let plu_repo = PluRepository::new(db.pool().clone());
     let master_repo = MasterTablesRepository::new(db.pool().clone());
+    let scale_family = ScaleRepository::new(db.pool().clone())
+        .get_by_id(store_id, scale_id)
+        .await?
+        .map(|s| s.family)
+        .unwrap_or(ScaleFamily::AveryBerkelXs);
 
     let mut preview = ScaleImportPreview {
         scale_id,
@@ -206,19 +213,20 @@ pub async fn preview_import_from_scale(
                 for mut remote in remote_plus {
                     remote.delta_hash = remote.compute_delta_hash();
                     if let Some(local) = local_map.get(&remote.key) {
-                        let diffs = diff_plu(local, &remote);
+                        let diffs = diff_plu_for_audit(local, &remote, scale_family);
                         if diffs.is_empty() {
                             preview.unchanged_counts.plus += 1;
                         } else {
-                            let key = format!("{}:{}", remote.key.did, remote.key.plu);
-                            let label = format!("PLU {key} — {}", remote.description);
+                            let merged = merge_imported_plu(local, &remote, scale_family);
+                            let key = format!("{}:{}", merged.key.did, merged.key.plu);
+                            let label = format!("PLU {key} — {}", merged.description);
                             preview.conflicts.push(ImportConflict {
                                 category: ImportCategory::Plu,
                                 key,
                                 label,
                                 diffs,
                             });
-                            preview.conflict_plus.push(remote);
+                            preview.conflict_plus.push(merged);
                         }
                     } else {
                         preview.new_plus.push(remote);
@@ -400,6 +408,7 @@ pub async fn preview_import_from_scale(
                     .list_barcode_formats(store_id)
                     .await?
                     .into_iter()
+                    .filter(|b| b.family == scale_family)
                     .map(|b| (b.bid, b))
                     .collect();
 
@@ -442,6 +451,7 @@ pub async fn preview_import_from_scale(
                     .list_label_formats(store_id)
                     .await?
                     .into_iter()
+                    .filter(|l| l.family == scale_family)
                     .map(|l| (l.pfid, l))
                     .collect();
 
@@ -483,12 +493,37 @@ pub async fn apply_scale_import(
     req: ScaleImportApplyRequest,
 ) -> Result<ScaleImportResult, AppError> {
     let now = Utc::now().to_rfc3339();
+    let plu_repo = PluRepository::new(db.pool().clone());
+    let scale_repo = ScaleRepository::new(db.pool().clone());
+    let scale_family = if let Some(first) = req.plus.first() {
+        scale_repo
+            .get_by_id(first.meta.store_id, req.scale_id)
+            .await?
+            .map(|s| s.family)
+    } else {
+        None
+    };
+    let existing_plus: HashMap<PluKey, Plu> = if let Some(first) = req.plus.first() {
+        plu_repo
+            .list_active(first.meta.store_id)
+            .await?
+            .into_iter()
+            .map(|p| (p.key, p))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
     // The whole import is one transaction, so a failure never leaves a half-imported catalog.
     let mut unit = db.begin_unit_of_work().await?;
 
     let mut imported_plus = 0usize;
     for mut plu in req.plus {
-        plu.delta_hash = plu.compute_delta_hash();
+        if let (Some(family), Some(local)) = (scale_family, existing_plus.get(&plu.key)) {
+            plu = merge_imported_plu(local, &plu, family);
+        } else {
+            plu.delta_hash = plu.compute_delta_hash();
+        }
         unit.upsert_plu(&plu).await?;
         unit.upsert_plu_checksum(
             req.scale_id,
@@ -562,113 +597,134 @@ pub async fn apply_scale_import(
     })
 }
 
-fn fmt_money(cents: MoneyCents) -> String {
-    format!("${:.2}", cents.0 as f64 / 100.0)
-}
+/// Non-destructively merges a PLU imported from `source_family` onto an existing catalog PLU,
+/// preserving fields that belong exclusively to the other scale family or to local administration.
+pub fn merge_imported_plu(local: &Plu, remote: &Plu, source_family: ScaleFamily) -> Plu {
+    let mut merged = remote.clone();
+    merged.id = local.id;
+    merged.meta.store_id = local.meta.store_id;
+    merged.meta.sync_version = local.meta.sync_version;
+    merged.meta.deleted_at = None;
 
-fn diff_plu(local: &Plu, remote: &Plu) -> Vec<FieldDiff> {
-    let mut diffs = Vec::new();
-    let mut push = |field: &str, l: String, r: String| {
-        if l != r {
-            diffs.push(FieldDiff {
-                field: field.to_string(),
-                local_value: l,
-                remote_value: r,
-            });
+    match source_family {
+        ScaleFamily::AveryBerkelXs => {
+            // Preserve XTi-only fields from the unified catalog.
+            merged.button_text = local.button_text.clone();
+            merged.sku = local.sku.clone();
+            merged.tare_grams = local.tare_grams;
+
+            // Preserve leading zeros in EAN when numerically identical to XS u64 value.
+            if let (Some(local_ean), Some(remote_ean)) = (&local.ean, &remote.ean)
+                && let (Ok(l_num), Ok(r_num)) = (
+                    local_ean.trim().parse::<u64>(),
+                    remote_ean.trim().parse::<u64>(),
+                )
+                && l_num == r_num
+            {
+                merged.ean = Some(local_ean.clone());
+            }
+
+            // Preserve GPTA7..12 (XTi extra text areas) when present locally.
+            if local.text_areas.len() > 6 {
+                let mut combined = merged.text_areas.clone();
+                if combined.len() < 6 {
+                    combined.resize(6, String::new());
+                }
+                combined.truncate(6);
+                combined.extend(local.text_areas.iter().skip(6).cloned());
+                while combined.last().is_some_and(|s| s.is_empty()) {
+                    combined.pop();
+                }
+                merged.text_areas = combined;
+            }
+
+            // Preserve local-only / non-XS-decoded extended attributes.
+            if remote.price_1.0 == 0 && local.extended.open_plu {
+                merged.extended.open_plu = true;
+                merged.price_1 = local.price_1;
+            }
+            merged.extended.cost_price = local.extended.cost_price;
+            merged.extended.margin_basis_points = local.extended.margin_basis_points;
+            merged.extended.gtin = local.extended.gtin.clone();
+            merged.extended.container_tare_type = local.extended.container_tare_type;
+            merged.extended.promo_enabled = local.extended.promo_enabled;
+            merged.extended.promo_type = local.extended.promo_type;
+            merged.extended.promo_discount_type = local.extended.promo_discount_type;
+            merged.extended.promo_discount_percent = local.extended.promo_discount_percent;
+            merged.extended.promo_discount_amount = local.extended.promo_discount_amount;
+            merged.extended.promo_break_price_1 = local.extended.promo_break_price_1;
+            merged.extended.promo_break_price_2 = local.extended.promo_break_price_2;
+            merged.extended.promo_weight_break_1 = local.extended.promo_weight_break_1;
+            merged.extended.promo_weight_break_2 = local.extended.promo_weight_break_2;
+            merged.extended.promo_item_break_1 = local.extended.promo_item_break_1;
+            merged.extended.promo_item_break_2 = local.extended.promo_item_break_2;
+            merged.extended.promo_items_free = local.extended.promo_items_free;
+            merged.extended.promo_weight_free = local.extended.promo_weight_free;
+            merged.extended.promo_voucher_id = local.extended.promo_voucher_id;
+            merged.extended.promo_voucher_amount = local.extended.promo_voucher_amount;
+            merged.extended.promo_time_period_id = local.extended.promo_time_period_id;
+            merged.extended.promo_item_qty_limit = local.extended.promo_item_qty_limit;
+            merged.extended.promo_weight_qty_limit = local.extended.promo_weight_qty_limit;
+            merged.extended.promo_tx_limit = local.extended.promo_tx_limit;
         }
-    };
+        ScaleFamily::AveryBerkelXti => {
+            // Preserve XS-only fields from the unified catalog.
+            merged.price_3 = local.price_3;
+            merged.tare_id = local.tare_id;
 
-    push(
-        "description",
-        local.description.clone(),
-        remote.description.clone(),
-    );
-    push(
-        "button_text",
-        local.button_text.clone().unwrap_or_default(),
-        remote.button_text.clone().unwrap_or_default(),
-    );
-    push(
-        "price_1",
-        fmt_money(local.price_1),
-        fmt_money(remote.price_1),
-    );
-    push(
-        "price_2",
-        fmt_money(local.price_2),
-        fmt_money(remote.price_2),
-    );
-    push(
-        "price_3",
-        fmt_money(local.price_3),
-        fmt_money(remote.price_3),
-    );
-    push(
-        "product_type",
-        format!("{:?}", local.product_type),
-        format!("{:?}", remote.product_type),
-    );
-    push(
-        "ean",
-        local.ean.clone().unwrap_or_default(),
-        remote.ean.clone().unwrap_or_default(),
-    );
-    push(
-        "sku",
-        local.sku.clone().unwrap_or_default(),
-        remote.sku.clone().unwrap_or_default(),
-    );
-    push(
-        "group_id",
-        local.group_id.to_string(),
-        remote.group_id.to_string(),
-    );
-    push(
-        "barcode_format_id",
-        local.barcode_format_id.to_string(),
-        remote.barcode_format_id.to_string(),
-    );
-    push(
-        "label_format_id",
-        local.label_format_id.to_string(),
-        remote.label_format_id.to_string(),
-    );
-    push(
-        "tare_id",
-        local.tare_id.unwrap_or(0).to_string(),
-        remote.tare_id.unwrap_or(0).to_string(),
-    );
-    push(
-        "tare_grams",
-        local.tare_grams.unwrap_or(0).to_string(),
-        remote.tare_grams.unwrap_or(0).to_string(),
-    );
-    push(
-        "date_offset_1",
-        local.date_offset_1.to_string(),
-        remote.date_offset_1.to_string(),
-    );
-    push(
-        "date_offset_2",
-        local.date_offset_2.to_string(),
-        remote.date_offset_2.to_string(),
-    );
-    push(
-        "tax_rate_id_1",
-        local.tax_rate_id_1.to_string(),
-        remote.tax_rate_id_1.to_string(),
-    );
-    push(
-        "tax_rate_id_2",
-        local.tax_rate_id_2.to_string(),
-        remote.tax_rate_id_2.to_string(),
-    );
+            // Preserve finer XS ProductType when XTi collapses it to the same wire flag.
+            let same_xti_bucket = matches!(
+                (local.product_type, remote.product_type),
+                (ProductType::NegativeByCount, ProductType::ByCount)
+                    | (
+                        ProductType::FixedPrice | ProductType::ManualWeight,
+                        ProductType::ByWeight
+                    )
+            );
+            if same_xti_bucket {
+                merged.product_type = local.product_type;
+            }
 
-    let local_texts = local.text_areas.join(" | ");
-    let remote_texts = remote.text_areas.join(" | ");
-    push("text_areas", local_texts, remote_texts);
+            if local.date_print_control_1 == 4 && remote.date_print_control_1 == 3 {
+                merged.date_print_control_1 = 4;
+            }
+            if local.date_print_control_2 == 4 && remote.date_print_control_2 == 3 {
+                merged.date_print_control_2 = 4;
+            }
 
-    diffs
+            // Preserve XS-only & administrative extended attributes.
+            if remote.price_1.0 == 0 && local.extended.open_plu {
+                merged.extended.open_plu = true;
+                merged.price_1 = local.price_1;
+            }
+            merged.extended.barcode_enabled = local.extended.barcode_enabled;
+            merged.extended.sales_only = local.extended.sales_only;
+            merged.extended.logo_media_id = local.extended.logo_media_id;
+            merged.extended.logo_enabled = local.extended.logo_enabled;
+            merged.extended.logo_type = local.extended.logo_type;
+            merged.extended.logo_promo_mode = local.extended.logo_promo_mode;
+            merged.extended.cost_price = local.extended.cost_price;
+            merged.extended.margin_basis_points = local.extended.margin_basis_points;
+            merged.extended.traceable = local.extended.traceable;
+            merged.extended.trace_linked = local.extended.trace_linked;
+            merged.extended.trace_scheme_id = local.extended.trace_scheme_id;
+            merged.extended.trace_mode = local.extended.trace_mode;
+            merged.extended.proportional_tare = local.extended.proportional_tare;
+            merged.extended.container_tare_type = local.extended.container_tare_type;
+            merged.extended.label_format_type_control = local.extended.label_format_type_control;
+            merged.extended.nutritional_label_format_id =
+                local.extended.nutritional_label_format_id;
+            merged.extended.promo_voucher_amount = local.extended.promo_voucher_amount;
+            merged.extended.promo_message_id = local.extended.promo_message_id;
+            merged.extended.promo_print_message = local.extended.promo_print_message;
+            merged.extended.promo_item_qty_limit = local.extended.promo_item_qty_limit;
+            merged.extended.promo_weight_qty_limit = local.extended.promo_weight_qty_limit;
+            merged.extended.promo_tx_limit = local.extended.promo_tx_limit;
+        }
+    }
+
+    merged.delta_hash = merged.compute_delta_hash();
+    merged
 }
 
 fn diff_department(local: &Department, remote: &Department) -> Vec<FieldDiff> {
@@ -784,4 +840,119 @@ fn diff_label_format(local: &LabelFormat, remote: &LabelFormat) -> Vec<FieldDiff
     }
 
     diffs
+}
+
+#[cfg(test)]
+mod tests {
+    use openscale_domain::{MoneyCents, PluExtended, SyncMetadata, types::new_id};
+
+    use super::*;
+
+    fn unified_plu() -> Plu {
+        let store_id = new_id();
+        let mut plu = Plu {
+            id: new_id(),
+            key: PluKey::new(1, 50).unwrap(),
+            description: "POLLO ENTERO".to_string(),
+            button_text: Some("Pollo Ent.".to_string()),
+            price_1: MoneyCents(6500),
+            price_2: MoneyCents(6000),
+            price_3: MoneyCents(5500),
+            product_type: ProductType::FixedPrice,
+            ean: Some("0020050000001".to_string()),
+            sku: Some("SKU-050".to_string()),
+            group_id: 2,
+            barcode_format_id: 1,
+            label_format_id: 3,
+            tare_id: Some(4),
+            tare_grams: Some(30),
+            date_offset_1: 5,
+            date_print_control_1: 4,
+            date_offset_2: 10,
+            date_print_control_2: 1,
+            tax_rate_id_1: 1,
+            tax_rate_id_2: 0,
+            text_areas: vec![
+                "Area 1".to_string(),
+                "Area 2".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "Area 7 XTi".to_string(),
+            ],
+            extended: PluExtended {
+                barcode_enabled: false,
+                logo_enabled: true,
+                logo_media_id: 5,
+                cost_price: MoneyCents(4000),
+                gtin: Some("07501234567890".to_string()),
+                promo_enabled: true,
+                promo_type: 2,
+                ..PluExtended::default()
+            },
+            delta_hash: String::new(),
+            meta: SyncMetadata::new(store_id),
+        };
+        plu.delta_hash = plu.compute_delta_hash();
+        plu
+    }
+
+    #[test]
+    fn merge_from_xs_preserves_xti_fields_leading_zero_ean_and_extra_text_areas() {
+        let local = unified_plu();
+        let mut remote_xs = local.clone();
+        remote_xs.description = "POLLO FRESCO".to_string();
+        remote_xs.price_1 = MoneyCents(6900);
+        remote_xs.button_text = None;
+        remote_xs.sku = None;
+        remote_xs.tare_grams = None;
+        remote_xs.ean = Some("20050000001".to_string()); // XS strips leading zeros
+        remote_xs.text_areas = vec!["Area 1 actualizada".to_string()];
+        remote_xs.extended = PluExtended::default();
+
+        let merged = merge_imported_plu(&local, &remote_xs, ScaleFamily::AveryBerkelXs);
+        assert_eq!(merged.id, local.id);
+        assert_eq!(merged.description, "POLLO FRESCO");
+        assert_eq!(merged.price_1, MoneyCents(6900));
+        assert_eq!(merged.button_text.as_deref(), Some("Pollo Ent."));
+        assert_eq!(merged.sku.as_deref(), Some("SKU-050"));
+        assert_eq!(merged.tare_grams, Some(30));
+        assert_eq!(merged.ean.as_deref(), Some("0020050000001"));
+        assert_eq!(merged.text_areas.len(), 7);
+        assert_eq!(merged.text_areas[0], "Area 1 actualizada");
+        assert_eq!(merged.text_areas[6], "Area 7 XTi");
+        assert_eq!(merged.extended.cost_price, MoneyCents(4000));
+        assert_eq!(merged.extended.gtin.as_deref(), Some("07501234567890"));
+        assert!(merged.extended.promo_enabled);
+    }
+
+    #[test]
+    fn merge_from_xti_preserves_xs_fields_and_finer_product_type() {
+        let local = unified_plu();
+        let mut remote_xti = local.clone();
+        remote_xti.description = "POLLO XTI".to_string();
+        remote_xti.price_1 = MoneyCents(7100);
+        remote_xti.price_3 = MoneyCents(0);
+        remote_xti.tare_id = None;
+        remote_xti.product_type = ProductType::ByWeight; // XTi collapses FixedPrice -> ByWeight
+        remote_xti.date_print_control_1 = 3; // XTi clamps 4 -> 3
+        remote_xti.extended = PluExtended {
+            gtin: Some("07509999999999".to_string()),
+            ..PluExtended::default()
+        };
+
+        let merged = merge_imported_plu(&local, &remote_xti, ScaleFamily::AveryBerkelXti);
+        assert_eq!(merged.id, local.id);
+        assert_eq!(merged.description, "POLLO XTI");
+        assert_eq!(merged.price_1, MoneyCents(7100));
+        assert_eq!(merged.price_3, MoneyCents(5500));
+        assert_eq!(merged.tare_id, Some(4));
+        assert_eq!(merged.product_type, ProductType::FixedPrice);
+        assert_eq!(merged.date_print_control_1, 4);
+        assert!(!merged.extended.barcode_enabled);
+        assert!(merged.extended.logo_enabled);
+        assert_eq!(merged.extended.logo_media_id, 5);
+        assert_eq!(merged.extended.gtin.as_deref(), Some("07509999999999"));
+    }
 }
