@@ -23,6 +23,7 @@ import {
   resolveScaleConfig,
   serializePlusToCsv,
   summarizeReportWarnings,
+  validateImportedPlusForFleetMode,
 } from "@openscale/client";
 import {
   Badge,
@@ -1202,17 +1203,38 @@ export function App() {
         ? parsePlusFromXlsxBuffer(await file.arrayBuffer(), DEFAULT_STORE_ID)
         : parsePlusFromCsv(await file.text(), DEFAULT_STORE_ID);
 
+      const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+      const validation = validateImportedPlusForFleetMode(parsed, activeFleetMode);
+      if (validation.blockingErrors.length > 0) {
+        const preview = validation.blockingErrors
+          .slice(0, 3)
+          .map((e) => `Fila ${e.row ?? "?"} (${e.key ?? e.field}): ${e.message}`)
+          .join(" | ");
+        toast({
+          variant: "error",
+          message: `Importación detenida (${validation.blockingErrors.length} incompatibilidades con modo ${activeFleetMode}): ${preview}`,
+        });
+        return;
+      }
+
       for (const item of parsed) {
         await transport.upsertPlu(item);
       }
       await queryClient.invalidateQueries({ queryKey: ["plus"] });
-      toast({
-        variant: "success",
-        message: t("notifications.importedFromFile", {
-          count: parsed.length,
-          filename: file.name,
-        }),
-      });
+      if (validation.warnings.length > 0) {
+        toast({
+          variant: "warning",
+          message: `Se importaron ${parsed.length} PLUs con ${validation.warnings.length} advertencia(s) de compatibilidad XS/XTi (ej. ${validation.warnings[0]?.message}).`,
+        });
+      } else {
+        toast({
+          variant: "success",
+          message: t("notifications.importedFromFile", {
+            count: parsed.length,
+            filename: file.name,
+          }),
+        });
+      }
     } catch (err) {
       toast({
         variant: "error",
@@ -1222,7 +1244,8 @@ export function App() {
   };
 
   const handleExportCsv = () => {
-    const csv = serializePlusToCsv(filteredPlus);
+    const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+    const csv = serializePlusToCsv(filteredPlus, activeFleetMode);
     triggerBlobDownload(csv, "openscale-plus.csv", "text/csv;charset=utf-8");
     toast({
       variant: "info",
@@ -1231,7 +1254,8 @@ export function App() {
   };
 
   const handleExportXlsx = () => {
-    const bytes = exportPlusToXlsxBuffer(filteredPlus);
+    const activeFleetMode = fleetModeQuery.data?.mode ?? "mixed";
+    const bytes = exportPlusToXlsxBuffer(filteredPlus, activeFleetMode);
     triggerBlobDownload(
       bytes.buffer as ArrayBuffer,
       "openscale-plus.xlsx",
