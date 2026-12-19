@@ -1,4 +1,6 @@
 import {
+  type CatalogFleetMode,
+  type FleetModeSummary,
   type Plu,
   type PluExtended,
   type ProductType,
@@ -49,7 +51,7 @@ export interface PluFormState {
   logoType: string;
   logoPromoMode: string;
 
-  // Texto (Producto + Texto de etiquetas + Nutrición comparten GPTA1..6)
+  // Texto (Producto + Texto de etiquetas + Nutrición comparten GPTA1..12)
   buttonText: string;
   textArea1: string;
   textArea2: string;
@@ -57,8 +59,16 @@ export interface PluFormState {
   textArea4: string;
   textArea5: string;
   textArea6: string;
+  textArea7: string;
+  textArea8: string;
+  textArea9: string;
+  textArea10: string;
+  textArea11: string;
+  textArea12: string;
   messageId1: string;
   messageId2: string;
+  extraMessageIds: string[];
+  messageCategoryIds: string[];
 
   // Fijación de precio
   price1: string;
@@ -79,6 +89,8 @@ export interface PluFormState {
   datePrintControl1: string;
   dateOffset2: string;
   datePrintControl2: string;
+  dateOffset3: string;
+  datePrintControl3: string;
 
   // Trazabilidad
   traceable: boolean;
@@ -89,10 +101,13 @@ export interface PluFormState {
 
   // Cantidad
   nominalWeight: string;
+  nominalWeightId: string;
   nominalVolume: string;
   proportionalTarePercent: string;
   containerTareType: string;
   tareGrams: string;
+  forcedTare: string;
+  overrideSalesMode: string;
 
   // Nutrición
   labelFormatTypeControl: string;
@@ -131,6 +146,17 @@ const CHECKBOX_CLASS =
   "h-4 w-4 rounded border-border accent-primary focus:ring-2 focus:ring-primary/30";
 
 const CARD_CLASS = "space-y-3 rounded-lg border border-border/80 bg-muted/20 p-3.5";
+
+function FamilyTag({ family, show }: { family: "XS" | "XTi"; show: boolean }) {
+  if (!show) {
+    return null;
+  }
+  return (
+    <span className="ml-1.5 inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+      Solo {family}
+    </span>
+  );
+}
 
 async function safeCall<T>(fn: (() => Promise<T>) | undefined, fallback: T): Promise<T> {
   if (!fn) {
@@ -201,8 +227,18 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
       textArea4: areas[3] ?? "",
       textArea5: areas[4] ?? "",
       textArea6: areas[5] ?? "",
+      textArea7: areas[6] ?? "",
+      textArea8: areas[7] ?? "",
+      textArea9: areas[8] ?? "",
+      textArea10: areas[9] ?? "",
+      textArea11: areas[10] ?? "",
+      textArea12: areas[11] ?? "",
       messageId1: String(ext.message_id_1),
       messageId2: String(ext.message_id_2),
+      extraMessageIds: Array.from({ length: 8 }, (_, i) => String(ext.extra_message_ids[i] ?? 0)),
+      messageCategoryIds: Array.from({ length: 10 }, (_, i) =>
+        String(ext.message_category_ids[i] ?? 14),
+      ),
 
       price1: centsToInput(editingPlu.price_1),
       price2: centsToInput(editingPlu.price_2),
@@ -221,6 +257,8 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
       datePrintControl1: String(editingPlu.date_print_control_1),
       dateOffset2: String(editingPlu.date_offset_2),
       datePrintControl2: String(editingPlu.date_print_control_2),
+      dateOffset3: String(ext.date_offset_3),
+      datePrintControl3: String(ext.date_print_control_3),
 
       traceable: ext.traceable,
       traceLinked: ext.trace_linked,
@@ -229,10 +267,13 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
       gtin: ext.gtin ?? "",
 
       nominalWeight: String(ext.nominal_weight),
+      nominalWeightId: String(ext.nominal_weight_id),
       nominalVolume: String(ext.nominal_volume),
       proportionalTarePercent: (ext.proportional_tare / 100).toFixed(2),
       containerTareType: String(ext.container_tare_type),
       tareGrams: editingPlu.tare_grams !== null ? String(editingPlu.tare_grams) : "",
+      forcedTare: String(ext.forced_tare),
+      overrideSalesMode: String(ext.override_sales_mode),
 
       labelFormatTypeControl: String(ext.label_format_type_control),
       nutritionalLabelFormatId: String(ext.nutritional_label_format_id),
@@ -288,8 +329,16 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
     textArea4: "",
     textArea5: "",
     textArea6: "",
+    textArea7: "",
+    textArea8: "",
+    textArea9: "",
+    textArea10: "",
+    textArea11: "",
+    textArea12: "",
     messageId1: "0",
     messageId2: "0",
+    extraMessageIds: Array.from({ length: 8 }, () => "0"),
+    messageCategoryIds: Array.from({ length: 10 }, () => "14"),
 
     price1: "0.00",
     price2: "0.00",
@@ -308,6 +357,8 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
     datePrintControl1: "0",
     dateOffset2: "0",
     datePrintControl2: "0",
+    dateOffset3: "0",
+    datePrintControl3: "0",
 
     traceable: false,
     traceLinked: false,
@@ -316,10 +367,13 @@ function buildInitialState(editingPlu: Plu | null, existingPlus: Plu[]): PluForm
     gtin: "",
 
     nominalWeight: "0",
+    nominalWeightId: "0",
     nominalVolume: "0",
     proportionalTarePercent: "0.00",
     containerTareType: "0",
     tareGrams: "",
+    forcedTare: "0",
+    overrideSalesMode: "34",
 
     labelFormatTypeControl: "0",
     nutritionalLabelFormatId: "100",
@@ -353,6 +407,7 @@ export interface PluFormDialogProps {
   editingPlu: Plu | null;
   existingPlus: Plu[];
   storeId: string;
+  fleetSummary?: FleetModeSummary | null;
   isSaving: boolean;
   onClose: () => void;
   onInvalidKey: () => void;
@@ -364,6 +419,7 @@ export function PluFormDialog({
   editingPlu,
   existingPlus,
   storeId,
+  fleetSummary = null,
   isSaving,
   onClose,
   onInvalidKey,
@@ -373,6 +429,12 @@ export function PluFormDialog({
   const transport = useOpenScaleTransport();
   const [activeTab, setActiveTab] = useState<PluFormTab>("product");
   const [form, setForm] = useState<PluFormState>(() => buildInitialState(editingPlu, existingPlus));
+
+  const fleetMode: CatalogFleetMode = fleetSummary?.mode ?? "mixed";
+  const isXsOnly = fleetMode === "xs_only";
+  const isXtiOnly = fleetMode === "xti_only";
+  const isMixed = fleetMode === "mixed";
+  const hasXti51 = fleetSummary?.has_xti_51 ?? false;
 
   useEffect(() => {
     if (open) {
@@ -463,7 +525,17 @@ export function PluFormDialog({
     event.preventDefault();
     const did = Number.parseInt(form.did, 10);
     const pluNum = Number.parseInt(form.plu, 10);
-    if (!Number.isFinite(did) || did < 0 || !Number.isFinite(pluNum) || pluNum <= 0) {
+    const minDid = isXtiOnly ? 1 : 0;
+    const maxDid = isXsOnly ? 99 : 999_999;
+    const maxPluNum = isXsOnly ? 9_999_999_999_999 : 99_999_999_999_999;
+    if (
+      !Number.isFinite(did) ||
+      did < minDid ||
+      did > maxDid ||
+      !Number.isFinite(pluNum) ||
+      pluNum <= 0 ||
+      pluNum > maxPluNum
+    ) {
       onInvalidKey();
       return;
     }
@@ -472,7 +544,6 @@ export function PluFormDialog({
     const tareGramsVal = form.tareGrams.trim() ? Number.parseInt(form.tareGrams, 10) : null;
     const tareIdVal = parseIntClamped(form.tareId, 0, 0, 39);
 
-    const extraTextAreas = editingPlu?.text_areas.slice(6, 12) ?? [];
     const textAreas = [
       form.textArea1,
       form.textArea2,
@@ -480,7 +551,12 @@ export function PluFormDialog({
       form.textArea4,
       form.textArea5,
       form.textArea6,
-      ...extraTextAreas,
+      form.textArea7,
+      form.textArea8,
+      form.textArea9,
+      form.textArea10,
+      form.textArea11,
+      form.textArea12,
     ];
     while (textAreas.length > 0 && textAreas[textAreas.length - 1] === "") {
       textAreas.pop();
@@ -504,12 +580,19 @@ export function PluFormDialog({
       trace_scheme_id: parseIntClamped(form.traceSchemeId, 1, 1, 9),
       trace_mode: parseIntClamped(form.traceMode, 0, 0, 1),
       gtin: form.gtin.trim() || null,
-      nominal_weight: parseIntClamped(form.nominalWeight, 0, 0, 9999),
+      nominal_weight: parseIntClamped(form.nominalWeight, 0, 0, isXsOnly ? 9999 : 999_999),
+      nominal_weight_id: parseIntClamped(form.nominalWeightId, 0, 0, 99),
       nominal_volume: parseIntClamped(form.nominalVolume, 0, 0, 65000),
       proportional_tare: parseBasisPoints(form.proportionalTarePercent, 0, 9999),
       container_tare_type: parseIntClamped(form.containerTareType, 0, 0, 1),
-      message_id_1: parseIntClamped(form.messageId1, 0, 0, 99),
-      message_id_2: parseIntClamped(form.messageId2, 0, 0, 99),
+      forced_tare: parseIntClamped(form.forcedTare, 0, 0, 4),
+      override_sales_mode: parseIntClamped(form.overrideSalesMode, 34, 0, 34),
+      date_offset_3: parseIntClamped(form.dateOffset3, 0, 0, 999),
+      date_print_control_3: parseIntClamped(form.datePrintControl3, 0, 0, 3),
+      message_id_1: parseIntClamped(form.messageId1, 0, 0, isXsOnly ? 99 : 999_999),
+      message_id_2: parseIntClamped(form.messageId2, 0, 0, isXsOnly ? 99 : 999_999),
+      extra_message_ids: form.extraMessageIds.map((v) => parseIntClamped(v, 0, 0, 999_999)),
+      message_category_ids: form.messageCategoryIds.map((v) => parseIntClamped(v, 14, 1, 9999)),
       label_format_type_control: parseIntClamped(form.labelFormatTypeControl, 0, 0, 4),
       nutritional_label_format_id: parseIntClamped(form.nutritionalLabelFormatId, 100, 0, 103),
       promo_enabled: form.promoEnabled,
@@ -546,16 +629,18 @@ export function PluFormDialog({
       product_type: form.productType,
       ean: form.ean.trim() || null,
       sku: form.sku.trim() || null,
-      group_id: parseIntClamped(form.groupId, 0, 0, 999_999),
+      group_id: parseIntClamped(form.groupId, 0, 0, isXsOnly ? 99 : 999_999),
       barcode_format_id: parseIntClamped(form.barcodeFormatId, 0, 0, 32),
-      label_format_id: parseIntClamped(form.labelFormatId, 0, 0, 120),
-      tare_id: tareIdVal,
+      label_format_id: parseIntClamped(form.labelFormatId, 0, 0, isXsOnly ? 99 : 120),
+      tare_id: isXtiOnly ? (editingPlu?.tare_id ?? null) : tareIdVal,
       tare_grams:
-        tareGramsVal !== null && Number.isFinite(tareGramsVal) ? Math.max(0, tareGramsVal) : null,
+        tareGramsVal !== null && Number.isFinite(tareGramsVal)
+          ? Math.min(300_000, Math.max(0, tareGramsVal))
+          : null,
       date_offset_1: parseIntClamped(form.dateOffset1, 0, 0, 999),
-      date_print_control_1: parseIntClamped(form.datePrintControl1, 0, 0, 4),
+      date_print_control_1: parseIntClamped(form.datePrintControl1, 0, 0, isXtiOnly ? 3 : 4),
       date_offset_2: parseIntClamped(form.dateOffset2, 0, 0, 999),
-      date_print_control_2: parseIntClamped(form.datePrintControl2, 0, 0, 4),
+      date_print_control_2: parseIntClamped(form.datePrintControl2, 0, 0, isXtiOnly ? 3 : 4),
       tax_rate_id_1: parseIntClamped(form.taxRateId1, 0, 0, 9),
       tax_rate_id_2: parseIntClamped(form.taxRateId2, 0, 0, 9),
       text_areas: textAreas,
@@ -584,8 +669,27 @@ export function PluFormDialog({
   const tares = taresQuery.data ?? [];
   const taxRates = taxesQuery.data ?? [];
   const storedTexts = textsQuery.data ?? [];
-  const barcodeFormats = barcodesQuery.data ?? [];
-  const labelFormats = labelsQuery.data ?? [];
+  const barcodeFormats = useMemo(() => {
+    const all = barcodesQuery.data ?? [];
+    if (isXsOnly) {
+      return all.filter((f) => f.family !== "avery_berkel_xti");
+    }
+    if (isXtiOnly) {
+      return all.filter((f) => f.family === "avery_berkel_xti");
+    }
+    return all;
+  }, [barcodesQuery.data, isXsOnly, isXtiOnly]);
+
+  const labelFormats = useMemo(() => {
+    const all = labelsQuery.data ?? [];
+    if (isXsOnly) {
+      return all.filter((f) => f.family !== "avery_berkel_xti");
+    }
+    if (isXtiOnly) {
+      return all.filter((f) => f.family === "avery_berkel_xti");
+    }
+    return all;
+  }, [labelsQuery.data, isXsOnly, isXtiOnly]);
 
   const compatibilityNotes = useMemo(() => {
     const notes: string[] = [];
@@ -597,7 +701,21 @@ export function PluFormDialog({
     const tareGrams = form.tareGrams.trim() ? Number.parseInt(form.tareGrams, 10) : 0;
     const dpc1 = Number.parseInt(form.datePrintControl1, 10);
     const dpc2 = Number.parseInt(form.datePrintControl2, 10);
+    const nwv = Number.parseInt(form.nominalWeight, 10);
+    const ft = Number.parseInt(form.forcedTare, 10);
+    const msg1 = Number.parseInt(form.messageId1, 10);
+    const msg2 = Number.parseInt(form.messageId2, 10);
     const eanTrimmed = form.ean.trim();
+
+    if (hasXti51 && !isXsOnly && Number.isFinite(ft) && ft > 2) {
+      notes.push(
+        `Tara forzada (FT=${ft}): en básculas XTi firmware 5.1 solo se admiten valores 0–2 (0–4 en 5.3).`,
+      );
+    }
+
+    if (!isMixed) {
+      return notes;
+    }
 
     if (Number.isFinite(did) && did === 0) {
       notes.push("DID 0 solo es válido en XS; en XTi se omitirá o requerirá remapeo.");
@@ -609,12 +727,29 @@ export function PluFormDialog({
     }
     if (eanTrimmed.length > 0 && /\D/.test(eanTrimmed)) {
       notes.push("EAN no numérico solo es compatible con XTi (XS requiere solo dígitos).");
+    } else if (eanTrimmed.length > 1 && eanTrimmed.startsWith("0")) {
+      notes.push("EAN con ceros iniciales: XTi los conserva, pero XS los almacena como número.");
     }
     if (Number.isFinite(labelFormatId) && labelFormatId > 99) {
       notes.push("Formato de etiqueta > 99 solo aplica en XTi (XS usará PFID 0).");
     }
     if (Number.isFinite(groupId) && groupId > 99) {
       notes.push("Grupo > 99 solo aplica en XTi (XS lo ajustará a 99).");
+    }
+    if (Number.isFinite(nwv) && nwv > 9999) {
+      notes.push("Peso nominal > 9,999 g solo aplica en XTi (XS lo ajustará a 9,999 g).");
+    }
+    if ((Number.isFinite(msg1) && msg1 > 99) || (Number.isFinite(msg2) && msg2 > 99)) {
+      notes.push("Mensajes STRID1/2 > 99 solo aplican en XTi (XS admite 0–99).");
+    }
+    if (
+      form.productType === "fixed_price" ||
+      form.productType === "manual_weight" ||
+      form.productType === "negative_by_count"
+    ) {
+      notes.push(
+        "Tipo de producto exclusivo de XS: XTi lo mapeará al tipo equivalente (Peso/Pieza).",
+      );
     }
     if (
       Number.isFinite(tareGrams) &&
@@ -631,6 +766,9 @@ export function PluFormDialog({
     }
     return notes;
   }, [
+    isMixed,
+    isXsOnly,
+    hasXti51,
     form.did,
     form.plu,
     form.groupId,
@@ -639,6 +777,11 @@ export function PluFormDialog({
     form.tareGrams,
     form.datePrintControl1,
     form.datePrintControl2,
+    form.nominalWeight,
+    form.forcedTare,
+    form.messageId1,
+    form.messageId2,
+    form.productType,
     form.ean,
     tares,
   ]);
@@ -792,8 +935,8 @@ export function PluFormDialog({
                     <input
                       type="number"
                       list="plu-depts-list"
-                      min={0}
-                      max={99}
+                      min={isXtiOnly ? 1 : 0}
+                      max={isXsOnly ? 99 : 999999}
                       required
                       value={form.did}
                       onChange={(ev) => setForm({ ...form, did: ev.target.value })}
@@ -807,6 +950,7 @@ export function PluFormDialog({
                     <input
                       type="number"
                       min={1}
+                      max={isXsOnly ? 9999999999999 : 99999999999999}
                       required
                       value={form.plu}
                       onChange={(ev) => setForm({ ...form, plu: ev.target.value })}
@@ -832,7 +976,7 @@ export function PluFormDialog({
                     <input
                       type="number"
                       min={0}
-                      max={999999}
+                      max={isXsOnly ? 99 : 999999}
                       value={form.groupId}
                       onChange={(ev) => setForm({ ...form, groupId: ev.target.value })}
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
@@ -846,7 +990,7 @@ export function PluFormDialog({
                       type="number"
                       list="plu-labels-list"
                       min={0}
-                      max={120}
+                      max={isXsOnly ? 99 : 120}
                       value={form.labelFormatId}
                       onChange={(ev) => setForm({ ...form, labelFormatId: ev.target.value })}
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
@@ -881,9 +1025,16 @@ export function PluFormDialog({
                     </span>
                     <input
                       type="text"
+                      inputMode={isXsOnly ? "numeric" : "text"}
+                      pattern={isXsOnly ? "[0-9]*" : undefined}
                       maxLength={14}
                       value={form.ean}
-                      onChange={(ev) => setForm({ ...form, ean: ev.target.value })}
+                      onChange={(ev) =>
+                        setForm({
+                          ...form,
+                          ean: isXsOnly ? ev.target.value.replace(/\D/g, "") : ev.target.value,
+                        })
+                      }
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
                     />
                   </label>
@@ -901,35 +1052,49 @@ export function PluFormDialog({
                       className={`${INPUT_CLASS} font-mono tabular-nums`}
                     />
                   </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.sku")}
-                    </span>
-                    <input
-                      type="text"
-                      value={form.sku}
-                      onChange={(ev) => setForm({ ...form, sku: ev.target.value })}
-                      className={`${INPUT_CLASS} font-mono`}
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 pt-1 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={form.barcodeEnabled}
-                      onChange={(ev) => setForm({ ...form, barcodeEnabled: ev.target.checked })}
-                      className={CHECKBOX_CLASS}
-                    />
-                    <span>{t("catalog.form.barcodeEnabled")}</span>
-                  </label>
-                  <label className="flex items-center gap-2 pt-1 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={form.salesOnly}
-                      onChange={(ev) => setForm({ ...form, salesOnly: ev.target.checked })}
-                      className={CHECKBOX_CLASS}
-                    />
-                    <span>{t("catalog.form.salesOnly")}</span>
-                  </label>
+                  {!isXsOnly && (
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("catalog.form.sku")}
+                        <FamilyTag family="XTi" show={isMixed} />
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={form.sku}
+                        onChange={(ev) => setForm({ ...form, sku: ev.target.value })}
+                        className={`${INPUT_CLASS} font-mono`}
+                      />
+                    </label>
+                  )}
+                  {!isXtiOnly && (
+                    <>
+                      <label className="flex items-center gap-2 pt-1 text-xs font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={form.barcodeEnabled}
+                          onChange={(ev) => setForm({ ...form, barcodeEnabled: ev.target.checked })}
+                          className={CHECKBOX_CLASS}
+                        />
+                        <span>
+                          {t("catalog.form.barcodeEnabled")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 pt-1 text-xs font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={form.salesOnly}
+                          onChange={(ev) => setForm({ ...form, salesOnly: ev.target.checked })}
+                          className={CHECKBOX_CLASS}
+                        />
+                        <span>
+                          {t("catalog.form.salesOnly")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                      </label>
+                    </>
+                  )}
                 </div>
               </section>
             </div>
@@ -976,10 +1141,25 @@ export function PluFormDialog({
                     <option value="by_weight">{t("catalog.form.byWeight")}</option>
                     <option value="by_count">{t("catalog.form.byCount")}</option>
                     <option value="fixed_weight">{t("catalog.form.fixedWeight")}</option>
-                    <option value="fixed_price">{t("catalog.form.fixedPrice")}</option>
+                    {!isXtiOnly && (
+                      <option value="fixed_price">
+                        {t("catalog.form.fixedPrice")}
+                        {isMixed ? " (Solo XS)" : ""}
+                      </option>
+                    )}
                     <option value="by_volume">{t("catalog.form.byVolume")}</option>
-                    <option value="manual_weight">{t("catalog.form.manualWeight")}</option>
-                    <option value="negative_by_count">{t("catalog.form.negativeByCount")}</option>
+                    {!isXtiOnly && (
+                      <option value="manual_weight">
+                        {t("catalog.form.manualWeight")}
+                        {isMixed ? " (Solo XS)" : ""}
+                      </option>
+                    )}
+                    {!isXtiOnly && (
+                      <option value="negative_by_count">
+                        {t("catalog.form.negativeByCount")}
+                        {isMixed ? " (Solo XS)" : ""}
+                      </option>
+                    )}
                   </select>
                 </label>
 
@@ -1012,20 +1192,42 @@ export function PluFormDialog({
                   />
                 </label>
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.containerId")}
-                  </span>
-                  <input
-                    type="number"
-                    list="plu-tares-list"
-                    min={0}
-                    max={39}
-                    value={form.tareId}
-                    onChange={(ev) => setForm({ ...form, tareId: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
+                {!isXtiOnly && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.containerId")}
+                      <FamilyTag family="XS" show={isMixed} />
+                    </span>
+                    <input
+                      type="number"
+                      list="plu-tares-list"
+                      min={0}
+                      max={39}
+                      value={form.tareId}
+                      onChange={(ev) => setForm({ ...form, tareId: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                )}
+
+                {!isXsOnly && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Modo venta override (OSM)
+                      <FamilyTag family="XTi" show={isMixed} />
+                    </span>
+                    <select
+                      value={form.overrideSalesMode}
+                      onChange={(ev) => setForm({ ...form, overrideSalesMode: ev.target.value })}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="34">34 — Predeterminado (Sin override)</option>
+                      <option value="0">0 — Modo 0</option>
+                      <option value="25">25 — Modo 25</option>
+                      <option value="33">33 — Modo 33</option>
+                    </select>
+                  </label>
+                )}
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-muted-foreground">
@@ -1110,86 +1312,97 @@ export function PluFormDialog({
 
             {/* Row 3: Medio + Texto */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              {/* Medio */}
-              <section className={`${CARD_CLASS} lg:col-span-5`}>
-                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("catalog.form.sectionMedia")}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="flex items-center gap-2 sm:col-span-2 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={form.logoEnabled}
-                      onChange={(ev) => setForm({ ...form, logoEnabled: ev.target.checked })}
-                      className={CHECKBOX_CLASS}
-                    />
-                    <span>{t("catalog.form.logoEnabled")}</span>
-                  </label>
-                  <label className="flex flex-col gap-1 sm:col-span-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.logoType")}
+              {/* Medio (Solo XS) */}
+              {!isXtiOnly && (
+                <section className={`${CARD_CLASS} lg:col-span-5`}>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {t("catalog.form.sectionMedia")}
+                      <FamilyTag family="XS" show={isMixed} />
                     </span>
-                    <select
-                      disabled={!form.logoEnabled}
-                      value={form.logoType}
-                      onChange={(ev) => setForm({ ...form, logoType: ev.target.value })}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="0">{t("catalog.form.logoTypeSafeHandling")}</option>
-                      <option value="1">{t("catalog.form.logoTypeReference")}</option>
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.logoMediaId")}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      disabled={!form.logoEnabled || form.logoType === "0"}
-                      value={form.logoMediaId}
-                      onChange={(ev) => setForm({ ...form, logoMediaId: ev.target.value })}
-                      className={`${INPUT_CLASS} font-mono tabular-nums`}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.logoPromoMode")}
-                    </span>
-                    <select
-                      disabled={!form.logoEnabled || form.logoType === "0"}
-                      value={form.logoPromoMode}
-                      onChange={(ev) => setForm({ ...form, logoPromoMode: ev.target.value })}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="0">{t("catalog.form.logoPromoAlways")}</option>
-                      <option value="1">{t("catalog.form.logoPromoActiveOnly")}</option>
-                    </select>
-                  </label>
-                </div>
-              </section>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="flex items-center gap-2 sm:col-span-2 text-xs font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={form.logoEnabled}
+                        onChange={(ev) => setForm({ ...form, logoEnabled: ev.target.checked })}
+                        className={CHECKBOX_CLASS}
+                      />
+                      <span>{t("catalog.form.logoEnabled")}</span>
+                    </label>
+                    <label className="flex flex-col gap-1 sm:col-span-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("catalog.form.logoType")}
+                      </span>
+                      <select
+                        disabled={!form.logoEnabled}
+                        value={form.logoType}
+                        onChange={(ev) => setForm({ ...form, logoType: ev.target.value })}
+                        className={INPUT_CLASS}
+                      >
+                        <option value="0">{t("catalog.form.logoTypeSafeHandling")}</option>
+                        <option value="1">{t("catalog.form.logoTypeReference")}</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("catalog.form.logoMediaId")}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        disabled={!form.logoEnabled || form.logoType === "0"}
+                        value={form.logoMediaId}
+                        onChange={(ev) => setForm({ ...form, logoMediaId: ev.target.value })}
+                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("catalog.form.logoPromoMode")}
+                      </span>
+                      <select
+                        disabled={!form.logoEnabled || form.logoType === "0"}
+                        value={form.logoPromoMode}
+                        onChange={(ev) => setForm({ ...form, logoPromoMode: ev.target.value })}
+                        className={INPUT_CLASS}
+                      >
+                        <option value="0">{t("catalog.form.logoPromoAlways")}</option>
+                        <option value="1">{t("catalog.form.logoPromoActiveOnly")}</option>
+                      </select>
+                    </label>
+                  </div>
+                </section>
+              )}
 
               {/* Texto */}
-              <section className={`${CARD_CLASS} lg:col-span-7`}>
+              <section
+                className={`${CARD_CLASS} ${isXtiOnly ? "lg:col-span-12" : "lg:col-span-7"}`}
+              >
                 <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                   <Type className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t("catalog.form.sectionText")}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 sm:col-span-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.buttonText")}
-                    </span>
-                    <input
-                      type="text"
-                      placeholder={t("catalog.form.buttonTextPlaceholder")}
-                      value={form.buttonText}
-                      onChange={(ev) => setForm({ ...form, buttonText: ev.target.value })}
-                      className={INPUT_CLASS}
-                    />
-                  </label>
+                  {!isXsOnly && (
+                    <label className="flex flex-col gap-1 sm:col-span-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("catalog.form.buttonText")}
+                        <FamilyTag family="XTi" show={isMixed} />
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={250}
+                        placeholder={t("catalog.form.buttonTextPlaceholder")}
+                        value={form.buttonText}
+                        onChange={(ev) => setForm({ ...form, buttonText: ev.target.value })}
+                        className={INPUT_CLASS}
+                      />
+                    </label>
+                  )}
                   <label className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-muted-foreground">
                       {t("catalog.form.textArea1")}
@@ -1249,6 +1462,7 @@ export function PluFormDialog({
                       <option value="1">{t("catalog.form.dpcDays")}</option>
                       <option value="2">{t("catalog.form.dpcMonths")}</option>
                       <option value="3">{t("catalog.form.dpcHours")}</option>
+                      {!isXtiOnly && <option value="4">4{isMixed ? " (Solo XS)" : ""}</option>}
                     </select>
                   </label>
                   <label className="flex flex-col gap-1">
@@ -1277,8 +1491,45 @@ export function PluFormDialog({
                       <option value="1">{t("catalog.form.dpcDays")}</option>
                       <option value="2">{t("catalog.form.dpcMonths")}</option>
                       <option value="3">{t("catalog.form.dpcHours")}</option>
+                      {!isXtiOnly && <option value="4">4{isMixed ? " (Solo XS)" : ""}</option>}
                     </select>
                   </label>
+                  {!isXsOnly && (
+                    <>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Días fecha 3 (DO3)
+                          <FamilyTag family="XTi" show={isMixed} />
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={999}
+                          value={form.dateOffset3}
+                          onChange={(ev) => setForm({ ...form, dateOffset3: ev.target.value })}
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Control fecha 3 (DPC3)
+                          <FamilyTag family="XTi" show={isMixed} />
+                        </span>
+                        <select
+                          value={form.datePrintControl3}
+                          onChange={(ev) =>
+                            setForm({ ...form, datePrintControl3: ev.target.value })
+                          }
+                          className={INPUT_CLASS}
+                        >
+                          <option value="0">{t("catalog.form.dpcDisabled")}</option>
+                          <option value="1">{t("catalog.form.dpcDays")}</option>
+                          <option value="2">{t("catalog.form.dpcMonths")}</option>
+                          <option value="3">{t("catalog.form.dpcHours")}</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                 </div>
               </section>
 
@@ -1289,53 +1540,65 @@ export function PluFormDialog({
                   <span>{t("catalog.form.sectionTraceability")}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={form.traceable}
-                      onChange={(ev) => setForm({ ...form, traceable: ev.target.checked })}
-                      className={CHECKBOX_CLASS}
-                    />
-                    <span>{t("catalog.form.traceable")}</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      disabled={!form.traceable}
-                      checked={form.traceLinked}
-                      onChange={(ev) => setForm({ ...form, traceLinked: ev.target.checked })}
-                      className={CHECKBOX_CLASS}
-                    />
-                    <span>{t("catalog.form.traceLinked")}</span>
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.traceSchemeId")}
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={9}
-                      disabled={!form.traceable}
-                      value={form.traceSchemeId}
-                      onChange={(ev) => setForm({ ...form, traceSchemeId: ev.target.value })}
-                      className={`${INPUT_CLASS} font-mono tabular-nums`}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("catalog.form.traceMode")}
-                    </span>
-                    <select
-                      disabled={!form.traceable}
-                      value={form.traceMode}
-                      onChange={(ev) => setForm({ ...form, traceMode: ev.target.value })}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="0">{t("catalog.form.traceModeInteractive")}</option>
-                      <option value="1">{t("catalog.form.traceModeNonInteractive")}</option>
-                    </select>
-                  </label>
+                  {!isXtiOnly && (
+                    <>
+                      <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={form.traceable}
+                          onChange={(ev) => setForm({ ...form, traceable: ev.target.checked })}
+                          className={CHECKBOX_CLASS}
+                        />
+                        <span>
+                          {t("catalog.form.traceable")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          disabled={!form.traceable}
+                          checked={form.traceLinked}
+                          onChange={(ev) => setForm({ ...form, traceLinked: ev.target.checked })}
+                          className={CHECKBOX_CLASS}
+                        />
+                        <span>
+                          {t("catalog.form.traceLinked")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {t("catalog.form.traceSchemeId")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={9}
+                          disabled={!form.traceable}
+                          value={form.traceSchemeId}
+                          onChange={(ev) => setForm({ ...form, traceSchemeId: ev.target.value })}
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {t("catalog.form.traceMode")}
+                          <FamilyTag family="XS" show={isMixed} />
+                        </span>
+                        <select
+                          disabled={!form.traceable}
+                          value={form.traceMode}
+                          onChange={(ev) => setForm({ ...form, traceMode: ev.target.value })}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="0">{t("catalog.form.traceModeInteractive")}</option>
+                          <option value="1">{t("catalog.form.traceModeNonInteractive")}</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                   <label className="flex flex-col gap-1 sm:col-span-2">
                     <span className="text-xs font-medium text-muted-foreground">
                       {t("catalog.form.gtin")}
@@ -1384,10 +1647,26 @@ export function PluFormDialog({
                     <option value="0">{t("catalog.form.promoTypePriceBreak")}</option>
                     <option value="2">{t("catalog.form.promoTypeItemFree")}</option>
                     <option value="3">{t("catalog.form.promoTypeWeightFree")}</option>
-                    <option value="5">{t("catalog.form.promoTypeFreqAltPrice")}</option>
-                    <option value="6">{t("catalog.form.promoTypeFreqDiscTotal")}</option>
-                    <option value="7">{t("catalog.form.promoTypeFreqDiscUnit")}</option>
-                    <option value="8">{t("catalog.form.promoTypeVoucher")}</option>
+                    {!isXtiOnly && (
+                      <>
+                        <option value="5">
+                          {t("catalog.form.promoTypeFreqAltPrice")}
+                          {isMixed ? " (Solo XS)" : ""}
+                        </option>
+                        <option value="6">
+                          {t("catalog.form.promoTypeFreqDiscTotal")}
+                          {isMixed ? " (Solo XS)" : ""}
+                        </option>
+                        <option value="7">
+                          {t("catalog.form.promoTypeFreqDiscUnit")}
+                          {isMixed ? " (Solo XS)" : ""}
+                        </option>
+                        <option value="8">
+                          {t("catalog.form.promoTypeVoucher")}
+                          {isMixed ? " (Solo XS)" : ""}
+                        </option>
+                      </>
+                    )}
                     <option value="11">{t("catalog.form.promoTypeDiscTotal")}</option>
                   </select>
                 </label>
@@ -1417,19 +1696,22 @@ export function PluFormDialog({
                     className={`${INPUT_CLASS} font-mono tabular-nums`}
                   />
                 </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.price3")}
-                  </span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={form.price3}
-                    onChange={(ev) => setForm({ ...form, price3: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
+                {!isXtiOnly && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.price3")}
+                      <FamilyTag family="XS" show={isMixed} />
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={form.price3}
+                      onChange={(ev) => setForm({ ...form, price3: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                )}
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-muted-foreground">
                     {t("catalog.form.promoDiscountType")}
@@ -1594,93 +1876,99 @@ export function PluFormDialog({
                     className={`${INPUT_CLASS} font-mono tabular-nums`}
                   />
                 </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoVoucherAmount")}
-                  </span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={form.promoVoucherAmount}
-                    onChange={(ev) => setForm({ ...form, promoVoucherAmount: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
+                {!isXtiOnly && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoVoucherAmount")}
+                      <FamilyTag family="XS" show={isMixed} />
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={form.promoVoucherAmount}
+                      onChange={(ev) => setForm({ ...form, promoVoucherAmount: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                )}
               </div>
             </section>
 
-            <section className={CARD_CLASS}>
-              <div className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                {t("catalog.form.sectionPromoLimits")}
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoMessageId")}
-                  </span>
-                  <input
-                    type="number"
-                    list="plu-texts-list"
-                    min={0}
-                    max={99}
-                    value={form.promoMessageId}
-                    onChange={(ev) => setForm({ ...form, promoMessageId: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoPrintMessage")}
-                  </span>
-                  <select
-                    value={form.promoPrintMessage}
-                    onChange={(ev) => setForm({ ...form, promoPrintMessage: ev.target.value })}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="0">{t("catalog.form.promoPrintAlways")}</option>
-                    <option value="1">{t("catalog.form.promoPrintWhenSavings")}</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoItemQtyLimit")}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.promoItemQtyLimit}
-                    onChange={(ev) => setForm({ ...form, promoItemQtyLimit: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoWeightQtyLimit")}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={999999}
-                    value={form.promoWeightQtyLimit}
-                    onChange={(ev) => setForm({ ...form, promoWeightQtyLimit: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.promoTxLimit")}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.promoTxLimit}
-                    onChange={(ev) => setForm({ ...form, promoTxLimit: ev.target.value })}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
-              </div>
-            </section>
+            {!isXtiOnly && (
+              <section className={CARD_CLASS}>
+                <div className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  {t("catalog.form.sectionPromoLimits")}
+                  <FamilyTag family="XS" show={isMixed} />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoMessageId")}
+                    </span>
+                    <input
+                      type="number"
+                      list="plu-texts-list"
+                      min={0}
+                      max={99}
+                      value={form.promoMessageId}
+                      onChange={(ev) => setForm({ ...form, promoMessageId: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoPrintMessage")}
+                    </span>
+                    <select
+                      value={form.promoPrintMessage}
+                      onChange={(ev) => setForm({ ...form, promoPrintMessage: ev.target.value })}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="0">{t("catalog.form.promoPrintAlways")}</option>
+                      <option value="1">{t("catalog.form.promoPrintWhenSavings")}</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoItemQtyLimit")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={form.promoItemQtyLimit}
+                      onChange={(ev) => setForm({ ...form, promoItemQtyLimit: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoWeightQtyLimit")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999999}
+                      value={form.promoWeightQtyLimit}
+                      onChange={(ev) => setForm({ ...form, promoWeightQtyLimit: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.promoTxLimit")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={form.promoTxLimit}
+                      onChange={(ev) => setForm({ ...form, promoTxLimit: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -1699,12 +1987,28 @@ export function PluFormDialog({
                 <input
                   type="number"
                   min={0}
-                  max={9999}
+                  max={isXsOnly ? 9999 : 999999}
                   value={form.nominalWeight}
                   onChange={(ev) => setForm({ ...form, nominalWeight: ev.target.value })}
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                 />
               </label>
+              {!isXsOnly && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    ID peso nominal (NWID)
+                    <FamilyTag family="XTi" show={isMixed} />
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    value={form.nominalWeightId}
+                    onChange={(ev) => setForm({ ...form, nominalWeightId: ev.target.value })}
+                    className={`${INPUT_CLASS} font-mono tabular-nums`}
+                  />
+                </label>
+              )}
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-muted-foreground">
                   {t("catalog.form.nominalVolume")}
@@ -1718,44 +2022,75 @@ export function PluFormDialog({
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                 />
               </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("catalog.form.proportionalTare")}
-                </span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  max={99.99}
-                  value={form.proportionalTarePercent}
-                  onChange={(ev) => setForm({ ...form, proportionalTarePercent: ev.target.value })}
-                  className={`${INPUT_CLASS} font-mono tabular-nums`}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("catalog.form.containerTareType")}
-                </span>
-                <select
-                  value={form.containerTareType}
-                  onChange={(ev) => setForm({ ...form, containerTareType: ev.target.value })}
-                  className={INPUT_CLASS}
-                >
-                  <option value="0">{t("catalog.form.containerTareRef")}</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("catalog.form.tareGrams")}
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.tareGrams}
-                  onChange={(ev) => setForm({ ...form, tareGrams: ev.target.value })}
-                  className={`${INPUT_CLASS} font-mono tabular-nums`}
-                />
-              </label>
+              {!isXtiOnly && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.proportionalTare")}
+                      <FamilyTag family="XS" show={isMixed} />
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={99.99}
+                      value={form.proportionalTarePercent}
+                      onChange={(ev) =>
+                        setForm({ ...form, proportionalTarePercent: ev.target.value })
+                      }
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.containerTareType")}
+                      <FamilyTag family="XS" show={isMixed} />
+                    </span>
+                    <select
+                      value={form.containerTareType}
+                      onChange={(ev) => setForm({ ...form, containerTareType: ev.target.value })}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="0">{t("catalog.form.containerTareRef")}</option>
+                    </select>
+                  </label>
+                </>
+              )}
+              {!isXsOnly && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.tareGrams")}
+                      <FamilyTag family="XTi" show={isMixed} />
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={300000}
+                      value={form.tareGrams}
+                      onChange={(ev) => setForm({ ...form, tareGrams: ev.target.value })}
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Tara forzada (FT)
+                      <FamilyTag family="XTi" show={isMixed} />
+                    </span>
+                    <select
+                      value={form.forcedTare}
+                      onChange={(ev) => setForm({ ...form, forcedTare: ev.target.value })}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="0">0 — Desactivada</option>
+                      <option value="1">1 — Opción 1</option>
+                      <option value="2">2 — Opción 2</option>
+                      <option value="3">3 — Opción 3 (XTi 5.3)</option>
+                      <option value="4">4 — Opción 4 (XTi 5.3)</option>
+                    </select>
+                  </label>
+                </>
+              )}
             </div>
           </section>
         )}
@@ -1777,7 +2112,7 @@ export function PluFormDialog({
                     type="number"
                     list="plu-texts-list"
                     min={0}
-                    max={99}
+                    max={isXsOnly ? 99 : 999999}
                     value={form.messageId1}
                     onChange={(ev) => setForm({ ...form, messageId1: ev.target.value })}
                     className={`${INPUT_CLASS} font-mono tabular-nums`}
@@ -1791,12 +2126,53 @@ export function PluFormDialog({
                     type="number"
                     list="plu-texts-list"
                     min={0}
-                    max={99}
+                    max={isXsOnly ? 99 : 999999}
                     value={form.messageId2}
                     onChange={(ev) => setForm({ ...form, messageId2: ev.target.value })}
                     className={`${INPUT_CLASS} font-mono tabular-nums`}
                   />
                 </label>
+                {!isXsOnly &&
+                  form.extraMessageIds.map((val, idx) => (
+                    <div key={`strid-${idx + 3}`} className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Mensaje {idx + 3} (STRID{idx + 3})
+                          <FamilyTag family="XTi" show={isMixed} />
+                        </span>
+                        <input
+                          type="number"
+                          list="plu-texts-list"
+                          min={0}
+                          max={999999}
+                          value={val}
+                          onChange={(ev) => {
+                            const next = [...form.extraMessageIds];
+                            next[idx] = ev.target.value;
+                            setForm({ ...form, extraMessageIds: next });
+                          }}
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Categoría (STTID{idx + 3})
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={9999}
+                          value={form.messageCategoryIds[idx + 2] ?? "14"}
+                          onChange={(ev) => {
+                            const next = [...form.messageCategoryIds];
+                            next[idx + 2] = ev.target.value;
+                            setForm({ ...form, messageCategoryIds: next });
+                          }}
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
+                      </label>
+                    </div>
+                  ))}
               </div>
             </section>
 
@@ -1845,6 +2221,29 @@ export function PluFormDialog({
                     className={TEXTAREA_CLASS}
                   />
                 </label>
+                {!isXsOnly &&
+                  (
+                    [
+                      ["textArea7", 7],
+                      ["textArea8", 8],
+                      ["textArea9", 9],
+                      ["textArea10", 10],
+                      ["textArea11", 11],
+                      ["textArea12", 12],
+                    ] as const
+                  ).map(([fieldKey, num]) => (
+                    <label key={fieldKey} className="flex flex-col gap-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Área de texto {num} (GPTA{num})
+                        <FamilyTag family="XTi" show={isMixed} />
+                      </span>
+                      <textarea
+                        value={form[fieldKey]}
+                        onChange={(ev) => setForm({ ...form, [fieldKey]: ev.target.value })}
+                        className={TEXTAREA_CLASS}
+                      />
+                    </label>
+                  ))}
               </div>
             </section>
           </div>
@@ -1853,45 +2252,52 @@ export function PluFormDialog({
         {/* TAB 5: NUTRICIÓN */}
         {activeTab === "nutrition" && (
           <div className="space-y-4">
-            <section className={CARD_CLASS}>
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                <Apple className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t("catalog.form.sectionNutritionFormat")}</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.nutriFormatType")}
+            {!isXtiOnly && (
+              <section className={CARD_CLASS}>
+                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  <Apple className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {t("catalog.form.sectionNutritionFormat")}
+                    <FamilyTag family="XS" show={isMixed} />
                   </span>
-                  <select
-                    value={form.labelFormatTypeControl}
-                    onChange={(ev) => setForm({ ...form, labelFormatTypeControl: ev.target.value })}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="0">{t("catalog.form.nutriFormatNormal")}</option>
-                    <option value="1">{t("catalog.form.nutriFormat0Short")}</option>
-                    <option value="2">{t("catalog.form.nutriFormat0Long")}</option>
-                    <option value="3">{t("catalog.form.nutriFormat90Short")}</option>
-                    <option value="4">{t("catalog.form.nutriFormat90Long")}</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t("catalog.form.nutriFormatId")}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={103}
-                    value={form.nutritionalLabelFormatId}
-                    onChange={(ev) =>
-                      setForm({ ...form, nutritionalLabelFormatId: ev.target.value })
-                    }
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </label>
-              </div>
-            </section>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.nutriFormatType")}
+                    </span>
+                    <select
+                      value={form.labelFormatTypeControl}
+                      onChange={(ev) =>
+                        setForm({ ...form, labelFormatTypeControl: ev.target.value })
+                      }
+                      className={INPUT_CLASS}
+                    >
+                      <option value="0">{t("catalog.form.nutriFormatNormal")}</option>
+                      <option value="1">{t("catalog.form.nutriFormat0Short")}</option>
+                      <option value="2">{t("catalog.form.nutriFormat0Long")}</option>
+                      <option value="3">{t("catalog.form.nutriFormat90Short")}</option>
+                      <option value="4">{t("catalog.form.nutriFormat90Long")}</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("catalog.form.nutriFormatId")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={103}
+                      value={form.nutritionalLabelFormatId}
+                      onChange={(ev) =>
+                        setForm({ ...form, nutritionalLabelFormatId: ev.target.value })
+                      }
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </label>
+                </div>
+              </section>
+            )}
 
             <section className={CARD_CLASS}>
               <div className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">

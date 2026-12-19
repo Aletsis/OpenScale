@@ -2619,6 +2619,7 @@ export function App() {
         editingPlu={editingPlu}
         existingPlus={allPlus}
         storeId={DEFAULT_STORE_ID}
+        fleetSummary={fleetModeQuery.data ?? null}
         isSaving={isSavingPlu}
         onClose={() => {
           setShowForm(false);
