@@ -6,13 +6,12 @@
 
 ## 1. Resumen
 
-- **Importar departamentos XTi está casi hecho.** El driver y el motor de importación ya lo soportan. Lo bloquea
-  la interfaz, que marca la categoría como "solo XS".
-- **No basta con quitar ese bloqueo.** El mismo número de departamento puede significar cosas distintas en cada
-  familia, y los rangos no coinciden (XS `0–99`, XTi `1–999999`).
-- **Propuesta:** un solo catálogo de departamentos y una tabla de equivalencias por familia (número en OpenScale ↔
-  número en la báscula). Sustituye a la política actual para el departamento 0, que solo se aplica en la
-  sincronización y vive en el navegador.
+- **El usuario decide.** Cuando un departamento no cabe en una familia de básculas o choca con otro, OpenScale
+  pregunta: moverlo, sobrescribir o dejarlo fuera. Nunca cambia un número por su cuenta.
+- **Mover es real.** El departamento y sus productos cambian de número en el catálogo y en todas las básculas. No hay
+  equivalencias ocultas: `5:100` es `5:100` en todas partes.
+- **Rangos:** XS acepta `0–99` y XTi `1–999999`. Un departamento que deba llegar a ambas familias usa `1–99`.
+- **La importación de departamentos XTi ya funciona** (fase 1). Falta el asistente que resuelve los choques.
 
 ## 2. Qué hace MXBusiness
 
@@ -27,14 +26,13 @@
 | Proyecto XTi hacia una báscula que no es XTi | Se rechaza por tipo distinto | `JobProjectConvertAsCommsJob` |
 | "Send only assigned department" | Preferencia opcional: envía solo los PLU cuyo `DID` es el de la báscula | `JobBuilder::FilterProducts` |
 
-**Qué adoptamos:** 999999 como sugerencia (no como valor automático) para el departamento 0, el nombre por defecto, la validación por rango
-antes de enviar y el filtro opcional por departamento asignado.
+**Qué adoptamos:** el nombre por defecto y la validación por rango antes de enviar.
 
 **Qué no:** un proyecto está ligado a un solo tipo de báscula y los registros fuera de rango se omiten. OpenScale
 necesita un catálogo común y avisar de cada omisión.
 
 **Consecuencia práctica:** una XTi cargada desde un proyecto XS convertido puede tener en 999999 lo que en las XS es
-el departamento 0. Al importar hay que sugerir esa equivalencia, no crear un departamento nuevo.
+el departamento 0. Al importar hay que señalarlo como posible coincidencia, no crear otro sin preguntar.
 
 ## 3. Estado actual y problemas
 
@@ -60,147 +58,167 @@ el departamento 0. Al importar hay que sugerir esa equivalencia, no crear un dep
 | P9 | La auditoría muestra cada PLU remapeado como faltante y sobrante a la vez | `compare_plu_catalogs` |
 | P10 | Al reimportar desde XTi, un PLU remapeado aparece como producto nuevo duplicado | `preview_import_from_scale` |
 
-P7 a P10 comparten causa: la traducción del número se hace en un solo flujo en vez de en la frontera con la báscula.
+P7 a P10 comparten causa: el producto tiene un número en el catálogo y otro en la XTi. Si mover cambia el número en
+ambos lados, desaparecen al retirar `ZeroDeptPolicy`.
 
-## 4. Diseño propuesto
+## 4. Diseño
 
-### Tabla de equivalencias (migración `0014`)
+### Flujo al agregar una báscula
 
-```sql
-CREATE TABLE department_scale_ids (
-    department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
-    store_id      TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
-    family        TEXT NOT NULL,
-    scale_did     INTEGER,          -- NULL = no enviar a esta familia
-    updated_at    TEXT NOT NULL,
-    PRIMARY KEY (department_id, family),
-    UNIQUE (store_id, family, scale_did)
-);
-```
+Ejemplo: solo hay XS, el catálogo usa el departamento 0 y se agrega una XTi.
 
-`departments.did` y `PluKey.did` siguen siendo el número de OpenScale. No cambian las claves de PLU, precios por
-sucursal ni surtidos.
+1. **Revisar.** Se leen los departamentos y productos de la báscula nueva y se comparan con el catálogo. No se escribe
+   nada.
+2. **Preguntar** por cada departamento afectado: "0 Productos (340 artículos) no cabe en XTi. ¿Moverlo a otro número?"
+   - **No:** la báscula se agrega. Se advierte que ese departamento y sus artículos no llegarán a las XTi, y se
+     recuerda la respuesta.
+   - **Sí:** se elige un número. Se comprueba contra el catálogo y la báscula nueva.
+3. **Si el número choca:** elegir otro, sobrescribir en OpenScale o sobrescribir en la báscula.
+4. **Si sobrescribe,** se pregunta cada vez:
+   - **Unir:** se conservan los productos del destino y solo se reemplazan los que tengan el mismo PLU.
+   - **Reemplazar:** se eliminan todos los productos del destino.
+5. **Confirmar.** Resumen con productos que se mueven, se reemplazan y se eliminan, y básculas afectadas.
+6. **Aplicar.** Respaldo, cambio en el catálogo y envío a las básculas.
+
+Cerrar el asistente antes de confirmar no cambia nada: la báscula queda agregada con el aviso de pendiente y **no
+recibe sincronizaciones** hasta resolverlo.
+
+### Cuándo se abre el asistente
+
+| Caso | Qué se pregunta |
+|---|---|
+| Solo XS y se agrega una XTi | Departamento 0 |
+| Solo XTi y se agrega una XS | Departamentos mayores que 99, uno por uno; XS solo tiene 100 números |
+| La báscula agregada usa un número con otro nombre (5 LÁCTEOS / 5 CARNES), de cualquier familia | Es el mismo, mover uno de los dos o sobrescribir |
+| La báscula agregada tiene departamentos que no existen en OpenScale | Importarlos o ignorarlos; si no caben en la otra familia, también moverlos |
+| Ya hay XS y XTi al actualizar OpenScale | Lo mismo, la primera vez que se abre. Si se usaba "remapear el 0 a N", se propone N |
+| Se crea o importa (Excel, báscula) algo fuera del rango de una familia presente | Usar otro número o dejarlo fuera de esa familia |
+| Se edita una báscula y cambia su familia o dirección | Se repite la revisión |
 
 ### Reglas
-1. Con equivalencia guardada, se usa esa.
-2. Sin ella, se usa el mismo número si está en el rango de la familia y nadie más lo ocupa.
-3. En otro caso el departamento queda **sin asignar** para esa familia: sus PLU no se envían y se avisa una vez por
-   departamento, antes de empezar.
-4. El departamento 0 no tiene número automático en XTi: el usuario lo elige. La interfaz muestra 999999 como
-   sugerencia y, hasta que se elija, aplica la regla 3.
-5. Dos departamentos no pueden compartir número en una familia. Así la traducción siempre se puede invertir y
-   `0:100` nunca pisa a `1:100`.
+1. **Los avisos de rango son por familia; los choques de contenido, por báscula.** Una segunda XTi no vuelve a
+   preguntar por el 0, pero sí se revisa lo que trae.
+2. **Exclusión recordada.** La báscula muestra un aviso fijo con la cantidad de productos excluidos y un botón para
+   moverlos. Los productos nuevos de ese departamento se suman al aviso.
+3. **Excluir no borra** lo que la báscula ya tenga en ese departamento.
+4. **Choque de productos.** Al unir se muestran ambos productos con nombre y precio. Se puede conservar el del destino,
+   reemplazarlo o dar otro PLU al que llega. OpenScale nunca cambia el PLU por su cuenta.
+5. **Sobrescribir en la báscula** exige un respaldo de esa báscula antes. Si el respaldo falla, no se sobrescribe.
+6. **El movimiento es para toda la tienda**, porque el catálogo lo comparten todas las sucursales. El resumen lo dice.
 
-| OpenScale | XS | XTi |
+### Qué se mueve con el departamento
+
+| Dato | Tratamiento |
+|---|---|
+| Departamento, productos, precios y surtido por sucursal | Cambian en una sola transacción |
+| Asignación de básculas a departamentos | Se conserva; al unir, pasa al departamento de destino |
+| Teclados guardados | Se actualizan sus referencias y se avisa que hay que reenviarlos |
+| Número de departamento predeterminado de cada báscula | Se actualiza con el envío |
+| Respaldos de báscula anteriores | No se modifican. Al restaurar uno se advierte que usa los números anteriores |
+| Ventas y auditoría anteriores | No se modifican; conservan el número de su momento |
+
+### Envío a las básculas
+- En cada báscula: escribir el departamento, escribir `5:100`, verificar y **después** borrar `0:100`. Si se corta a la
+  mitad, sobra un producto, pero nunca falta.
+- Si el destino se reutiliza en el mismo plan (0 → 5 y 5 → 8), se libera primero el destino: 5 → 8 y luego 0 → 5.
+- Una báscula apagada queda con "movimiento pendiente" y se completa al reconectar. Mientras tanto sigue vendiendo con
+  el número y **el precio** anteriores: los cambios de precio esperan a que termine el movimiento. El aviso debe decirlo.
+- No se puede iniciar otro movimiento sobre los mismos departamentos mientras haya uno pendiente.
+
+### Datos nuevos (migración `0014`)
+
+| Tabla | Contenido | Para qué |
 |---|---|---|
-| 0 Productos | 0 | sin asignar hasta que el usuario elija |
-| 1 General | 1 | 1 |
-| 12 Carnes (en XTi era el 1500) | 12 | 1500 |
-| 2000 Solo XTi | sin asignar | 2000 |
-
-### Dónde se traduce
-En la frontera: una capa en `openscale-app` sobre `ScaleHandle`, con `to_scale` y `from_scale`. Todo lo que está por
-encima (sincronización, reintentos, precios, auditoría, importación, ventas) trabaja solo con números de OpenScale.
-Los drivers no cambian.
-
-**Excepción:** los respaldos de báscula guardan y restauran los números originales, sin traducir. Si no, cambiar una
-equivalencia entre respaldo y restauración movería productos de departamento.
+| `department_family_exclusions` | tienda, familia, número | Recordar el "no" |
+| `department_moves` | origen, destino, modo, fecha, respaldo | Historial y bloqueo |
+| `plu_moves` | movimiento, clave anterior, clave nueva | Reconocer `0:100` si reaparece en un Excel o en una báscula y proponer `5:100` |
+| `scale_move_tasks` | movimiento, báscula, clave, acción, estado | Completar básculas apagadas |
 
 ## 5. Fases
 
-Todas las fases van en la rama `feat/xti-department-coexistence`, con commits propios por fase. La 1 es
-independiente; de la 2 a la 5 van en orden.
+Rama `feat/xti-department-coexistence`, con commits propios por fase. Van en orden, salvo la 0, que puede hacerse en
+cualquier momento antes de la 4.
 
-### Fase 0 — Comprobar en báscula real (solo lectura, más una escritura controlada)
+### Fase 0 — Comprobar en báscula real
 - [ ] Guardar la respuesta de `DEPT:READ` de una XTi: campos, `DESC` vacíos y si existe el 999999.
-- [ ] Listar los departamentos de una XS y una XTi de la misma tienda y comparar qué significa cada número.
 - [ ] Con un departamento de prueba, comprobar si `DEPT:WRITE` sin `MEID` **borra el icono** que tenía.
+- [ ] Comprobar si se puede borrar un departamento en XTi (`DEPT:DELETEONE`) y en XS. El driver aún no lo permite; si
+      XS no lo admite, el nombre anterior quedará en la báscula y habrá que decirlo.
+- [ ] Medir cuánto tarda mover unos 500 productos en cada familia.
 
-**Listo cuando:** hay una respuesta real como dato de prueba y sabemos qué pasa con el icono.
-
-### Fase 1 — Habilitar la importación de departamentos XTi
-- [x] Sustituir `xsOnly` por las familias admitidas en cada categoría y habilitar departamentos (P1). Las demás
-      categorías se quedan como están.
-- [x] Omitir los registros inválidos en lugar de cancelar (P2). La cantidad omitida queda en el registro de la
-      aplicación, no en la interfaz.
-- [x] Usar "Departamento {DID}" si `DESC` viene vacío. Si ya existe uno local, se conserva su nombre sin conflicto.
-- [x] Avisar en los conflictos de que elegir "báscula" renombra el departamento para todas, y mantener "local" como
-      opción inicial.
-- [x] Si se importan PLU nuevos de un departamento que no existe, ofrecer crearlo.
-- [x] Pruebas del driver, del motor y de la lógica del diálogo (`packages/client/src/scale-import.ts`).
+### Fase 1 — Importar departamentos desde XTi
+- [x] Habilitar la categoría, omitir registros inválidos, nombrar los vacíos y avisar al renombrar.
+- [x] Ofrecer crear los departamentos que usan los PLU importados y no existen.
+- [x] Pruebas del driver, del motor y de la lógica del diálogo.
 - [ ] Probar con una XTi real.
 
-**Listo cuando:** se importan departamentos desde una XTi y un registro malo no detiene el resto.
-**Límite:** todavía no resuelve números con distinto significado (P3); eso llega en la fase 4.
+**Límite:** el mismo número con distinto nombre solo se avisa; se resuelve en la fase 4.
 
-### Fase 2 — Equivalencias en dominio y almacenamiento
-- [ ] Migración `0014`, repositorio y operaciones en `UnitOfWork`.
-- [ ] Tipo `DepartmentMap` con las cinco reglas, usando `did_range` como única fuente de rangos.
-- [ ] Servicio, comandos Tauri y tipos de cliente para leer y guardar, con auditoría.
-- [ ] Incluir la tabla en el respaldo de base de datos.
-- [ ] Pruebas: ida y vuelta, colisiones, límites 0/99/100/999999 y departamento sin asignar.
+### Fase 2 — Base común con el PR 18
+- [ ] Fusionar el [PR 18](https://github.com/Aletsis/OpenScale/pull/18) en `main` y traer `main` a esta rama. Hoy el
+      único conflicto está en `import_engine.rs`.
+- [ ] Conservar del PR la importación que no borra datos, el formulario adaptable, el Excel y el respaldo previo.
+- [ ] Corregir en su renumeración, con una prueba para cada punto:
+  - Renombra los checksums de cada báscula, así que se pierde el rastro de `0:100` y **nunca se borra de las básculas**.
+  - Aplica los cambios uno por uno y choca con cadenas como 0 → 5 y 5 → 8.
+  - Actualiza precios, surtido y checksums sin filtrar por tienda.
+  - No mueve el departamento, solo los productos.
 
-### Fase 3 — Traducir en la frontera
-- [ ] Capa de traducción para PLU, borrados, precios, departamentos y totales de venta (P5, P7–P9).
-- [ ] Respaldos por la vía sin traducir.
-- [ ] Calcular hash, checksums y cola de pendientes siempre con números de OpenScale.
-- [ ] Al migrar, invalidar los checksums de las XTi para forzar un reenvío, sin borrar las filas: hacen falta para
-      eliminar después los PLU que quedaron con el número anterior. Descartar los pendientes con claves remapeadas.
-- [ ] Cambiar una equivalencia invalida los checksums de esa familia y ofrece borrar los PLU del número anterior.
-- [ ] Traducir también las referencias a departamento en teclados y en el `DID` predeterminado de la báscula.
-- [ ] Retirar `ZeroDeptPolicy`. La primera vez, proponer como equivalencia la opción guardada en `localStorage`.
-- [ ] Prueba de extremo a extremo con una XS y una XTi simuladas: sincronizar, desconectar, reintentar, cambiar
-      precio, auditar y reimportar, sin diferencias falsas ni duplicados.
+### Fase 3 — Motor de movimientos
+- [ ] Migración `0014` y repositorios, incluidos en el respaldo de base de datos.
+- [ ] `plan_department_move`: calcula choques, conteos y básculas afectadas, sin escribir.
+- [ ] `apply_department_move`: respaldo y una sola transacción. Rechaza el plan si el catálogo cambió desde la revisión.
+- [ ] Pruebas: mover, unir, reemplazar, cadenas, límites 0/99/100/999999, varias sucursales y fallo a mitad.
 
-**Listo cuando:** P5 y P7–P9 tienen una prueba que falla antes del cambio y pasa después.
+**Listo cuando:** un fallo en cualquier punto deja el catálogo igual que antes.
 
-### Fase 4 — Asistente de importación con resolución de departamentos
-Primero se resuelven los departamentos y después se comparan los PLU ya traducidos (P3, P4, P10).
+### Fase 4 — Envío a las básculas
+- [ ] Tareas por báscula con reintento al reconectar, en el orden escribir, verificar y borrar.
+- [ ] Cambios de precio y sincronizaciones respetan los movimientos pendientes.
+- [ ] Retirar `ZeroDeptPolicy` (P6–P10). La cola antigua con claves remapeadas se descarta y se recalcula.
+- [ ] Sincronización, precios y auditoría respetan las exclusiones: un producto excluido no es un error ni un faltante.
+- [ ] Prueba con una XS y una XTi simuladas: mover, desconectar a la mitad, reconectar, cambiar precio y auditar.
 
-| Situación | Sugerencia |
-|---|---|
-| Ya hay equivalencia | Usarla |
-| Mismo número y mismo nombre | Es el mismo |
-| Mismo nombre, otro número | Vincular al existente |
-| 999999 en XTi y existe el 0 sin equivalencia | Vincular al 0 |
-| Mismo número, otro nombre | **Preguntar:** mismo departamento, vincular a otro o crear con otro número |
-| No existe | Crear, con un número libre de 0–99 si debe ir también a XS |
+**Listo cuando:** ambas básculas terminan con `5:100`, sin `0:100`, aunque una se desconecte a mitad.
 
-- [ ] Separar la vista previa en dos pasos; el segundo recibe las equivalencias elegidas.
-- [ ] Guardar departamentos, equivalencias y PLU en una sola transacción.
-- [ ] Retirar o redirigir `import_from_scale`, que guarda los PLU sin pasar por la vista previa.
+### Fase 5 — Asistente
+- [ ] Sustituir `CatalogMigrationDialog` por el flujo de la sección 4, por departamento y no por producto.
+- [ ] Abrirlo en todos los casos de la tabla, antes del diálogo de importación.
+- [ ] Aviso fijo en la báscula para exclusiones, revisión incompleta y movimientos pendientes.
+- [ ] Textos en español e inglés.
+- [ ] Pruebas de extremo a extremo de "no", "sí sin choque", "unir", "reemplazar" y "sobrescribir en la báscula".
 
-**Listo cuando:** importar XS 1 "GENERAL" y XTi 1 "CARNES" da dos departamentos y ningún PLU mezclado.
+**Listo cuando:** agregar una XTi con 1 "CARNES" a una tienda con 1 "GENERAL" no mezcla productos sin confirmación.
 
-### Fase 5 — Administración y avisos
-- [ ] Columnas "Número en XS" y "Número en XTi" en Tablas maestras, editables y con validación.
-- [ ] Cambiar el bloque "Departamento 0" de la sincronización por un aviso de departamentos sin asignar, con enlace
-      para corregirlos.
-- [ ] Mostrar los fallos al enviar tablas maestras: hoy solo van al registro y el resultado cuenta únicamente éxitos.
-- [ ] Textos en español e inglés y actualización de la documentación.
-
-### Fase 6 — Opcional
+### Fase 6 — Después de la primera entrega
+- [ ] Mover o unir departamentos desde Tablas maestras, sin agregar una báscula.
+- [ ] Conservar `MEID`. **Si la fase 0 muestra que se borra el icono, pasa a la fase 4.**
 - [ ] "Enviar solo el departamento asignado" por báscula, como MXBusiness.
-- [ ] Conservar `MEID`. **Si la fase 0 muestra que se borra el icono, pasa a la fase 1.**
 
 ## 6. Riesgos
 
 | Riesgo | Medida |
 |---|---|
-| El primer envío tras la fase 3 reenvía todo el catálogo a las XTi | Avisar en las notas de versión; hacerlo fuera de horario |
-| PLU huérfanos en XTi con el número anterior | Mostrarlos en la auditoría y borrarlos solo con confirmación |
-| Dos XTi de la misma tienda usan el mismo número para cosas distintas | El asistente lo detecta; la segunda adopta los números de la tienda en la siguiente sincronización |
-| Códigos de barras o reportes externos que incluyen el número de departamento | Revisarlo en la fase 0 antes de cambiar números |
+| El código de barras de la etiqueta o el punto de venta usan el número de departamento | Advertirlo en el resumen y señalar los formatos de código que lo incluyan |
+| El personal teclea el departamento o usa listas impresas | Permitir exportar la lista de claves anteriores y nuevas |
+| Básculas con números distintos mientras una está apagada | Aviso fijo y tareas pendientes |
+| Mover muchos productos en horario de venta | Mostrar la duración medida en la fase 0 y recomendar hacerlo fuera de horario |
+| Un sistema externo sigue enviando `0:100` | `plu_moves` lo reconoce y propone la clave nueva |
 
 ## 7. Decisiones
 
-1. **Destino del departamento 0 en XTi:** lo elige el usuario. OpenScale no asigna ninguno por su cuenta.
-2. **Alcance de las equivalencias:** por familia en cada tienda.
-3. **Pendiente — relación con el [PR 18](https://github.com/Aletsis/OpenScale/pull/18).** Ese PR resuelve la
-   convivencia reasignando las claves del catálogo a números válidos en ambas familias (1–99) y conserva
-   `ZeroDeptPolicy`. Este plan conserva las claves y traduce al enviar. Hay que elegir un enfoque antes de la fase 2,
-   porque ambos cambian sincronización, auditoría e importación.
-4. **Pendiente — enviar solo el departamento asignado.** Recomendado: dejarlo fuera de la primera entrega.
+1. **El usuario decide** si se mueve un departamento y a qué número.
+2. **Sin equivalencias por familia.** Sustituye al diseño anterior: el número es el mismo en todas partes.
+3. **Al sobrescribir** se pregunta cada vez si unir o reemplazar.
+4. **Las demás básculas** se actualizan al confirmar; las apagadas quedan pendientes.
+5. **Si responde que no,** se recuerda y queda un aviso fijo.
+6. **PR 18:** se fusiona primero y su asistente se rehace aquí.
+
+### Supuestos por confirmar
+- Una báscula agregada sin terminar la revisión no recibe sincronizaciones.
+- Excluir un departamento no borra lo que la báscula ya tenga en él.
+- El movimiento afecta a todas las sucursales de la tienda.
+- Deshacer se hace con el respaldo previo o moviendo de nuevo; no hay botón de deshacer en la primera entrega.
 
 ## 8. Fuera de alcance
 
