@@ -1,10 +1,8 @@
 //! Department moves carried out on a simulated XS and a simulated XTi.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{add_scale, app_with, key, product};
+use crate::common::{add_scale, app_with, key, product};
 use openscale_app::health_monitor::check_scale_health;
 use openscale_app::{
     AppError, CatalogMigrationApplyRequest, DepartmentMove, DepartmentMoveApplyRequest,

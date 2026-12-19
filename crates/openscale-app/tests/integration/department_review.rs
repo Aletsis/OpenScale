@@ -1,10 +1,8 @@
 //! What the user is asked when a scale does not fit the catalog, and what each answer does.
 
-mod common;
-
 use std::path::PathBuf;
 
-use common::{add_new_scale, add_scale, app_with, key};
+use crate::common::{self, add_new_scale, add_scale, app_with, key};
 use openscale_app::{
     DepartmentMove, ImportSelection, OccupiedAction, OpenScaleApp, ReviewDecisions,
     ReviewIssueKind, ScaleDepartmentMove, ScaleReviewApplyRequest, ScaleReviewResult, SyncMode,
