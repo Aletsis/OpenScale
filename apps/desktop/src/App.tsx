@@ -1,9 +1,11 @@
 import {
   type Branch,
+  type CatalogFleetMode,
   DEFAULT_STORE_ID,
   type DepartmentTemplateScope,
   type DiscoveredScale,
   type DiscoveredScaleMatch,
+  type MigrationDirection,
   type Plu,
   type PluKey,
   ReleaseCheckError,
@@ -85,6 +87,7 @@ import { BackupsView } from "./components/BackupsView.js";
 import { BarcodeEditorView } from "./components/BarcodeEditorView.js";
 import { BranchesDialog } from "./components/BranchesDialog.js";
 import { BulkPriceAdjustDialog } from "./components/BulkPriceAdjustDialog.js";
+import { CatalogMigrationDialog } from "./components/CatalogMigrationDialog.js";
 import { DeltaSyncDialog } from "./components/DeltaSyncDialog.js";
 import { InitialFleetModeDialog } from "./components/InitialFleetModeDialog.js";
 import { KeyboardDesignerView } from "./components/KeyboardDesignerView.js";
@@ -180,6 +183,9 @@ export function App() {
   const [isSavingInlinePrice, setIsSavingInlinePrice] = useState(false);
 
   const [isSavingInitialFleetMode, setIsSavingInitialFleetMode] = useState(false);
+  const [showMigrationDialog, setShowMigrationDialog] = useState(false);
+  const [migrationDirection, setMigrationDirection] = useState<MigrationDirection>("mixed_audit");
+  const prevFleetModeRef = useRef<CatalogFleetMode | null>(null);
 
   const branchesQuery = useQuery({
     queryKey: ["branches"],
@@ -224,6 +230,19 @@ export function App() {
     queryKey: ["plus"],
     queryFn: () => transport.listPlus(),
   });
+
+  useEffect(() => {
+    const currentMode = fleetModeQuery.data?.mode ?? null;
+    if (!currentMode) {
+      return;
+    }
+    const prev = prevFleetModeRef.current;
+    prevFleetModeRef.current = currentMode;
+    if (prev && prev !== "mixed" && currentMode === "mixed" && (plusQuery.data?.length ?? 0) > 0) {
+      setMigrationDirection(prev === "xs_only" ? "xs_to_mixed" : "xti_to_mixed");
+      setShowMigrationDialog(true);
+    }
+  }, [fleetModeQuery.data?.mode, plusQuery.data?.length]);
 
   const pendingSyncQuery = useQuery({
     queryKey: ["pending_sync_items"],
@@ -2333,6 +2352,17 @@ export function App() {
                   <Button
                     size="sm"
                     variant="outline"
+                    onClick={() => {
+                      setMigrationDirection("mixed_audit");
+                      setShowMigrationDialog(true);
+                    }}
+                    disabled={allPlus.length === 0}
+                  >
+                    Asistente XS/XTi
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
                     onClick={handleExportCsv}
                     disabled={filteredPlus.length === 0}
                   >
@@ -2618,6 +2648,18 @@ export function App() {
         onStatus={(message) => toast({ variant: "info", message })}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ["scale_config_profiles"] });
+        }}
+      />
+
+      <CatalogMigrationDialog
+        open={showMigrationDialog}
+        initialDirection={migrationDirection}
+        onClose={() => setShowMigrationDialog(false)}
+        onCompleted={() => {
+          void queryClient.invalidateQueries({ queryKey: ["plus"] });
+          void queryClient.invalidateQueries({ queryKey: ["tares"] });
+          void queryClient.invalidateQueries({ queryKey: ["branches"] });
+          void queryClient.invalidateQueries({ queryKey: ["keyboard_designs"] });
         }}
       />
 

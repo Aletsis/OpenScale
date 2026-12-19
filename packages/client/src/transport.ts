@@ -14,6 +14,8 @@ import type {
   BranchOperator,
   BranchPluPrice,
   CatalogFleetMode,
+  CatalogMigrationApplyRequest,
+  CatalogMigrationApplyResult,
   DatabaseBackupSelection,
   DatabaseRestoreResult,
   DeltaSyncPreview,
@@ -32,6 +34,8 @@ import type {
   LcdFrameDto,
   LogInfoDto,
   LogReadResultDto,
+  MigrationDiagnosticReport,
+  MigrationDirection,
   OperatorImportResult,
   OperatorSyncReport,
   Plu,
@@ -87,6 +91,10 @@ export interface OpenScaleTransport {
   deleteScaleConfigProfile?(scope: string, targetId: string, family: string): Promise<boolean>;
   getFleetModeSummary?(): Promise<FleetModeSummary>;
   setInitialFleetMode?(mode: CatalogFleetMode): Promise<FleetModeSummary>;
+  diagnoseCatalogMigration?(direction: MigrationDirection): Promise<MigrationDiagnosticReport>;
+  applyCatalogMigration?(
+    request: CatalogMigrationApplyRequest,
+  ): Promise<CatalogMigrationApplyResult>;
   getAppSetting?(key: string): Promise<string | null>;
   setAppSetting?(key: string, valueJson: string): Promise<void>;
   upsertBranch?(branch: Branch): Promise<Branch>;
