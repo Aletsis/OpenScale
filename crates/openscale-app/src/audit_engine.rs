@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::import_engine::FieldDiff;
 use crate::scale_manager::{ScaleHandle, ScaleManager};
-use crate::sync_engine::{SyncEngine, is_transient_network_error};
+use crate::sync_engine::{SyncEngine, ZeroDeptPolicy, is_transient_network_error};
 
 /// Compact summary of a PLU that is either missing from or unexpectedly present on a scale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +59,19 @@ pub async fn audit_scale_plus(
     store_id: Uuid,
     scale_id: Uuid,
 ) -> Result<ScalePluAuditReport, AppError> {
+    audit_scale_plus_with_policy(db, scales, sync, store_id, scale_id, ZeroDeptPolicy::Skip).await
+}
+
+/// Same as [`audit_scale_plus`], applying `zero_dept_policy` to expected `DID=0` PLUs on XTi
+/// scales so remapped or intentionally skipped PLUs do not appear as false missing/extra items.
+pub async fn audit_scale_plus_with_policy(
+    db: &Database,
+    scales: &ScaleManager,
+    sync: &SyncEngine,
+    store_id: Uuid,
+    scale_id: Uuid,
+    zero_dept_policy: ZeroDeptPolicy,
+) -> Result<ScalePluAuditReport, AppError> {
     let scale_repo = ScaleRepository::new(db.pool().clone());
     let scale = scale_repo
         .get_by_id(store_id, scale_id)
@@ -77,7 +90,9 @@ pub async fn audit_scale_plus(
         Err(err) => return Err(err),
     };
 
-    let expected_plus = sync.effective_catalog_for_scale(store_id, scale_id).await?;
+    let raw_expected = sync.effective_catalog_for_scale(store_id, scale_id).await?;
+    let expected_plus =
+        apply_zero_dept_policy_for_audit(raw_expected, scale.family, zero_dept_policy)?;
 
     Ok(compare_plu_catalogs(
         scale_id,
@@ -85,6 +100,30 @@ pub async fn audit_scale_plus(
         &expected_plus,
         &remote_plus,
     ))
+}
+
+/// Applies `ZeroDeptPolicy` to the expected catalog when auditing an XTi scale.
+pub fn apply_zero_dept_policy_for_audit(
+    expected_plus: Vec<Plu>,
+    family: ScaleFamily,
+    policy: ZeroDeptPolicy,
+) -> Result<Vec<Plu>, AppError> {
+    if family != ScaleFamily::AveryBerkelXti {
+        return Ok(expected_plus);
+    }
+    let mut out = Vec::with_capacity(expected_plus.len());
+    for mut plu in expected_plus {
+        if plu.key.did == 0 {
+            match policy {
+                ZeroDeptPolicy::Skip => continue,
+                ZeroDeptPolicy::Remap { target_did } => {
+                    plu.key = PluKey::new(target_did.max(1), plu.key.plu)?;
+                }
+            }
+        }
+        out.push(plu);
+    }
+    Ok(out)
 }
 
 /// Pure comparison helper between the expected DB catalog and the actual PLUs read from a scale.

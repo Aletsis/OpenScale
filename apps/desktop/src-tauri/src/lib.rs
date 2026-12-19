@@ -383,6 +383,8 @@ pub fn run() {
             probe_scale,
             reassign_scale_ip,
             swap_scale_ips,
+            get_fleet_mode_summary,
+            set_initial_fleet_mode,
             get_app_setting,
             set_app_setting,
             get_scale_config_profile,
