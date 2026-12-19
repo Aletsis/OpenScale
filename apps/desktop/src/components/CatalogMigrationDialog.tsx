@@ -22,7 +22,6 @@ interface EditableKeyRemap {
   from: PluKey;
   description: string;
   reason: string;
-  toDid: string;
   toPlu: string;
   enabled: boolean;
 }
@@ -74,25 +73,17 @@ export function CatalogMigrationDialog({
         const remaps: EditableKeyRemap[] = [];
         const eans: EditableEanFix[] = [];
         for (const issue of rep.issues) {
-          if (
-            issue.plu_key &&
-            (issue.category === "did_zero" ||
-              issue.category === "did_gt_99" ||
-              issue.category === "plu_14_digits")
-          ) {
+          if (issue.plu_key && issue.category === "plu_14_digits") {
             const k = `${issue.plu_key.did}:${issue.plu_key.plu}`;
             if (!seenKeys.has(k)) {
               seenKeys.add(k);
-              const suggested = issue.suggested_target_key ?? {
-                did: Math.min(99, Math.max(1, issue.plu_key.did || 1)),
-                plu: Math.min(9_999_999_999_999, issue.plu_key.plu),
-              };
+              const suggested =
+                issue.suggested_target_key?.plu ?? Math.min(9_999_999_999_999, issue.plu_key.plu);
               remaps.push({
                 from: issue.plu_key,
                 description: issue.description,
                 reason: issue.current_value,
-                toDid: String(suggested.did),
-                toPlu: String(suggested.plu),
+                toPlu: String(suggested),
                 enabled: true,
               });
             }
@@ -141,7 +132,7 @@ export function CatalogMigrationDialog({
           .map((r) => ({
             from: r.from,
             to: {
-              did: Number.parseInt(r.toDid, 10) || 1,
+              did: r.from.did,
               plu: Number.parseInt(r.toPlu, 10) || 1,
             },
           })),
@@ -274,6 +265,13 @@ export function CatalogMigrationDialog({
               </div>
             </div>
 
+            {report.issues.some((i) => i.category === "did_zero" || i.category === "did_gt_99") && (
+              <p className="rounded-md border border-border bg-muted/30 p-3 text-xs">
+                Los departamentos que no caben en una familia se mueven completos desde el aviso de
+                cada báscula, en la pestaña Básculas.
+              </p>
+            )}
+
             {report.issues.length === 0 ? (
               <div className="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs text-emerald-800 dark:text-emerald-200">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -366,7 +364,7 @@ export function CatalogMigrationDialog({
             {keyRemaps.length > 0 && (
               <section className="space-y-2 rounded-md border border-border p-3">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Reasignación de llaves (DID : PLU)
+                  Números de PLU con más de 13 dígitos
                 </h4>
                 <div className="max-h-48 space-y-2 overflow-y-auto">
                   {keyRemaps.map((item, idx) => (
@@ -393,22 +391,7 @@ export function CatalogMigrationDialog({
                         <span className="truncate text-muted-foreground">{item.description}</span>
                       </label>
                       <span className="col-span-1 text-center text-muted-foreground">→</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={99}
-                        value={item.toDid}
-                        onChange={(ev) => {
-                          const next = [...keyRemaps];
-                          const cur = next[idx];
-                          if (cur) {
-                            next[idx] = { ...cur, toDid: ev.target.value };
-                            setKeyRemaps(next);
-                          }
-                        }}
-                        className="col-span-2 rounded border border-border bg-background px-2 py-1 font-mono"
-                        aria-label="Nuevo DID"
-                      />
+                      <span className="col-span-2 text-right font-mono">{item.from.did}:</span>
                       <input
                         type="number"
                         min={1}

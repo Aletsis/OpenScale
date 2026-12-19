@@ -177,3 +177,109 @@ pub async fn dismiss_sync_item(
         .await
         .map_err(|e| log_cmd_err("dismiss_sync_item", &ctx, e))
 }
+
+#[tauri::command]
+pub async fn review_scale_departments(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    include_acknowledged: bool,
+) -> Result<openscale_app::ScaleDepartmentReview, String> {
+    state
+        .app
+        .review_scale_departments(scale_id, include_acknowledged)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "review_scale_departments",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn plan_scale_review(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    decisions: openscale_app::ReviewDecisions,
+) -> Result<openscale_app::ScaleReviewPlan, String> {
+    state
+        .app
+        .plan_scale_review(scale_id, &decisions)
+        .await
+        .map_err(|e| log_cmd_err("plan_scale_review", &format!("scale_id={scale_id}"), e))
+}
+
+#[tauri::command]
+pub async fn apply_scale_review(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+    request: openscale_app::ScaleReviewApplyRequest,
+) -> Result<openscale_app::ScaleReviewResult, String> {
+    let dir = state.data_dir.join(openscale_app::BACKUPS_DIR_NAME);
+    state
+        .app
+        .apply_scale_review(scale_id, request, Some(&dir), env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| log_cmd_err("apply_scale_review", &format!("scale_id={scale_id}"), e))
+}
+
+#[tauri::command]
+pub async fn deliver_department_moves(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<openscale_app::MoveDeliveryReport, String> {
+    state
+        .app
+        .deliver_department_moves(scale_id)
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "deliver_department_moves",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn overwrite_refused_products(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<openscale_app::MoveDeliveryReport, String> {
+    let dir = state.data_dir.join(openscale_app::BACKUPS_DIR_NAME);
+    state
+        .app
+        .overwrite_refused_products(scale_id, &dir, env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| {
+            log_cmd_err(
+                "overwrite_refused_products",
+                &format!("scale_id={scale_id}"),
+                e,
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn list_department_notices(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<openscale_app::ScaleDepartmentNotice>, String> {
+    state
+        .app
+        .list_department_notices()
+        .await
+        .map_err(|e| log_cmd_err("list_department_notices", "", e))
+}
+
+#[tauri::command]
+pub async fn find_moved_keys(
+    state: State<'_, DesktopState>,
+    keys: Vec<openscale_domain::PluKey>,
+) -> Result<Vec<openscale_app::MovedKey>, String> {
+    state
+        .app
+        .find_moved_keys(&keys)
+        .await
+        .map_err(|e| log_cmd_err("find_moved_keys", &format!("keys={}", keys.len()), e))
+}

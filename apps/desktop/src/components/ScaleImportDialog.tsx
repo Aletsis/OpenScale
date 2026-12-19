@@ -2,6 +2,7 @@ import {
   type ImportCategory,
   type ImportResolution,
   type ImportSelection,
+  type MovedKey,
   type Scale,
   type ScaleImportPreview,
   type ScaleImportResult,
@@ -10,6 +11,7 @@ import {
   importConflictId,
   importNeedsReview,
   selectImportCategories,
+  withoutMovedProducts,
 } from "@openscale/client";
 import { Badge, Button, Dialog, useOpenScaleTransport } from "@openscale/ui";
 import {
@@ -120,7 +122,13 @@ export function ScaleImportDialog({
   const [selection, setSelection] = useState<ImportSelection>(() =>
     selectImportCategories(scale?.family),
   );
-  const [preview, setPreview] = useState<ScaleImportPreview | null>(null);
+  const [fullPreview, setPreview] = useState<ScaleImportPreview | null>(null);
+  const [moved, setMoved] = useState<MovedKey[]>([]);
+  const [skipMoved, setSkipMoved] = useState(true);
+  const preview = useMemo(
+    () => (fullPreview && skipMoved ? withoutMovedProducts(fullPreview, moved) : fullPreview),
+    [fullPreview, moved, skipMoved],
+  );
   const [resolutions, setResolutions] = useState<Record<string, ImportResolution>>({});
   const [createMissing, setCreateMissing] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<ImportCategory | "all">("all");
@@ -131,6 +139,8 @@ export function ScaleImportDialog({
       setStep("select");
       setSelection(selectImportCategories(scale?.family));
       setPreview(null);
+      setMoved([]);
+      setSkipMoved(true);
       setResolutions({});
       setCreateMissing(true);
       setCategoryFilter("all");
@@ -185,9 +195,13 @@ export function ScaleImportDialog({
     setStep("loading");
     try {
       const nextPreview = await transport.previewImportFromScale(scale.id, selection);
+      const nextMoved = (
+        (await transport.findMovedKeys?.(nextPreview.new_plus.map((p) => p.key))) ?? []
+      ).filter((m) => m.exists);
       setPreview(nextPreview);
+      setMoved(nextMoved);
 
-      if (!importNeedsReview(nextPreview)) {
+      if (nextMoved.length === 0 && !importNeedsReview(nextPreview)) {
         setStep("applying");
         const request = buildScaleImportRequest(nextPreview, {}, false);
         const result = await transport.applyScaleImport(request);
@@ -247,7 +261,9 @@ export function ScaleImportDialog({
       ? t(
           hasConflicts
             ? "scales.importDialog.conflictsTitle"
-            : "scales.importDialog.missingDepartmentsTitle",
+            : moved.length > 0
+              ? "scales.importDialog.movedTitle"
+              : "scales.importDialog.missingDepartmentsTitle",
         )
       : fromSave
         ? t("scales.importDialog.titleAfterSave")
@@ -258,7 +274,9 @@ export function ScaleImportDialog({
       ? t(
           hasConflicts
             ? "scales.importDialog.conflictsDescription"
-            : "scales.importDialog.missingDepartmentsDescription",
+            : moved.length > 0
+              ? "scales.importDialog.movedDescription"
+              : "scales.importDialog.missingDepartmentsDescription",
         )
       : fromSave
         ? t("scales.importDialog.descriptionAfterSave", {
@@ -445,6 +463,30 @@ export function ScaleImportDialog({
               </div>
             )}
           </div>
+
+          {moved.length > 0 && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3">
+              <input
+                type="checkbox"
+                checked={skipMoved}
+                onChange={(ev) => setSkipMoved(ev.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {t("scales.importDialog.skipMoved", { count: moved.length })}
+                </span>
+                <span className="block break-words text-xs text-muted-foreground">
+                  {t("scales.importDialog.skipMovedHint", {
+                    examples: moved
+                      .slice(0, 5)
+                      .map((m) => `${m.from.did}:${m.from.plu} → ${m.to.did}:${m.to.plu}`)
+                      .join(", "),
+                  })}
+                </span>
+              </span>
+            </label>
+          )}
 
           {missingDepartments.length > 0 && (
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3">

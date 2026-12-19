@@ -36,15 +36,20 @@ import type {
   LogReadResultDto,
   MigrationDiagnosticReport,
   MigrationDirection,
+  MoveDeliveryReport,
+  MovedKey,
   OperatorImportResult,
   OperatorSyncReport,
   Plu,
   PluKey,
   PriceChangeItem,
   PriceChangeReport,
+  ReviewDecisions,
   SalesSnapshot,
   Scale,
   ScaleBackupSelection,
+  ScaleDepartmentNotice,
+  ScaleDepartmentReview,
   ScaleEvent,
   ScaleFamily,
   ScaleHealthCheckResult,
@@ -55,6 +60,9 @@ import type {
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
+  ScaleReviewApplyRequest,
+  ScaleReviewPlan,
+  ScaleReviewResult,
   ScaleSalesReport,
   ScheduledBackupResult,
   ServiceWeightReading,
@@ -94,6 +102,16 @@ export interface OpenScaleTransport {
   applyCatalogMigration?(
     request: CatalogMigrationApplyRequest,
   ): Promise<CatalogMigrationApplyResult>;
+  reviewScaleDepartments?(
+    scaleId: string,
+    includeAcknowledged: boolean,
+  ): Promise<ScaleDepartmentReview>;
+  planScaleReview?(scaleId: string, decisions: ReviewDecisions): Promise<ScaleReviewPlan>;
+  applyScaleReview?(scaleId: string, request: ScaleReviewApplyRequest): Promise<ScaleReviewResult>;
+  deliverDepartmentMoves?(scaleId: string): Promise<MoveDeliveryReport>;
+  overwriteRefusedProducts?(scaleId: string): Promise<MoveDeliveryReport>;
+  listDepartmentNotices?(): Promise<ScaleDepartmentNotice[]>;
+  findMovedKeys?(keys: PluKey[]): Promise<MovedKey[]>;
   getAppSetting?(key: string): Promise<string | null>;
   setAppSetting?(key: string, valueJson: string): Promise<void>;
   upsertBranch?(branch: Branch): Promise<Branch>;
