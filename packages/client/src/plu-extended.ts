@@ -19,11 +19,18 @@ export const DEFAULT_PLU_EXTENDED: PluExtended = {
   trace_mode: 0,
   gtin: null,
   nominal_weight: 0,
+  nominal_weight_id: 0,
   nominal_volume: 0,
   proportional_tare: 0,
   container_tare_type: 0,
+  forced_tare: 0,
+  override_sales_mode: 34,
+  date_offset_3: 0,
+  date_print_control_3: 0,
   message_id_1: 0,
   message_id_2: 0,
+  extra_message_ids: [],
+  message_category_ids: [],
   label_format_type_control: 0,
   nutritional_label_format_id: 100,
   promo_enabled: false,
@@ -67,6 +74,25 @@ export function normalizePluExtended(raw?: Partial<PluExtended> | null): PluExte
       ? src.gtin.trim().slice(0, 14)
       : null;
 
+  const osmRaw = clampInt(src.override_sales_mode, DEFAULT_PLU_EXTENDED.override_sales_mode, 0, 34);
+  const overrideSalesMode =
+    osmRaw === 0 || osmRaw === 25 || osmRaw === 33 || osmRaw === 34 ? osmRaw : 34;
+  const extraMessageIds = Array.isArray(src.extra_message_ids)
+    ? src.extra_message_ids.slice(0, 8).map((v) => clampInt(v, 0, 0, 999_999))
+    : [];
+  while (extraMessageIds.length > 0 && extraMessageIds[extraMessageIds.length - 1] === 0) {
+    extraMessageIds.pop();
+  }
+  const messageCategoryIds = Array.isArray(src.message_category_ids)
+    ? src.message_category_ids.slice(0, 10).map((v) => clampInt(v, 14, 1, 9999))
+    : [];
+  while (
+    messageCategoryIds.length > 0 &&
+    messageCategoryIds[messageCategoryIds.length - 1] === 14
+  ) {
+    messageCategoryIds.pop();
+  }
+
   return {
     info_voucher_id: clampInt(src.info_voucher_id, 0, 0, 99),
     barcode_enabled: asBool(src.barcode_enabled, true),
@@ -85,12 +111,19 @@ export function normalizePluExtended(raw?: Partial<PluExtended> | null): PluExte
     trace_scheme_id: clampInt(src.trace_scheme_id, 1, 1, 9),
     trace_mode: clampInt(src.trace_mode, 0, 0, 1),
     gtin,
-    nominal_weight: clampInt(src.nominal_weight, 0, 0, 9999),
+    nominal_weight: clampInt(src.nominal_weight, 0, 0, 999_999),
+    nominal_weight_id: clampInt(src.nominal_weight_id, 0, 0, 99),
     nominal_volume: clampInt(src.nominal_volume, 0, 0, 65000),
     proportional_tare: clampInt(src.proportional_tare, 0, 0, 9999),
     container_tare_type: clampInt(src.container_tare_type, 0, 0, 1),
-    message_id_1: clampInt(src.message_id_1, 0, 0, 99),
-    message_id_2: clampInt(src.message_id_2, 0, 0, 99),
+    forced_tare: clampInt(src.forced_tare, 0, 0, 4),
+    override_sales_mode: overrideSalesMode,
+    date_offset_3: clampInt(src.date_offset_3, 0, 0, 999),
+    date_print_control_3: clampInt(src.date_print_control_3, 0, 0, 3),
+    message_id_1: clampInt(src.message_id_1, 0, 0, 999_999),
+    message_id_2: clampInt(src.message_id_2, 0, 0, 999_999),
+    extra_message_ids: extraMessageIds,
+    message_category_ids: messageCategoryIds,
     label_format_type_control: clampInt(src.label_format_type_control, 0, 0, 4),
     nutritional_label_format_id: clampInt(src.nutritional_label_format_id, 100, 0, 103),
     promo_enabled: asBool(src.promo_enabled, false),

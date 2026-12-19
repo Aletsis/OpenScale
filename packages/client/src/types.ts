@@ -202,13 +202,22 @@ export interface PluExtended {
 
   // Cantidad (Weighing)
   nominal_weight: number;
+  nominal_weight_id: number;
   nominal_volume: number;
   proportional_tare: number;
   container_tare_type: number;
+  forced_tare: number;
+  override_sales_mode: number;
+
+  // Fechas extra (XTi)
+  date_offset_3: number;
+  date_print_control_3: number;
 
   // Texto de etiquetas (Label Text)
   message_id_1: number;
   message_id_2: number;
+  extra_message_ids: number[];
+  message_category_ids: number[];
 
   // Nutrición (Nutrition)
   label_format_type_control: number;
