@@ -18,7 +18,7 @@ async fn live_xti_read_only_smoke_test() {
         return; // Skipped when no physical scale IP is configured
     };
 
-    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(&ip, new_id()));
     let info = driver
         .connect()
         .await
@@ -55,7 +55,7 @@ async fn live_xti_read_only_fase1_configs_test() {
         }
     }
 
-    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(&ip, new_id()));
     let info = driver
         .connect()
         .await
@@ -111,7 +111,7 @@ async fn live_xti_read_only_fase2_catalogs_and_totals_test() {
     let ip = std::env::var("OPENSCALE_TEST_XTI_IP")
         .expect("set OPENSCALE_TEST_XTI_IP to run live XTi Fase 2 test");
 
-    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(&ip, new_id()));
     driver.connect().await.expect("connect XTi");
 
     println!(
@@ -222,7 +222,7 @@ async fn live_xti_partial_plu_write_check() {
     )
     .expect("valid PluKey");
 
-    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(&ip, new_id()));
     driver.connect().await.expect("connect XTi");
 
     let original = driver
@@ -297,4 +297,135 @@ async fn live_xti_lan_discovery_test() {
             "expected XTi scale at {expected_ip} in {found:?}"
         );
     }
+}
+
+/// Opt-in live CRUD test for creating, reading, editing, changing price, and deleting a disposable
+/// PLU on a physical XTi scale.
+///
+/// Requires `OPENSCALE_TEST_XTI_IP` and `OPENSCALE_TEST_XTI_ALLOW_CRUD_PLU=<did>:<plu>`.
+/// Refuses to run if `<did>:<plu>` already exists on the scale, and deletes it before finishing.
+#[tokio::test]
+#[ignore = "requires physical XTi scale and explicit OPENSCALE_TEST_XTI_ALLOW_CRUD_PLU=<did>:<plu>"]
+async fn live_xti_plu_create_edit_price_delete_test() {
+    let ip = std::env::var("OPENSCALE_TEST_XTI_IP")
+        .expect("set OPENSCALE_TEST_XTI_IP to run live XTi PLU CRUD test");
+    let raw_key = std::env::var("OPENSCALE_TEST_XTI_ALLOW_CRUD_PLU")
+        .expect("set OPENSCALE_TEST_XTI_ALLOW_CRUD_PLU=<did>:<plu>");
+    let (did_s, plu_s) = raw_key
+        .split_once(':')
+        .expect("OPENSCALE_TEST_XTI_ALLOW_CRUD_PLU must be <did>:<plu>");
+    let key = openscale_domain::PluKey::new(
+        did_s.parse::<u32>().expect("valid DID"),
+        plu_s.parse::<u64>().expect("valid PLU"),
+    )
+    .expect("valid PluKey");
+
+    let store_id = new_id();
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, store_id));
+    let info = driver.connect().await.expect("connect XTi");
+    println!("Connected XTi for PLU CRUD test: {info:?}");
+
+    assert!(
+        driver
+            .read_plu(key)
+            .await
+            .expect("check target PLU absent before test")
+            .is_none(),
+        "refusing to overwrite existing PLU {}:{} on physical XTi scale",
+        key.did,
+        key.plu
+    );
+
+    let mut plu = openscale_domain::Plu {
+        id: new_id(),
+        key,
+        description: "TEST OPENSCALE XTI CREATE".to_string(),
+        button_text: Some("Test XTi".to_string()),
+        price_1: openscale_domain::MoneyCents(1250),
+        price_2: openscale_domain::MoneyCents(1100),
+        price_3: openscale_domain::MoneyCents(0),
+        product_type: openscale_domain::ProductType::ByWeight,
+        ean: Some("2000999000000".to_string()),
+        sku: Some("TST-XTI-1".to_string()),
+        group_id: 1,
+        barcode_format_id: 1,
+        label_format_id: 1,
+        tare_id: None,
+        tare_grams: Some(15),
+        date_offset_1: 7,
+        date_print_control_1: 1,
+        date_offset_2: 0,
+        date_print_control_2: 0,
+        tax_rate_id_1: 0,
+        tax_rate_id_2: 0,
+        text_areas: vec!["Linea 1 prueba".to_string()],
+        extended: Default::default(),
+        delta_hash: String::new(),
+        meta: openscale_domain::SyncMetadata::new(store_id),
+    };
+
+    // 1. Create
+    driver.upsert_plu(&plu).await.expect("create PLU on XTi");
+    let created = driver
+        .read_plu(key)
+        .await
+        .expect("read created PLU")
+        .expect("created PLU should exist");
+    assert_eq!(created.description, "TEST OPENSCALE XTI CREATE");
+    assert_eq!(created.price_1, openscale_domain::MoneyCents(1250));
+    assert_eq!(created.price_2, openscale_domain::MoneyCents(1100));
+    assert_eq!(created.tare_grams, Some(15));
+    assert_eq!(created.text_areas, vec!["Linea 1 prueba".to_string()]);
+
+    // 2. Edit
+    plu.description = "TEST OPENSCALE XTI EDIT".to_string();
+    plu.button_text = Some("Edit XTi".to_string());
+    plu.price_1 = openscale_domain::MoneyCents(1990);
+    plu.tare_grams = Some(30);
+    plu.text_areas = vec!["Linea 1 editada".to_string(), "Linea 2".to_string()];
+    driver.upsert_plu(&plu).await.expect("edit PLU on XTi");
+    let edited = driver
+        .read_plu(key)
+        .await
+        .expect("read edited PLU")
+        .expect("edited PLU should exist");
+    assert_eq!(edited.description, "TEST OPENSCALE XTI EDIT");
+    assert_eq!(edited.button_text.as_deref(), Some("Edit XTi"));
+    assert_eq!(edited.price_1, openscale_domain::MoneyCents(1990));
+    assert_eq!(edited.tare_grams, Some(30));
+    assert_eq!(
+        edited.text_areas,
+        vec!["Linea 1 editada".to_string(), "Linea 2".to_string()]
+    );
+
+    // 3. Price change (READONE + WRITE preserving untouched fields)
+    driver
+        .change_price(
+            key,
+            openscale_domain::MoneyCents(2450),
+            Some(openscale_domain::MoneyCents(2200)),
+            None,
+        )
+        .await
+        .expect("change_price on XTi");
+    let repriced = driver
+        .read_plu(key)
+        .await
+        .expect("read repriced PLU")
+        .expect("repriced PLU should exist");
+    assert_eq!(repriced.price_1, openscale_domain::MoneyCents(2450));
+    assert_eq!(repriced.price_2, openscale_domain::MoneyCents(2200));
+    assert_eq!(repriced.description, "TEST OPENSCALE XTI EDIT");
+    assert_eq!(repriced.tare_grams, Some(30));
+
+    // 4. Cleanup
+    driver.delete_plu(key).await.expect("delete test PLU");
+    assert!(
+        driver
+            .read_plu(key)
+            .await
+            .expect("verify deleted PLU absent")
+            .is_none()
+    );
+    driver.disconnect().await.expect("disconnect XTi");
 }

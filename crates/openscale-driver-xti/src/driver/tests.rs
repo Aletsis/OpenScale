@@ -102,10 +102,10 @@ async fn spawn_mock_xti_server() -> u16 {
                     send_response(&mut socket, "0", &[]).await;
                 }
                 ("PLU", "READONE") => {
-                    let did: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
+                    let plu: u64 = String::from_utf8_lossy(payload.get("F1").unwrap())
                         .parse()
                         .unwrap();
-                    let plu: u64 = String::from_utf8_lossy(payload.get("F2").unwrap())
+                    let did: u32 = String::from_utf8_lossy(payload.get("F2").unwrap())
                         .parse()
                         .unwrap();
                     if let Some(rec) = store.get(&(did, plu)) {
@@ -119,10 +119,10 @@ async fn spawn_mock_xti_server() -> u16 {
                     send_response(&mut socket, "0", &all).await;
                 }
                 ("PLU", "DELETEONE") => {
-                    let did: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
+                    let plu: u64 = String::from_utf8_lossy(payload.get("F1").unwrap())
                         .parse()
                         .unwrap();
-                    let plu: u64 = String::from_utf8_lossy(payload.get("F2").unwrap())
+                    let did: u32 = String::from_utf8_lossy(payload.get("F2").unwrap())
                         .parse()
                         .unwrap();
                     store.remove(&(did, plu));
@@ -1121,6 +1121,233 @@ async fn xti_driver_matches_mach_row_by_banner_mac_and_handles_empty_diag() {
 
     let diag = driver.read_diagnostics().await.unwrap();
     assert!(diag.fields.is_empty());
+
+    driver.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn xti_driver_treats_status_6_on_readone_as_not_found_without_hiding_write_errors() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let banner = r#"<Response>
+            <Field name="Model">XTi</Field>
+            <Field name="ModelNumber">200</Field>
+            <Field name="SerialNumber">23280318</Field>
+            <Field name="ScaleVersion">5.1.4.270</Field>
+            <Field name="Schema Number">5.1.0.0</Field>
+            <Field name="Authenticate">0</Field>
+        </Response>"#;
+        let mut banner_buf = Vec::new();
+        encode_bytes(&mut banner_buf, banner.as_bytes());
+        socket.write_all(&banner_buf).await.unwrap();
+
+        let not_found_msg = b"Message='', ErrNo=0, Result=1001 *location*/driverbase.cpp[3518]:CheckAndThrowException";
+        while let Ok(meta) = read_map(&mut socket).await {
+            let inner_bytes = read_bytes(&mut socket).await.unwrap();
+            let mut cursor = std::io::Cursor::new(inner_bytes);
+            let _payload = read_map(&mut cursor).await.unwrap();
+            let table = String::from_utf8_lossy(meta.get("TABLE_ID").unwrap()).into_owned();
+            let action = String::from_utf8_lossy(meta.get("ACTION_ID").unwrap()).into_owned();
+
+            let mut buf = Vec::new();
+            let resp_meta = match (table.as_str(), action.as_str()) {
+                (_, "READONE") | ("PLU", "WRITE") => vec![
+                    ("STATUS".to_string(), b"6".to_vec()),
+                    ("MESSAGE".to_string(), not_found_msg.to_vec()),
+                ],
+                _ => vec![("STATUS".to_string(), b"1".to_vec())],
+            };
+            encode_map(&mut buf, &resp_meta);
+            buf.extend_from_slice(&0u64.to_le_bytes());
+            socket.write_all(&buf).await.unwrap();
+            socket.flush().await.unwrap();
+        }
+    });
+
+    let store_id = new_id();
+    let mut cfg = XtiDriverConfig::new("127.0.0.1", store_id);
+    cfg.port = port;
+    let mut driver = XtiDriver::new(cfg);
+    driver.connect().await.unwrap();
+
+    let key = PluKey::new(2, 4649).unwrap();
+    assert!(driver.read_plu(key).await.unwrap().is_none());
+    assert!(driver.read_plu_raw(key).await.unwrap().is_none());
+    assert!(matches!(
+        driver.change_price(key, MoneyCents(1000), None, None).await,
+        Err(openscale_driver::DriverError::NotFound)
+    ));
+    assert!(driver.read_department(2).await.unwrap().is_none());
+    assert!(driver.read_tare(1).await.unwrap().is_none());
+    assert!(driver.read_tax_rate(1).await.unwrap().is_none());
+    assert!(driver.read_stored_text(1, 1).await.unwrap().is_none());
+    assert!(driver.read_barcode_format(1).await.unwrap().is_none());
+    assert!(driver.read_media_asset(1).await.unwrap().is_none());
+    assert!(driver.read_operator(1).await.unwrap().is_none());
+    assert!(driver.read_local_printer(1).await.unwrap().is_none());
+
+    // STATUS=6 on WRITE must still surface as a protocol error.
+    let plu = Plu {
+        id: new_id(),
+        key,
+        description: "TEST".to_string(),
+        button_text: None,
+        price_1: MoneyCents(100),
+        price_2: MoneyCents(0),
+        price_3: MoneyCents(0),
+        product_type: ProductType::ByWeight,
+        ean: None,
+        sku: None,
+        group_id: 0,
+        barcode_format_id: 0,
+        label_format_id: 0,
+        tare_id: None,
+        tare_grams: None,
+        date_offset_1: 0,
+        date_print_control_1: 0,
+        date_offset_2: 0,
+        date_print_control_2: 0,
+        tax_rate_id_1: 0,
+        tax_rate_id_2: 0,
+        text_areas: vec![],
+        extended: Default::default(),
+        delta_hash: String::new(),
+        meta: SyncMetadata::new(store_id),
+    };
+    assert!(matches!(
+        driver.upsert_plu(&plu).await,
+        Err(openscale_driver::DriverError::Protocol { code: Some(6), .. })
+    ));
+
+    driver.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn xti_driver_create_edit_clear_and_clamps_ft_for_schema_51() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let banner = r#"<Response>
+            <Field name="Model">XTi</Field>
+            <Field name="ModelNumber">200</Field>
+            <Field name="SerialNumber">23280318</Field>
+            <Field name="ScaleVersion">5.1.4.270</Field>
+            <Field name="Schema Number">5.1.0.0</Field>
+            <Field name="Authenticate">0</Field>
+        </Response>"#;
+        let mut banner_buf = Vec::new();
+        encode_bytes(&mut banner_buf, banner.as_bytes());
+        socket.write_all(&banner_buf).await.unwrap();
+
+        let mut store: BTreeMap<(u32, u64), FieldPairs> = BTreeMap::new();
+        while let Ok(meta) = read_map(&mut socket).await {
+            let inner_bytes = read_bytes(&mut socket).await.unwrap();
+            let mut cursor = std::io::Cursor::new(inner_bytes);
+            let payload = read_map(&mut cursor).await.unwrap();
+            let table = String::from_utf8_lossy(meta.get("TABLE_ID").unwrap()).into_owned();
+            let action = String::from_utf8_lossy(meta.get("ACTION_ID").unwrap()).into_owned();
+            match (table.as_str(), action.as_str()) {
+                ("PLU", "WRITE") => {
+                    // XMP5.1.0.0.DRI allows FT in 0..=2 only.
+                    let ft: u8 = String::from_utf8_lossy(payload.get("FT").unwrap())
+                        .parse()
+                        .unwrap();
+                    assert!(ft <= 2, "XTi 5.1 received out-of-range FT={ft}");
+                    let did: u32 = String::from_utf8_lossy(payload.get("DID").unwrap())
+                        .parse()
+                        .unwrap();
+                    let plu: u64 = String::from_utf8_lossy(payload.get("PLU").unwrap())
+                        .parse()
+                        .unwrap();
+                    store.insert((did, plu), payload.into_iter().collect());
+                    send_response(&mut socket, "0", &[]).await;
+                }
+                ("PLU", "READONE") => {
+                    let plu: u64 = String::from_utf8_lossy(payload.get("F1").unwrap())
+                        .parse()
+                        .unwrap();
+                    let did: u32 = String::from_utf8_lossy(payload.get("F2").unwrap())
+                        .parse()
+                        .unwrap();
+                    if let Some(rec) = store.get(&(did, plu)) {
+                        send_response(&mut socket, "0", std::slice::from_ref(rec)).await;
+                    } else {
+                        send_response(&mut socket, "6", &[]).await;
+                    }
+                }
+                _ => send_response(&mut socket, "0", &[]).await,
+            }
+        }
+    });
+
+    let store_id = new_id();
+    let mut cfg = XtiDriverConfig::new("127.0.0.1", store_id);
+    cfg.port = port;
+    let mut driver = XtiDriver::new(cfg);
+    driver.connect().await.unwrap();
+
+    let key = PluKey::new(1, 500).unwrap();
+    let mut plu = Plu {
+        id: new_id(),
+        key,
+        description: "QUESO MANCHEGO".to_string(),
+        button_text: Some("Manchego".to_string()),
+        price_1: MoneyCents(12500),
+        price_2: MoneyCents(11900),
+        price_3: MoneyCents(0),
+        product_type: ProductType::ByWeight,
+        ean: Some("2000500000000".to_string()),
+        sku: Some("QSO-500".to_string()),
+        group_id: 2,
+        barcode_format_id: 1,
+        label_format_id: 2,
+        tare_id: None,
+        tare_grams: Some(25),
+        date_offset_1: 10,
+        date_print_control_1: 1,
+        date_offset_2: 0,
+        date_print_control_2: 0,
+        tax_rate_id_1: 1,
+        tax_rate_id_2: 0,
+        text_areas: vec!["Leche pasteurizada".to_string(), "Mantener frio".to_string()],
+        extended: openscale_domain::PluExtended {
+            forced_tare: 4, // Valid on 5.3, must clamp to 2 on 5.1
+            ..Default::default()
+        },
+        delta_hash: String::new(),
+        meta: SyncMetadata::new(store_id),
+    };
+
+    // Create
+    driver.upsert_plu(&plu).await.unwrap();
+    let created = driver.read_plu(key).await.unwrap().unwrap();
+    assert_eq!(created.description, "QUESO MANCHEGO");
+    assert_eq!(created.extended.forced_tare, 2);
+    assert_eq!(created.text_areas.len(), 2);
+
+    // Edit & clear optional fields
+    plu.description = "QUESO MANCHEGO CURADO".to_string();
+    plu.button_text = None;
+    plu.ean = None;
+    plu.sku = None;
+    plu.tare_grams = None;
+    plu.price_1 = MoneyCents(14900);
+    plu.text_areas = vec!["Solo linea 1".to_string()];
+    driver.upsert_plu(&plu).await.unwrap();
+
+    let edited = driver.read_plu(key).await.unwrap().unwrap();
+    assert_eq!(edited.description, "QUESO MANCHEGO CURADO");
+    assert_eq!(edited.button_text, None);
+    assert_eq!(edited.ean, None);
+    assert_eq!(edited.sku, None);
+    assert_eq!(edited.tare_grams, None);
+    assert_eq!(edited.price_1, MoneyCents(14900));
+    assert_eq!(edited.text_areas, vec!["Solo linea 1".to_string()]);
 
     driver.disconnect().await.unwrap();
 }

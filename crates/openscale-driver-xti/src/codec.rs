@@ -74,6 +74,15 @@ fn normalize_xti_osm(osm: u8) -> u8 {
 /// Only emits fields present in both `XMP5.1.0.0.DRI` and `XMP5.3.0.0.DRI` so writes stay
 /// compatible across XTi firmware generations (5.1.x and 5.3.x).
 pub fn plu_to_xti_fields(plu: &Plu) -> Result<Vec<(String, Vec<u8>)>, DriverError> {
+    plu_to_xti_fields_with_max_ft(plu, 4)
+}
+
+/// Same as [`plu_to_xti_fields`], clamping `FT` (Forced Tare) to `max_forced_tare`
+/// (`2` for XMP 5.0/5.1 schemas, `4` for XMP 5.2/5.3 schemas).
+pub fn plu_to_xti_fields_with_max_ft(
+    plu: &Plu,
+    max_forced_tare: u8,
+) -> Result<Vec<(String, Vec<u8>)>, DriverError> {
     if plu.key.did == 0 || plu.key.did > XTI_MAX_DID {
         return Err(DriverError::Protocol {
             code: None,
@@ -222,7 +231,10 @@ pub fn plu_to_xti_fields(plu: &Plu) -> Result<Vec<(String, Vec<u8>)>, DriverErro
         ),
         (
             "FT".to_string(),
-            ext.forced_tare.min(4).to_string().into_bytes(),
+            ext.forced_tare
+                .min(max_forced_tare.min(4))
+                .to_string()
+                .into_bytes(),
         ),
         (
             "OSM".to_string(),

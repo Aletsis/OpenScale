@@ -19,6 +19,18 @@ const XTI_MAX_PLU_NUMBER: u64 = 99_999_999_999_999;
 use super::XtiDriver;
 
 impl XtiDriver {
+    /// Encodes a `PluKey` for `PLU:READONE` / `PLU:DELETEONE`.
+    ///
+    /// Validated against physical XTi200 (`5.1.4.270`, Schema `5.1.0.0`): even though
+    /// `XMP*.DRI` annotates `DID` as `F1` and `PLU` as `F2`, the scale's `XtraDataPort`
+    /// server expects **`F1 = PLU`** and **`F2 = DID`**.
+    pub(super) fn plu_key_fields(key: PluKey) -> Vec<(String, Vec<u8>)> {
+        vec![
+            ("F1".to_string(), key.plu.to_string().into_bytes()),
+            ("F2".to_string(), key.did.to_string().into_bytes()),
+        ]
+    }
+
     pub async fn list_plus_filtered(
         &mut self,
         from: Option<PluKey>,
@@ -29,10 +41,10 @@ impl XtiDriver {
         let to_key = to.unwrap_or(PluKey::new(XTI_MAX_DID, XTI_MAX_PLU_NUMBER)?);
 
         let mut fields = vec![
-            ("F1".to_string(), from_key.did.to_string().into_bytes()),
-            ("F2".to_string(), from_key.plu.to_string().into_bytes()),
-            ("T1".to_string(), to_key.did.to_string().into_bytes()),
-            ("T2".to_string(), to_key.plu.to_string().into_bytes()),
+            ("F1".to_string(), from_key.plu.to_string().into_bytes()),
+            ("F2".to_string(), from_key.did.to_string().into_bytes()),
+            ("T1".to_string(), to_key.plu.to_string().into_bytes()),
+            ("T2".to_string(), to_key.did.to_string().into_bytes()),
         ];
         if let Some(where_clause) = sql_where {
             fields.push(("SQLW".to_string(), where_clause.as_bytes().to_vec()));
@@ -51,12 +63,8 @@ impl XtiDriver {
         &mut self,
         key: PluKey,
     ) -> Result<Option<BTreeMap<String, Vec<u8>>>, DriverError> {
-        let fields = vec![
-            ("F1".to_string(), key.did.to_string().into_bytes()),
-            ("F2".to_string(), key.plu.to_string().into_bytes()),
-        ];
-        let batch = self.send_instruction("PLU", "READONE", &fields).await?;
-        Ok(batch.records.into_iter().next())
+        let fields = Self::plu_key_fields(key);
+        self.send_read_one("PLU", &fields).await
     }
 
     /// Writes an arbitrary raw field map to `PLU:WRITE` (used for diagnostics and hardware probes).
@@ -100,10 +108,10 @@ impl XtiDriver {
     /// Some XTi firmwares (e.g. `5.1.4.270`) respond with `STATUS=0` and zero records when
     /// no active diagnostics exist; in that case an empty [`XtiDiagnostics`] is returned.
     pub async fn read_diagnostics(&mut self) -> Result<XtiDiagnostics, DriverError> {
-        let batch = self.send_instruction("DIAG", "READONE", &[]).await?;
-        Ok(batch
-            .records
-            .first()
+        Ok(self
+            .send_read_one("DIAG", &[])
+            .await?
+            .as_ref()
             .map(parse_diagnostics_record)
             .unwrap_or_else(|| XtiDiagnostics {
                 fields: BTreeMap::new(),
@@ -230,10 +238,10 @@ impl XtiDriver {
         printer_id: u32,
     ) -> Result<Option<XtiLocalPrinterConfig>, DriverError> {
         let fields = vec![("F1".to_string(), printer_id.to_string().into_bytes())];
-        let batch = self.send_instruction("LPC", "READONE", &fields).await?;
-        Ok(batch
-            .records
-            .first()
+        Ok(self
+            .send_read_one("LPC", &fields)
+            .await?
+            .as_ref()
             .map(XtiLocalPrinterConfig::from_wire_record))
     }
 

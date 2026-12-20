@@ -25,6 +25,40 @@ impl XtiBanner {
             v.eq_ignore_ascii_case("yes") || v == "1" || v.eq_ignore_ascii_case("true")
         })
     }
+
+    /// Parses `(major, minor)` from the banner's `Schema Number`, `Native Schema Number`, or
+    /// `ScaleVersion` (handles both dotted forms like `"5.1.0.0"` and 4-digit forms like `"5100"`).
+    pub fn schema_major_minor(&self) -> Option<(u32, u32)> {
+        let raw = self
+            .get("Schema Number")
+            .or_else(|| self.get("Native Schema Number"))
+            .or_else(|| self.get("ScaleVersion"))?
+            .trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.contains('.') {
+            let mut parts = raw.split('.');
+            let major = parts.next()?.parse::<u32>().ok()?;
+            let minor = parts.next()?.parse::<u32>().ok()?;
+            return Some((major, minor));
+        }
+        if raw.len() == 4 && raw.bytes().all(|b| b.is_ascii_digit()) {
+            let major = raw[0..1].parse::<u32>().ok()?;
+            let minor = raw[1..2].parse::<u32>().ok()?;
+            return Some((major, minor));
+        }
+        None
+    }
+
+    /// Maximum `PLU.FT` (Forced Tare) value accepted by this scale's schema:
+    /// `0..=2` on XMP 5.0 / 5.1 (`XMP5.1.0.0.DRI`), `0..=4` on XMP 5.2+ (`XMP5.2.0.0.DRI` / `XMP5.3.0.0.DRI`).
+    pub fn max_forced_tare(&self) -> u8 {
+        match self.schema_major_minor() {
+            Some(v) if v < (5, 2) => 2,
+            _ => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,5 +288,30 @@ mod tests {
         assert_eq!(banner.get("ModelNumber"), Some("XTi400"));
         assert_eq!(banner.get("SerialNumber"), Some("12345678"));
         assert!(!banner.requires_auth());
+        assert_eq!(banner.schema_major_minor(), Some((5, 3)));
+        assert_eq!(banner.max_forced_tare(), 4);
+    }
+
+    #[test]
+    fn banner_schema_clamps_forced_tare_on_xmp_51_and_below() {
+        for xml in [
+            r#"<Response><Field name="Schema Number">5.1.0.0</Field></Response>"#,
+            r#"<Banner><Field name="Schema Number">5100</Field></Banner>"#,
+            r#"<Banner><Field name="ScaleVersion">5.1.4.270</Field></Banner>"#,
+        ] {
+            let banner = XtiBanner {
+                raw_xml: xml.to_string(),
+                fields: parse_xml_fields(xml),
+            };
+            assert_eq!(banner.schema_major_minor(), Some((5, 1)));
+            assert_eq!(banner.max_forced_tare(), 2);
+        }
+
+        let banner_52 = XtiBanner {
+            raw_xml: String::new(),
+            fields: parse_xml_fields(r#"<Banner><Field name="Schema Number">5200</Field></Banner>"#),
+        };
+        assert_eq!(banner_52.schema_major_minor(), Some((5, 2)));
+        assert_eq!(banner_52.max_forced_tare(), 4);
     }
 }
