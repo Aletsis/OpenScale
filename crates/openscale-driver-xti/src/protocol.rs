@@ -309,7 +309,9 @@ mod tests {
 
         let banner_52 = XtiBanner {
             raw_xml: String::new(),
-            fields: parse_xml_fields(r#"<Banner><Field name="Schema Number">5200</Field></Banner>"#),
+            fields: parse_xml_fields(
+                r#"<Banner><Field name="Schema Number">5200</Field></Banner>"#,
+            ),
         };
         assert_eq!(banner_52.schema_major_minor(), Some((5, 2)));
         assert_eq!(banner_52.max_forced_tare(), 4);

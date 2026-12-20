@@ -1314,7 +1314,10 @@ async fn xti_driver_create_edit_clear_and_clamps_ft_for_schema_51() {
         date_print_control_2: 0,
         tax_rate_id_1: 1,
         tax_rate_id_2: 0,
-        text_areas: vec!["Leche pasteurizada".to_string(), "Mantener frio".to_string()],
+        text_areas: vec![
+            "Leche pasteurizada".to_string(),
+            "Mantener frio".to_string(),
+        ],
         extended: openscale_domain::PluExtended {
             forced_tare: 4, // Valid on 5.3, must clamp to 2 on 5.1
             ..Default::default()
