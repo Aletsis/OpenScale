@@ -74,6 +74,7 @@ pub fn decode_department_read(payload: &[u8], store_id: Uuid) -> Result<Departme
         id: new_id(),
         did: u32::from(payload[0]),
         name: decode_cp1252_zstr(&payload[1..]),
+        media_id: None,
         meta: SyncMetadata::new(store_id),
     })
 }
@@ -451,6 +452,7 @@ mod tests {
             id: new_id(),
             did: 1,
             name: "CARNICERÍA".to_string(),
+            media_id: Some("ignored_by_xs".to_string()),
             meta: SyncMetadata::new(store_id),
         };
         let dept_bytes = encode_department_write(&dept).unwrap();
@@ -624,6 +626,7 @@ mod tests {
             id: new_id(),
             did: 100,
             name: "X".to_string(),
+            media_id: None,
             meta: SyncMetadata::new(store_id),
         };
         assert!(encode_department_write(&bad_dept).is_err());

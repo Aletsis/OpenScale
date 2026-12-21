@@ -532,6 +532,7 @@ mod tests {
             id: new_id(),
             did: 1,
             name: "Dept".to_string(),
+            media_id: None,
             meta: meta.clone(),
         };
         let tare = Tare {

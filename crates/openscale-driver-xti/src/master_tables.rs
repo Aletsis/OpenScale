@@ -24,6 +24,7 @@ pub const XTI_FORMAT_FAMILY_TAG: &str = "avery_berkel_xti";
 
 pub const XTI_MAX_DID: u32 = 999_999;
 pub const XTI_DESC_MAX_BYTES: usize = 250;
+pub const XTI_MEID_MAX_BYTES: usize = 256;
 pub const XTI_MSG_MAX_BYTES: usize = 2500;
 pub const XTI_MAX_TARE_GRAMS: u32 = 300_000;
 pub const XTI_MAX_TAX_RATE_BPS: u32 = 99_999;
@@ -82,10 +83,14 @@ pub fn dept_from_xti_record(
         });
     }
     let name = get_str(rec, "DESC").unwrap_or_default();
+    let media_id = get_str(rec, "MEID")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     Ok(Department {
         id: new_id(),
         did,
         name,
+        media_id,
         meta: SyncMetadata::new(store_id),
     })
 }
@@ -97,12 +102,23 @@ pub fn dept_to_xti_fields(dept: &Department) -> Result<Vec<(String, Vec<u8>)>, D
             message: format!("XTi DEPT DID must be in 1..=999999, got {}", dept.did),
         });
     }
+    let meid = dept.media_id.as_deref().map(str::trim).unwrap_or("");
+    if meid.len() > XTI_MEID_MAX_BYTES {
+        return Err(DriverError::Protocol {
+            code: None,
+            message: format!(
+                "XTi DEPT MEID exceeds {XTI_MEID_MAX_BYTES} bytes, got {}",
+                meid.len()
+            ),
+        });
+    }
     Ok(vec![
         ("DID".to_string(), dept.did.to_string().into_bytes()),
         (
             "DESC".to_string(),
             truncate_utf8_bytes(&dept.name, XTI_DESC_MAX_BYTES).to_vec(),
         ),
+        ("MEID".to_string(), meid.as_bytes().to_vec()),
     ])
 }
 
