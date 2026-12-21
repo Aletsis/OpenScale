@@ -508,6 +508,7 @@ export interface Department {
   id: string;
   did: number;
   name: string;
+  media_id?: string | null;
   meta: SyncMetadata;
 }
 

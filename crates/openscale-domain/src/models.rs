@@ -154,6 +154,9 @@ pub struct Department {
     pub did: u32,
     /// Nombre visible del departamento.
     pub name: String,
+    /// Identificador de medio/icono (`MEID`) usado en básculas XTi (ignorado por XS).
+    #[serde(default)]
+    pub media_id: Option<String>,
     /// Metadatos de sincronización.
     pub meta: SyncMetadata,
 }

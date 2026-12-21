@@ -93,7 +93,10 @@ impl UnitOfWork {
         .await
     }
 
-    pub async fn upsert_department(&mut self, dept: &Department) -> Result<(), StorageError> {
+    pub async fn upsert_department(
+        &mut self,
+        dept: &Department,
+    ) -> Result<Department, StorageError> {
         MasterTablesRepository::upsert_department_with(&mut *self.tx, dept).await
     }
 

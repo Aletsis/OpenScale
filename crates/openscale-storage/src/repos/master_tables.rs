@@ -100,8 +100,9 @@ impl MasterTablesRepository {
         Ok(())
     }
 
-    /// Inserta o actualiza un departamento maestro.
-    pub async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError> {
+    /// Inserta o actualiza un departamento maestro y devuelve el registro persistido
+    /// (conservando el `id` original cuando el `did` ya existía en la tienda).
+    pub async fn upsert_department(&self, dept: &Department) -> Result<Department, StorageError> {
         Self::upsert_department_with(&self.pool, dept).await
     }
 
@@ -109,49 +110,81 @@ impl MasterTablesRepository {
     pub(crate) async fn upsert_department_with(
         executor: impl SqliteExecutor<'_>,
         dept: &Department,
-    ) -> Result<(), StorageError> {
-        sqlx::query(
+    ) -> Result<Department, StorageError> {
+        let normalized_media_id = dept
+            .media_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let row = sqlx::query(
             r#"
-            INSERT INTO departments (id, store_id, did, name, sync_version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO departments (id, store_id, did, name, media_id, sync_version, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(store_id, did) DO UPDATE SET
                 name = excluded.name,
+                media_id = excluded.media_id,
                 sync_version = departments.sync_version + 1,
                 updated_at = excluded.updated_at,
                 deleted_at = excluded.deleted_at
+            RETURNING id, store_id, did, name, media_id, sync_version, updated_at, deleted_at
             "#,
         )
         .bind(dept.id.to_string())
         .bind(dept.meta.store_id.to_string())
         .bind(i64::from(dept.did))
         .bind(&dept.name)
+        .bind(normalized_media_id)
         .bind(dept.meta.sync_version)
         .bind(dept.meta.updated_at.to_rfc3339())
         .bind(dept.meta.deleted_at.map(|d| d.to_rfc3339()))
-        .execute(executor)
+        .fetch_one(executor)
         .await?;
-        Ok(())
+        parse_department_row(&row)
+    }
+
+    /// Obtiene un departamento activo por su número `DID`.
+    pub async fn get_department_by_did(
+        &self,
+        store_id: Uuid,
+        did: u32,
+    ) -> Result<Option<Department>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, store_id, did, name, media_id, sync_version, updated_at, deleted_at FROM departments WHERE store_id = ? AND did = ? AND deleted_at IS NULL",
+        )
+        .bind(store_id.to_string())
+        .bind(i64::from(did))
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(parse_department_row).transpose()
     }
 
     /// Lista los departamentos activos de una tienda.
     pub async fn list_departments(&self, store_id: Uuid) -> Result<Vec<Department>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, store_id, did, name, sync_version, updated_at, deleted_at FROM departments WHERE store_id = ? AND deleted_at IS NULL ORDER BY did ASC",
+            "SELECT id, store_id, did, name, media_id, sync_version, updated_at, deleted_at FROM departments WHERE store_id = ? AND deleted_at IS NULL ORDER BY did ASC",
         )
         .bind(store_id.to_string())
         .fetch_all(&self.pool)
         .await?;
 
-        rows.into_iter()
-            .map(|row| {
-                Ok(Department {
-                    id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-                    did: row.try_get::<i64, _>("did")? as u32,
-                    name: row.try_get("name")?,
-                    meta: parse_meta(&row)?,
-                })
-            })
-            .collect()
+        rows.iter().map(parse_department_row).collect()
+    }
+
+    /// Lista los departamentos marcados como eliminados (`deleted_at IS NOT NULL`) de una tienda.
+    pub async fn list_deleted_departments(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<Department>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, store_id, did, name, media_id, sync_version, updated_at, deleted_at FROM departments WHERE store_id = ? AND deleted_at IS NOT NULL ORDER BY did ASC",
+        )
+        .bind(store_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(parse_department_row).collect()
     }
 
     /// Inserta o actualiza una tara maestra.
@@ -549,6 +582,17 @@ impl MasterTablesRepository {
     }
 }
 
+/// Convierte una fila SQLite de `departments` en el modelo de dominio [`Department`].
+fn parse_department_row(row: &sqlx::sqlite::SqliteRow) -> Result<Department, StorageError> {
+    Ok(Department {
+        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        did: row.try_get::<i64, _>("did")? as u32,
+        name: row.try_get("name")?,
+        media_id: row.try_get("media_id")?,
+        meta: parse_meta(row)?,
+    })
+}
+
 /// Convierte una fila SQLite de `label_formats` en el modelo de dominio [`LabelFormat`].
 fn parse_label_format(row: &sqlx::sqlite::SqliteRow) -> Result<LabelFormat, StorageError> {
     let fam_str: String = row.try_get("family")?;
@@ -594,14 +638,43 @@ mod tests {
         let db = Database::connect_in_memory().await.unwrap();
         let repo = MasterTablesRepository::new(db.pool().clone());
 
-        repo.upsert_department(&Department {
-            id: new_id(),
-            did: 1,
-            name: "CARNICERÍA".to_string(),
-            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
-        })
-        .await
-        .unwrap();
+        let first_id = new_id();
+        let inserted = repo
+            .upsert_department(&Department {
+                id: first_id,
+                did: 1,
+                name: "CARNICERÍA".to_string(),
+                media_id: Some("12".to_string()),
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(inserted.id, first_id);
+        assert_eq!(inserted.media_id.as_deref(), Some("12"));
+
+        // Updating by DID with a different caller UUID must preserve the persisted UUID.
+        let updated = repo
+            .upsert_department(&Department {
+                id: new_id(),
+                did: 1,
+                name: "CARNICERÍA SELECTA".to_string(),
+                media_id: None,
+                meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+            })
+            .await
+            .unwrap();
+        assert_eq!(updated.id, first_id);
+        assert_eq!(updated.name, "CARNICERÍA SELECTA");
+        assert_eq!(updated.media_id, None);
+        assert_eq!(updated.meta.sync_version, 2);
+        assert_eq!(
+            repo.get_department_by_did(DEFAULT_LOCAL_STORE_ID, 1)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            first_id
+        );
         assert_eq!(
             repo.list_departments(DEFAULT_LOCAL_STORE_ID)
                 .await
