@@ -95,7 +95,8 @@ async fn both_families_end_with_the_new_number_after_a_disconnection() {
             "+5:200",
             "default 5",
             "-7:100",
-            "-7:200"
+            "-7:200",
+            "-dept 7"
         ]
     );
 
@@ -103,13 +104,13 @@ async fn both_families_end_with_the_new_number_after_a_disconnection() {
     xs_sim.lock().writes_left = Some(2);
     let cut = app.deliver_department_moves(xs).await.unwrap();
     assert!(cut.offline_reason.is_some());
-    assert_eq!((cut.written_plus, cut.remaining), (1, 4));
+    assert_eq!((cut.written_plus, cut.remaining), (1, 5));
     assert_eq!(xs_sim.keys(), [(5, 100), (7, 100), (7, 200)]);
     let status = app.list_scale_move_status().await.unwrap();
     assert_eq!(status.len(), 1);
     assert_eq!(
         (status[0].scale_id, status[0].pending, status[0].rejected),
-        (xs, 4, 0)
+        (xs, 5, 0)
     );
 
     // Prices of products on the move wait, and that is not a failure.
@@ -386,4 +387,33 @@ async fn queued_deletes_follow_the_branch_assortment() {
     sim.reconnect();
     app.retry_scale_pending_sync(xs, false).await.unwrap();
     assert_eq!(sim.keys(), [(7, 100)]);
+}
+
+#[tokio::test]
+async fn post_move_cleans_vacated_source_department_unless_reused_as_target() {
+    let app = app_with(
+        &[(2, "CARNES"), (5, "POLLO")],
+        &[(2, 10, "RES"), (5, 20, "PECHUGA")],
+    )
+    .await;
+    let (xti, xti_sim) = add_scale(&app, Xti, None).await;
+    sync(&app, xti).await;
+    {
+        let mut s = xti_sim.lock();
+        s.departments.insert(2, "CARNES".to_string());
+        s.departments.insert(5, "POLLO".to_string());
+    }
+
+    // Chain: 2 -> 5 and 5 -> 8. DID 2 is vacated and must be deleted; DID 5 is reused and kept.
+    move_departments(&app, &[(2, 5), (5, 8)]).await.unwrap();
+    let done = app.deliver_department_moves(xti).await.unwrap();
+    assert_eq!(done.remaining, 0);
+
+    let s = xti_sim.lock();
+    assert!(
+        !s.departments.contains_key(&2),
+        "vacated DID 2 should be deleted"
+    );
+    assert_eq!(s.departments.get(&5).map(String::as_str), Some("CARNES"));
+    assert_eq!(s.departments.get(&8).map(String::as_str), Some("POLLO"));
 }

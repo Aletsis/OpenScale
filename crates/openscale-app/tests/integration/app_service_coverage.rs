@@ -1881,3 +1881,126 @@ async fn retry_warns_when_the_queue_cannot_be_updated() {
         1
     );
 }
+
+#[tokio::test]
+async fn department_dependency_inspection_and_safe_delete_lifecycle() {
+    let app = OpenScaleApp::new(Database::connect_in_memory().await.unwrap());
+    let dept = app
+        .upsert_department(Department {
+            id: new_id(),
+            did: 120,
+            name: "Panadería".to_string(),
+            media_id: Some("5".to_string()),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+
+    // 1. PLU blocks deletion
+    let plu = make_plu(120, 100, "Bolillo", 500);
+    app.upsert_plu(plu.clone()).await.unwrap();
+    let deps = app.inspect_department_dependencies(120).await.unwrap();
+    assert_eq!(deps.plu_count, 1);
+    assert!(app.delete_department(120, true).await.is_err());
+
+    // Remove PLU, add keyboard department key (op 301) -> still blocks
+    app.delete_plu(plu.key).await.unwrap();
+    let kb_id = new_id();
+    let kb_json = serde_json::json!({
+        "keys": [{ "operationId": 301, "reference1": 120, "reference2": 0 }]
+    })
+    .to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO keyboard_designs (id, store_id, branch_id, family, menu_id, name, keyboard_type, capability_id, definition_json, raw_xml, sync_version, updated_at) VALUES (?, ?, NULL, 'avery_berkel_xti', 1, 'KB1', 60, 'xti_touch', ?, NULL, 1, ?)",
+    )
+    .bind(kb_id.to_string())
+    .bind(DEFAULT_LOCAL_STORE_ID.to_string())
+    .bind(&kb_json)
+    .bind(&now)
+    .execute(app.db.pool())
+    .await
+    .unwrap();
+
+    let deps = app.inspect_department_dependencies(120).await.unwrap();
+    assert_eq!(deps.plu_count, 0);
+    assert_eq!(deps.keyboard_key_count, 1);
+    assert!(app.delete_department(120, true).await.is_err());
+
+    // Remove keyboard, assign scale + config profile + exclusion -> requires confirm_unassign=true
+    sqlx::query("UPDATE keyboard_designs SET deleted_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(kb_id.to_string())
+        .execute(app.db.pool())
+        .await
+        .unwrap();
+
+    let scale_id = new_id();
+    app.scale_repo()
+        .upsert(&Scale {
+            id: scale_id,
+            branch_id: None,
+            department_id: Some(dept.id),
+            group_id: None,
+            name: "Báscula Pan".to_string(),
+            family: ScaleFamily::AveryBerkelXti,
+            ip_address: "192.168.1.90".to_string(),
+            data_port: 3002,
+            service_port: None,
+            serial_number: None,
+            mac_address: None,
+            firmware_version: None,
+            protocol_version: None,
+            model: None,
+            status: ScaleStatus::Offline,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO scale_config_profiles (id, store_id, scope, target_id, family, updated_at) VALUES (?, ?, 'department', ?, 'avery_berkel_xti', ?)",
+    )
+    .bind(new_id().to_string())
+    .bind(DEFAULT_LOCAL_STORE_ID.to_string())
+    .bind(dept.id.to_string())
+    .bind(&now)
+    .execute(app.db.pool())
+    .await
+    .unwrap();
+    app.set_department_exclusion(ScaleFamily::AveryBerkelXs, 120, true)
+        .await
+        .unwrap();
+
+    let deps = app.inspect_department_dependencies(120).await.unwrap();
+    assert_eq!(deps.assigned_scales.len(), 1);
+    assert_eq!(deps.assigned_scales[0].id, scale_id);
+    assert_eq!(deps.config_profile_count, 1);
+    assert!(deps.has_exclusions);
+
+    // Without confirm_unassign -> rejected
+    assert!(app.delete_department(120, false).await.is_err());
+
+    // With confirm_unassign=true -> succeeds atomically
+    let deleted = app.delete_department(120, true).await.unwrap();
+    assert_eq!(deleted.did, 120);
+    assert_eq!(deleted.unassigned_scales, 1);
+    assert_eq!(deleted.deleted_profiles, 1);
+
+    assert!(app.list_departments().await.unwrap().is_empty());
+    assert_eq!(
+        app.master_tables_repo()
+            .list_deleted_departments(DEFAULT_LOCAL_STORE_ID)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let scale_after = app
+        .scale_repo()
+        .get_by_id(DEFAULT_LOCAL_STORE_ID, scale_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(scale_after.department_id, None);
+}
