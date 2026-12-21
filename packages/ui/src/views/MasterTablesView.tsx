@@ -1,7 +1,6 @@
 import {
   type BarcodeFormat,
   DEFAULT_STORE_ID,
-  type Department,
   type Scale,
   type StoredText,
   type Tare,
@@ -16,6 +15,7 @@ import { useState } from "react";
 import { Button } from "../components/button.js";
 import { DataTable } from "../components/data-table.js";
 import { useOpenScaleTransport } from "../providers/OpenScaleProvider.js";
+import { DepartmentsTab } from "./DepartmentsTab.js";
 
 type SubTab = "departments" | "tares" | "taxes" | "texts" | "barcodes";
 
@@ -45,10 +45,6 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
   const [nameInput, setNameInput] = useState("");
   const [extraInput, setExtraInput] = useState("");
 
-  const deptsQuery = useQuery({
-    queryKey: ["departments"],
-    queryFn: () => transport.listDepartments?.() ?? Promise.resolve([]),
-  });
   const taresQuery = useQuery({
     queryKey: ["tares"],
     queryFn: () => transport.listTares?.() ?? Promise.resolve([]),
@@ -82,15 +78,7 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
       return;
     }
 
-    if (subTab === "departments") {
-      await transport.upsertDepartment?.({
-        id: crypto.randomUUID(),
-        did: numId,
-        name: nameInput.trim(),
-        meta: makeMeta(),
-      });
-      await queryClient.invalidateQueries({ queryKey: ["departments"] });
-    } else if (subTab === "tares") {
+    if (subTab === "tares") {
       await transport.upsertTare?.({
         id: crypto.randomUUID(),
         cid: numId,
@@ -144,10 +132,6 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
     );
   };
 
-  const deptCols: ColumnDef<Department>[] = [
-    { accessorKey: "did", header: t("masterTables.columns.did") },
-    { accessorKey: "name", header: t("masterTables.columns.name") },
-  ];
   const tareCols: ColumnDef<Tare>[] = [
     { accessorKey: "cid", header: t("masterTables.columns.cid") },
     { accessorKey: "name", header: t("masterTables.columns.name") },
@@ -225,22 +209,24 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
-        <input
-          type="number"
-          value={idInput}
-          onChange={(ev) => setIdInput(ev.target.value)}
-          placeholder={t("masterTables.idPlaceholder")}
-          className="w-20 rounded-md border border-border bg-background px-2 py-1"
-        />
-        <input
-          type="text"
-          value={nameInput}
-          onChange={(ev) => setNameInput(ev.target.value)}
-          placeholder={t("masterTables.namePlaceholder")}
-          className="min-w-44 flex-1 rounded-md border border-border bg-background px-2 py-1"
-        />
-        {subTab !== "departments" && (
+      {subTab === "departments" ? (
+        <DepartmentsTab scales={scales} onStatus={onStatus} />
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
+          <input
+            type="number"
+            value={idInput}
+            onChange={(ev) => setIdInput(ev.target.value)}
+            placeholder={t("masterTables.idPlaceholder")}
+            className="w-20 rounded-md border border-border bg-background px-2 py-1"
+          />
+          <input
+            type="text"
+            value={nameInput}
+            onChange={(ev) => setNameInput(ev.target.value)}
+            placeholder={t("masterTables.namePlaceholder")}
+            className="min-w-44 flex-1 rounded-md border border-border bg-background px-2 py-1"
+          />
           <input
             type="text"
             value={extraInput}
@@ -248,18 +234,10 @@ export function MasterTablesView({ scales, onStatus }: MasterTablesViewProps) {
             placeholder={extraPlaceholder}
             className="min-w-44 flex-1 rounded-md border border-border bg-background px-2 py-1"
           />
-        )}
-        <Button size="sm" onClick={() => void handleSave()}>
-          {t("common.save")}
-        </Button>
-      </div>
-
-      {subTab === "departments" && (
-        <DataTable
-          columns={deptCols}
-          data={deptsQuery.data ?? []}
-          emptyMessage={t("common.noData")}
-        />
+          <Button size="sm" onClick={() => void handleSave()}>
+            {t("common.save")}
+          </Button>
+        </div>
       )}
       {subTab === "tares" && (
         <DataTable
