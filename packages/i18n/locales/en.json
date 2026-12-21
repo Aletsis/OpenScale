@@ -135,6 +135,8 @@
       "noBranch": "No branch assigned",
       "department": "Department",
       "noDepartment": "No department assigned",
+      "departmentIncompatible": "incompatible with this family",
+      "departmentIncompatibleWarning": "The selected department is outside the range supported by this scale's family.",
       "ipAddress": "IP Address",
       "dataPort": "Data Port",
       "servicePort": "Service Port (XS)",
@@ -1159,6 +1161,59 @@
       "syncError": "Master table sync error: {{error}}",
       "invalidId": "Invalid numeric ID.",
       "saved": "Saved {{tab}} #{{id}}."
+    },
+    "departments": {
+      "createBanner": "New department",
+      "editingBanner": "Editing department DID {{did}}",
+      "compatibility": "Families",
+      "mediaId": "Icon (MEID)",
+      "mediaIdPlaceholder": "MEID (optional)",
+      "clearMedia": "Clear icon",
+      "pickMedia": "Browse media",
+      "actions": "Actions",
+      "editAction": "Edit department {{did}}",
+      "deleteAction": "Delete department {{did}}",
+      "rangeHint": "Recommended range: {{range}}",
+      "validation": {
+        "invalid_did": "DID must be an integer greater than or equal to 0.",
+        "did_over_max": "DID cannot exceed 999999.",
+        "did_zero_xti_only": "DID 0 is not supported by XTi scales (use 1–999999).",
+        "did_over_99_xs_only": "XS scales only support DID 0 to 99.",
+        "empty_name": "Department name is required.",
+        "name_over_250_bytes": "Department name exceeds the 250-byte UTF-8 limit.",
+        "meid_over_256_bytes": "Media ID (MEID) exceeds the 256-byte limit.",
+        "did_xs_only_warning": "DID 0 will only be sent to XS scales (XTi scales will skip it).",
+        "did_xti_only_warning": "DID above 99 will only be sent to XTi scales (XS scales will skip it).",
+        "xs_name_truncated_warning": "Exceeds 20 bytes on XS; XS will truncate it to: \"{{preview}}\".",
+        "xs_non_cp1252_warning": "Contains characters outside Windows-1252; XS will display: \"{{preview}}\"."
+      },
+      "mediaPicker": {
+        "title": "Select icon from XTi scale",
+        "description": "Choose an image from the connected XTi scale's MEDIA table.",
+        "search": "Search by ID or name..."
+      },
+      "delete": {
+        "title": "Delete department {{did}} — {{name}}",
+        "confirmButton": "Delete department",
+        "moveInstead": "Move department",
+        "blocked": "Cannot delete: referenced by {{plus}} active PLU(s) and {{keys}} keyboard key(s). Move the department first.",
+        "unassignWarning": "This department is assigned to {{scales}} scale(s) and has {{profiles}} config profile(s). Deleting will unassign them.",
+        "unassignCheckbox": "I confirm unassigning scales and removing config profiles.",
+        "safeHint": "This department has no PLUs, keyboard keys, or scales assigned. It will be soft-deleted.",
+        "success": "Department {{did}} deleted."
+      },
+      "sync": {
+        "button": "Sync departments",
+        "title": "Sync departments to scales",
+        "description": "Send compatible departments (and optionally deletions) to the selected scales.",
+        "targetLabel": "Target",
+        "allScales": "All scales ({{count}})",
+        "includeDeletions": "Include deleted departments",
+        "run": "Sync now",
+        "completed": "Sync completed: {{count}} department(s) sent across {{scales}} scale(s).",
+        "scaleSummary": "Sent: {{sent}} · Deleted: {{deleted}} · Skipped out of range: {{skipped}} · Failed: {{failed}}",
+        "skippedList": "Skipped out-of-range DIDs: {{dids}}"
+      }
     }
   },
   "reports": {

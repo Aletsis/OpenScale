@@ -135,6 +135,8 @@
       "noBranch": "Sin sucursal asignada",
       "department": "Departamento",
       "noDepartment": "Sin departamento asignado",
+      "departmentIncompatible": "incompatible con esta familia",
+      "departmentIncompatibleWarning": "El departamento seleccionado está fuera del rango soportado por la familia de esta báscula.",
       "ipAddress": "Dirección IP",
       "dataPort": "Puerto de datos",
       "servicePort": "Puerto de servicio (XS)",
@@ -1159,6 +1161,59 @@
       "syncError": "Error al sincronizar tablas maestras: {{error}}",
       "invalidId": "ID numérico inválido.",
       "saved": "Guardado en {{tab}} #{{id}}."
+    },
+    "departments": {
+      "createBanner": "Nuevo departamento",
+      "editingBanner": "Editando departamento DID {{did}}",
+      "compatibility": "Familias",
+      "mediaId": "Icono (MEID)",
+      "mediaIdPlaceholder": "MEID (opcional)",
+      "clearMedia": "Quitar icono",
+      "pickMedia": "Explorar medios",
+      "actions": "Acciones",
+      "editAction": "Editar departamento {{did}}",
+      "deleteAction": "Eliminar departamento {{did}}",
+      "rangeHint": "Rango recomendado: {{range}}",
+      "validation": {
+        "invalid_did": "El DID debe ser un número entero mayor o igual a 0.",
+        "did_over_max": "El DID no puede superar 999999.",
+        "did_zero_xti_only": "El DID 0 no es compatible con básculas XTi (usa 1–999999).",
+        "did_over_99_xs_only": "Las básculas XS solo admiten DID de 0 a 99.",
+        "empty_name": "El nombre del departamento es obligatorio.",
+        "name_over_250_bytes": "El nombre supera el límite de 250 bytes UTF-8.",
+        "meid_over_256_bytes": "El ID de medio (MEID) supera el límite de 256 bytes.",
+        "did_xs_only_warning": "DID 0 solo se enviará a básculas XS (las XTi lo omitirán).",
+        "did_xti_only_warning": "DID mayor a 99 solo se enviará a básculas XTi (las XS lo omitirán).",
+        "xs_name_truncated_warning": "Excede 20 bytes en XS; en XS se truncará a: \"{{preview}}\".",
+        "xs_non_cp1252_warning": "Contiene caracteres fuera de Windows-1252; en XS se verá como: \"{{preview}}\"."
+      },
+      "mediaPicker": {
+        "title": "Seleccionar icono desde báscula XTi",
+        "description": "Elige un medio de la tabla MEDIA de la báscula XTi conectada.",
+        "search": "Buscar por ID o nombre..."
+      },
+      "delete": {
+        "title": "Eliminar departamento {{did}} — {{name}}",
+        "confirmButton": "Eliminar departamento",
+        "moveInstead": "Mover departamento",
+        "blocked": "No se puede eliminar: tiene {{plus}} PLU(s) activo(s) y {{keys}} tecla(s) de teclado asignada(s). Mueve el departamento primero.",
+        "unassignWarning": "Este departamento está asignado a {{scales}} báscula(s) y tiene {{profiles}} perfil(es) de configuración. Al eliminar se desasignarán.",
+        "unassignCheckbox": "Confirmo desasignar las básculas y limpiar los perfiles de configuración.",
+        "safeHint": "Este departamento no tiene PLUs, teclas ni básculas asignadas. Se marcará como eliminado.",
+        "success": "Departamento {{did}} eliminado."
+      },
+      "sync": {
+        "button": "Sincronizar departamentos",
+        "title": "Sincronizar departamentos a básculas",
+        "description": "Envía los departamentos compatibles (y opcionalmente eliminaciones) a las básculas seleccionadas.",
+        "targetLabel": "Destino",
+        "allScales": "Todas las básculas ({{count}})",
+        "includeDeletions": "Incluir departamentos eliminados",
+        "run": "Sincronizar ahora",
+        "completed": "Sincronización completada: {{count}} departamento(s) enviado(s) en {{scales}} báscula(s).",
+        "scaleSummary": "Enviados: {{sent}} · Eliminados: {{deleted}} · Omitidos por rango: {{skipped}} · Fallidos: {{failed}}",
+        "skippedList": "DIDs omitidos por rango: {{dids}}"
+      }
     }
   },
   "reports": {
