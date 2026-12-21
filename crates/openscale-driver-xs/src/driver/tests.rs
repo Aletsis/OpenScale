@@ -112,6 +112,7 @@ async fn spawn_mock_xs_server() -> u16 {
         let mut machine_params_raw = vec![0u8; 80];
         machine_params_raw[0x0C] = 1; // default_barcode_id = 1
         machine_params_raw[0x30] = 80; // label_print_speed = 80
+        let mut dept_names: BTreeMap<u8, Vec<u8>> = BTreeMap::from([(1, b"CARNICERIA\0".to_vec())]);
         let mut dept_assign_raw = vec![0u8; 32];
         dept_assign_raw[0] = 1; // default department ID = 1 for standalone net_id=0
         dept_assign_raw[3] = 9; // another scale's slot to verify Read-Modify-Write preservation
@@ -226,11 +227,23 @@ async fn spawn_mock_xs_server() -> u16 {
                     }
                 }
                 (CMD_DEPT_NAMES, ACTION_REQUEST) => {
-                    let mut out = vec![payload[0]];
-                    out.extend_from_slice(b"CARNICERIA\0");
+                    let did = payload[0];
+                    let mut out = vec![did];
+                    if let Some(name) = dept_names.get(&did) {
+                        out.extend_from_slice(name);
+                    } else {
+                        out.push(0);
+                    }
                     (STATUS_SUCCESS, out)
                 }
-                (CMD_DEPT_NAMES, ACTION_UPDATE) => (STATUS_SUCCESS, vec![]),
+                (CMD_DEPT_NAMES, ACTION_UPDATE) => {
+                    if let Some((&did, rest)) = payload.split_first() {
+                        dept_names.insert(did, rest.to_vec());
+                        (STATUS_SUCCESS, vec![])
+                    } else {
+                        (-1108, vec![])
+                    }
+                }
                 (CMD_DEPT_ASSIGN, ACTION_REQUEST) => (STATUS_SUCCESS, dept_assign_raw.clone()),
                 (CMD_DEPT_ASSIGN, ACTION_UPDATE) => {
                     if payload.len() >= 32 {
@@ -510,10 +523,35 @@ async fn xs_driver_full_lifecycle_against_mock_tcp() {
     driver.delete_plu(key).await.unwrap();
     assert_eq!(driver.count_plus().await.unwrap(), 4);
 
-    // Master tables read/write lifecycle
+    // Master tables read/write/delete lifecycle
     let dept = driver.read_department(1).await.unwrap().unwrap();
     assert_eq!(dept.did, 1);
+    assert_eq!(dept.name, "CARNICERIA");
     driver.upsert_department(&dept).await.unwrap();
+
+    // Delete department clears the slot (`[DID, 0x00]`) so list_departments omits it.
+    let temp_dept = openscale_domain::Department {
+        id: new_id(),
+        did: 42,
+        name: "TEMPORAL".to_string(),
+        meta: SyncMetadata::new(store_id),
+    };
+    driver.upsert_department(&temp_dept).await.unwrap();
+    assert_eq!(
+        driver.read_department(42).await.unwrap().unwrap().name,
+        "TEMPORAL"
+    );
+    driver.delete_department(42).await.unwrap();
+    assert_eq!(driver.read_department(42).await.unwrap().unwrap().name, "");
+    assert!(
+        !driver
+            .list_departments()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.did == 42)
+    );
+    assert!(driver.delete_department(100).await.is_err());
 
     let tare = driver.read_tare(5).await.unwrap().unwrap();
     assert_eq!(tare.weight_grams, 25);

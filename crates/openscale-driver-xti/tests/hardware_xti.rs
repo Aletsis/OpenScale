@@ -429,3 +429,199 @@ async fn live_xti_plu_create_edit_price_delete_test() {
     );
     driver.disconnect().await.expect("disconnect XTi");
 }
+
+/// Strictly read-only inspection of `DEPT:READ` and `DEPT:READONE` on a physical XTi scale.
+#[tokio::test]
+#[ignore = "requires physical XTi scale reachable via OPENSCALE_TEST_XTI_IP"]
+async fn live_xti_read_only_departments_inspect_test() {
+    let ip = std::env::var("OPENSCALE_TEST_XTI_IP")
+        .expect("set OPENSCALE_TEST_XTI_IP to run live XTi DEPT inspection");
+
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, new_id()));
+    let info = driver.connect().await.expect("connect XTi");
+    println!("Connected XTi for DEPT inspect: {info:?}");
+
+    let raw_depts = driver.list_departments_raw().await.expect("DEPT:READ raw");
+    println!("DEPT:READ raw count: {}", raw_depts.len());
+    for (i, rec) in raw_depts.iter().enumerate() {
+        let printable: Vec<(String, String)> = rec
+            .iter()
+            .map(|(k, v)| (k.clone(), String::from_utf8_lossy(v).into_owned()))
+            .collect();
+        println!("  DEPT[{i}]: {printable:?}");
+    }
+
+    let depts = driver.list_departments().await.expect("DEPT:READ parsed");
+    println!("DEPT:READ parsed count: {}", depts.len());
+
+    if let Some(first) = depts.first() {
+        let single = driver
+            .read_department(first.did)
+            .await
+            .expect("DEPT:READONE existing")
+            .expect("existing DID should be returned by DEPT:READONE");
+        assert_eq!(single.did, first.did);
+        assert_eq!(single.name, first.name);
+        println!(
+            "DEPT:READONE existing DID={} ok: {:?}",
+            single.did, single.name
+        );
+    }
+
+    let missing_did = 999_998;
+    if !depts.iter().any(|d| d.did == missing_did) {
+        let missing = driver
+            .read_department(missing_did)
+            .await
+            .expect("DEPT:READONE missing should return Ok(None)");
+        assert!(
+            missing.is_none(),
+            "expected None for missing DID={missing_did}"
+        );
+        println!("DEPT:READONE missing DID={missing_did} returned Ok(None)");
+    }
+
+    driver.disconnect().await.expect("disconnect XTi");
+}
+
+/// Opt-in live CRUD test for creating, reading, updating, probing `MEID` preservation, and
+/// deleting a disposable department on a physical XTi scale.
+///
+/// Requires `OPENSCALE_TEST_XTI_IP` and `OPENSCALE_TEST_XTI_ALLOW_CRUD_DEPT=<did>`.
+/// Refuses to run if `<did>` already exists on the scale, and deletes it before finishing.
+#[tokio::test]
+#[ignore = "requires physical XTi scale and explicit OPENSCALE_TEST_XTI_ALLOW_CRUD_DEPT=<did>"]
+async fn live_xti_department_crud_test() {
+    let ip = std::env::var("OPENSCALE_TEST_XTI_IP")
+        .expect("set OPENSCALE_TEST_XTI_IP to run live XTi DEPT CRUD test");
+    let did: u32 = std::env::var("OPENSCALE_TEST_XTI_ALLOW_CRUD_DEPT")
+        .expect("set OPENSCALE_TEST_XTI_ALLOW_CRUD_DEPT=<did>")
+        .parse()
+        .expect("valid DID (1..=999999)");
+
+    let store_id = new_id();
+    let mut driver = XtiDriver::new(XtiDriverConfig::new(ip, store_id));
+    let info = driver.connect().await.expect("connect XTi");
+    println!("Connected XTi for DEPT CRUD test: {info:?}");
+
+    assert!(
+        driver
+            .read_department(did)
+            .await
+            .expect("check target DEPT absent before test")
+            .is_none(),
+        "refusing to overwrite existing DEPT DID={did} on physical XTi scale"
+    );
+
+    // 1. Create
+    let mut dept = openscale_domain::Department {
+        id: new_id(),
+        did,
+        name: "TEST OPENSCALE DEPT CREATE".to_string(),
+        meta: openscale_domain::SyncMetadata::new(store_id),
+    };
+    driver
+        .upsert_department(&dept)
+        .await
+        .expect("create DEPT on XTi");
+
+    let created = driver
+        .read_department(did)
+        .await
+        .expect("read created DEPT")
+        .expect("created DEPT should exist");
+    assert_eq!(created.did, did);
+    assert_eq!(created.name, "TEST OPENSCALE DEPT CREATE");
+    println!("1. Create OK: DID={} DESC={:?}", created.did, created.name);
+
+    let listed = driver
+        .list_departments()
+        .await
+        .expect("list DEPT after create");
+    assert!(
+        listed
+            .iter()
+            .any(|d| d.did == did && d.name == "TEST OPENSCALE DEPT CREATE"),
+        "created DEPT DID={did} not found in DEPT:READ"
+    );
+
+    // 2. Update
+    dept.name = "TEST OPENSCALE DEPT EDIT".to_string();
+    driver
+        .upsert_department(&dept)
+        .await
+        .expect("update DEPT on XTi");
+    let edited = driver
+        .read_department(did)
+        .await
+        .expect("read edited DEPT")
+        .expect("edited DEPT should exist");
+    assert_eq!(edited.did, did);
+    assert_eq!(edited.name, "TEST OPENSCALE DEPT EDIT");
+    println!("2. Update OK: DID={} DESC={:?}", edited.did, edited.name);
+
+    // 3. Probe whether DEPT:WRITE without MEID preserves or clears an existing MEID
+    let with_meid = vec![
+        ("DID".to_string(), did.to_string().into_bytes()),
+        ("DESC".to_string(), b"TEST OPENSCALE DEPT MEID".to_vec()),
+        ("MEID".to_string(), b"1".to_vec()),
+    ];
+    driver
+        .write_department_raw(&with_meid)
+        .await
+        .expect("DEPT:WRITE with MEID=1");
+    let raw_with_meid = driver
+        .read_department_raw(did)
+        .await
+        .expect("DEPT:READONE raw after MEID write")
+        .expect("DEPT should exist");
+    let meid_before = raw_with_meid
+        .get("MEID")
+        .map(|v| String::from_utf8_lossy(v).into_owned());
+    println!("3a. Raw after MEID=1 write: MEID={meid_before:?}");
+
+    dept.name = "TEST OPENSCALE DEPT AFTER MEID".to_string();
+    driver
+        .upsert_department(&dept)
+        .await
+        .expect("upsert DEPT without MEID");
+    let raw_after_upsert = driver
+        .read_department_raw(did)
+        .await
+        .expect("DEPT:READONE raw after upsert without MEID")
+        .expect("DEPT should exist");
+    let meid_after = raw_after_upsert
+        .get("MEID")
+        .map(|v| String::from_utf8_lossy(v).into_owned());
+    println!("3b. Raw after upsert without MEID: MEID={meid_after:?}");
+    assert_eq!(
+        meid_after.as_deref(),
+        Some("1"),
+        "upsert_department must preserve existing MEID icon on XTi"
+    );
+
+    // 4. Delete
+    driver
+        .delete_department(did)
+        .await
+        .expect("delete test DEPT on XTi");
+    let after_delete = driver
+        .read_department(did)
+        .await
+        .expect("verify deleted DEPT absent via READONE");
+    assert!(
+        after_delete.is_none(),
+        "expected DEPT DID={did} to be absent after DELETEONE, got {after_delete:?}"
+    );
+    let listed_after = driver
+        .list_departments()
+        .await
+        .expect("list DEPT after delete");
+    assert!(
+        !listed_after.iter().any(|d| d.did == did),
+        "deleted DEPT DID={did} still present in DEPT:READ"
+    );
+    println!("4. Delete OK: DID={did} absent from READONE and READ");
+
+    driver.disconnect().await.expect("disconnect XTi");
+}

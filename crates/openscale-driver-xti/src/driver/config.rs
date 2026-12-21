@@ -73,6 +73,35 @@ impl XtiDriver {
         Ok(())
     }
 
+    /// Lists raw wire field maps for all departments (`DEPT:READ`).
+    pub async fn list_departments_raw(
+        &mut self,
+    ) -> Result<Vec<BTreeMap<String, Vec<u8>>>, DriverError> {
+        let batch = self.send_instruction("DEPT", "READ", &[]).await?;
+        Ok(batch.records)
+    }
+
+    /// Reads the raw wire field map for a single department (`DEPT:READONE`).
+    pub async fn read_department_raw(
+        &mut self,
+        did: u32,
+    ) -> Result<Option<BTreeMap<String, Vec<u8>>>, DriverError> {
+        if did == 0 {
+            return Ok(None);
+        }
+        let fields = vec![("F1".to_string(), did.to_string().into_bytes())];
+        self.send_read_one("DEPT", &fields).await
+    }
+
+    /// Writes an arbitrary raw field map to `DEPT:WRITE` (used for diagnostics and hardware probes).
+    pub async fn write_department_raw(
+        &mut self,
+        fields: &[(String, Vec<u8>)],
+    ) -> Result<(), DriverError> {
+        let _ = self.send_instruction("DEPT", "WRITE", fields).await?;
+        Ok(())
+    }
+
     // --- Control & Maintenance (`DT`, `REB`, `ASSET`, `DIAG`) ---
 
     /// Updates the scale's real-time clock (`DT:WRITE`) with explicit `TSRC` and `TZOFF`.

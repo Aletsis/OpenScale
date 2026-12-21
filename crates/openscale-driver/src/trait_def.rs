@@ -79,6 +79,13 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("upsert_department"))
     }
 
+    /// Deletes a department by its department identifier (`DID`).
+    ///
+    /// The default implementation reports `Unsupported`.
+    async fn delete_department(&mut self, _did: u32) -> Result<(), DriverError> {
+        Err(DriverError::Unsupported("delete_department"))
+    }
+
     /// Reads a tare record by its tare identifier (`CID`).
     ///
     /// The default implementation reports `Unsupported`.
@@ -585,6 +592,10 @@ mod tests {
         assert!(matches!(
             block_on(drv.upsert_department(&dept)),
             Err(DriverError::Unsupported("upsert_department"))
+        ));
+        assert!(matches!(
+            block_on(drv.delete_department(1)),
+            Err(DriverError::Unsupported("delete_department"))
         ));
         assert!(matches!(
             block_on(drv.read_tare(1)),

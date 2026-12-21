@@ -286,7 +286,7 @@ Controla los modos de operación, impresión y hardware de la báscula (extraíd
 
 | Comando | `CMD` | `CVN` | Lectura (`'Q'`) | Escritura (`'U'`) | Respuesta validada |
 |---|---:|---:|---|---|---|
-| **Departamentos** (`DEPT_NAMES`) | `39` | `11` | 1 B `[DID]` (`0..99`) | `(2+len)` B `[DID]` + Nombre CP1252 + `\0` | 24 B: `byte[0]=DID`, `bytes[1..]=Nombre` CP1252 (ej. `DID 0="PRODUCTOS EL 100"`, `DID 1="GENERAL"`) |
+| **Departamentos** (`DEPT_NAMES`) | `39` | `11` | 1 B `[DID]` (`0..99`) | `(2+len)` B `[DID]` + Nombre CP1252 (máx. 20 B) + `\0`; borrado (`#444 DEPT:DELETEONE` en `mos.dll` `MosDeptNameMcash1::Format`) usa la misma `ACTION='U'` con 2 B `[DID, 0x00]`. `DIDRD`/`HDID` de los `.dri` no existen en `mos.dll` ni viajan en el protocolo binario. | 24 B: `byte[0]=DID`, `bytes[1..]=Nombre` CP1252 (ej. `DID 0="PRODUCTOS EL 100"`, `DID 1="GENERAL"`) |
 | **Taras / Contenedores** (`STORED_TARE`) | `19` | `5000` | **5 B** `[0,0,0,0,CID]` (`0..39`) | **5 B** `[CTV (uint32 BE gramos), CID]` | 8 B: `bytes[0..3]=CTV` (gramos, `uint32` BE), `byte[4]=CID` |
 | **Impuestos** (`TAX_RATES`) | `20` | `11` | **5 B** `[0,0,0,0,TXID]` (`0..9`) | **5 B** `[TR (uint32 BE centésimas %), TXID]` | 8 B: `bytes[0..3]=TR` (`1600` = `16.00%`, validado en `TXID 1`), `byte[4]=TXID` |
 | **Logos / Media** (`MEDIA`) | `37` | `7200` | 1 B `[MEID]` (`0..99`) | — | Nombre (offset `2..31`) + imagen **BMP** nativa desde offset `33` (`"BM"`, ej. `MEID 0="calimax"`, `MEID 1="blanquita bm"`) |

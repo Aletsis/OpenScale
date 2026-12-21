@@ -27,9 +27,9 @@ use crate::master_tables::{
     XS_MAX_OPERATOR_ID, XS_MIN_OPERATOR_ID, XS_OPERATOR_RECORD_LEN, XsBarcodeFormatDef,
     decode_barcode_format_read, decode_department_read, decode_media_asset_read,
     decode_operator_read, decode_stored_text_read, decode_tare_read, decode_tax_read,
-    encode_barcode_format_write, encode_department_write, encode_operator_write,
-    encode_stored_text_write, encode_tare_read, encode_tare_write, encode_tax_read,
-    encode_tax_write,
+    encode_barcode_format_write, encode_department_delete, encode_department_write,
+    encode_operator_write, encode_stored_text_write, encode_tare_read, encode_tare_write,
+    encode_tax_read, encode_tax_write,
 };
 use crate::network_params::NetworkParameters;
 use crate::protocol::{
@@ -395,6 +395,21 @@ impl ScaleDriver for XsDriver {
             Err(DriverError::Protocol {
                 code: Some(i32::from(status)),
                 message: format!("DEPT_NAMES write failed with status {status}"),
+            })
+        }
+    }
+
+    async fn delete_department(&mut self, did: u32) -> Result<(), DriverError> {
+        let payload = encode_department_delete(did)?;
+        let (status, _) = self
+            .send_command(CMD_DEPT_NAMES, ACTION_UPDATE, CVN_DEPT_NAMES, &payload)
+            .await?;
+        if status == STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(DriverError::Protocol {
+                code: Some(i32::from(status)),
+                message: format!("DEPT_NAMES delete failed with status {status}"),
             })
         }
     }
