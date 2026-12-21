@@ -28,6 +28,33 @@ use crate::scale_manager::ScaleManager;
 use crate::service_port::ServicePortPool;
 use crate::sync_engine::{SyncEngine, SyncItemFailure};
 
+/// Summary of a scale assigned to a department (used by dependency inspection).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepartmentScaleRef {
+    pub id: Uuid,
+    pub name: String,
+    pub ip_address: String,
+}
+
+/// Dependencies referencing a department in the local catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepartmentDependencies {
+    pub did: u32,
+    pub plu_count: usize,
+    pub keyboard_key_count: usize,
+    pub assigned_scales: Vec<DepartmentScaleRef>,
+    pub config_profile_count: usize,
+    pub has_exclusions: bool,
+}
+
+/// Outcome of deleting a department in the local catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepartmentDeleteResult {
+    pub did: u32,
+    pub unassigned_scales: usize,
+    pub deleted_profiles: usize,
+}
+
 /// A PLU's new prices; omitted secondary prices remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeItem {

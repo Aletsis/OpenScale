@@ -67,9 +67,9 @@ pub use migration_engine::{
 pub use move_delivery::{MoveDeliveryReport, ScaleMoveStatus};
 pub use scale_manager::{ScaleHandle, ScaleManager, forward_scale_events};
 pub use service::{
-    BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp, OperatorImportResult,
-    OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem, PriceChangeReport,
-    PriceChangeScaleResult,
+    BarcodeDeployReport, BarcodeScaleDeployResult, DepartmentDeleteResult, DepartmentDependencies,
+    DepartmentScaleRef, OpenScaleApp, OperatorImportResult, OperatorScaleSyncResult,
+    OperatorSyncReport, PriceChangeItem, PriceChangeReport, PriceChangeScaleResult,
 };
 pub use service_port::ServicePortPool;
 pub use sync_engine::{

@@ -264,6 +264,75 @@ pub(crate) async fn keyboards_to_rewrite(
     Ok(rewritten)
 }
 
+/// Counts keyboard keys (operations `301` and `316`) across the store's active saved keyboards
+/// that reference department `did`.
+pub(crate) async fn count_department_keyboard_keys(
+    executor: impl sqlx::SqliteExecutor<'_>,
+    store_id: &str,
+    did: u32,
+) -> Result<usize, StorageError> {
+    let rows = sqlx::query(
+        "SELECT definition_json, raw_xml FROM keyboard_designs WHERE store_id = ? AND deleted_at IS NULL",
+    )
+    .bind(store_id)
+    .fetch_all(executor)
+    .await?;
+
+    let target = u64::from(did);
+    let mut total = 0usize;
+    for row in rows {
+        let definition_json: String = row.try_get("definition_json")?;
+        let raw_xml: Option<String> = row.try_get("raw_xml")?;
+        let json_hits = serde_json::from_str::<serde_json::Value>(&definition_json)
+            .ok()
+            .map_or(0, |val| count_department_keys_in_json(&val, target));
+        if json_hits > 0 {
+            total += json_hits;
+        } else if let Some(xml) = raw_xml.as_deref() {
+            total += count_department_keys_in_xml(xml, target);
+        }
+    }
+    Ok(total)
+}
+
+fn count_department_keys_in_json(value: &serde_json::Value, did: u64) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let mut count = 0;
+            let op = map.get("operationId").and_then(Value::as_u64);
+            let r1 = map.get("reference1").and_then(Value::as_u64);
+            if op.is_some_and(|o| KEYBOARD_OPS_DEPARTMENT.contains(&o)) && r1 == Some(did) {
+                count += 1;
+            }
+            for child in map.values() {
+                count += count_department_keys_in_json(child, did);
+            }
+            count
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|child| count_department_keys_in_json(child, did))
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn count_department_keys_in_xml(xml: &str, did: u64) -> usize {
+    let mut count = 0;
+    for piece in xml.split("<key ").skip(1) {
+        let number = |name: &str| {
+            xml_property(piece, name).and_then(|range| piece[range].trim().parse::<u64>().ok())
+        };
+        if number("operation_id").is_some_and(|o| KEYBOARD_OPS_DEPARTMENT.contains(&o))
+            && number("reference_1") == Some(did)
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// Applies `remap` to the store's saved keyboards and returns how many changed.
 pub(crate) async fn rewrite_keyboards(
     conn: &mut SqliteConnection,
