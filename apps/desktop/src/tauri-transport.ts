@@ -15,6 +15,8 @@ import type {
   DatabaseRestoreResult,
   DeltaSyncPreview,
   Department,
+  DepartmentDeleteResult,
+  DepartmentDependencies,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
@@ -219,6 +221,17 @@ export class TauriIpcTransport implements OpenScaleTransport {
 
   upsertDepartment(dept: Department): Promise<Department> {
     return invoke<Department>("upsert_department", { dept });
+  }
+
+  inspectDepartmentDependencies(did: number): Promise<DepartmentDependencies> {
+    return invoke<DepartmentDependencies>("inspect_department_dependencies", { did });
+  }
+
+  deleteDepartment(did: number, confirmUnassign: boolean): Promise<DepartmentDeleteResult> {
+    return invoke<DepartmentDeleteResult>("delete_department", {
+      did,
+      confirmUnassign,
+    });
   }
 
   listTares(): Promise<Tare[]> {

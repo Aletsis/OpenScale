@@ -512,6 +512,27 @@ export interface Department {
   meta: SyncMetadata;
 }
 
+export interface DepartmentScaleRef {
+  id: string;
+  name: string;
+  ip_address: string;
+}
+
+export interface DepartmentDependencies {
+  did: number;
+  plu_count: number;
+  keyboard_key_count: number;
+  assigned_scales: DepartmentScaleRef[];
+  config_profile_count: number;
+  has_exclusions: boolean;
+}
+
+export interface DepartmentDeleteResult {
+  did: number;
+  unassigned_scales: number;
+  deleted_profiles: number;
+}
+
 export interface Tare {
   id: string;
   cid: number;

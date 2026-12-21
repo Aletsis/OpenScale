@@ -204,6 +204,12 @@ impl ScaleDriver for SimScale {
         })
     }
 
+    async fn delete_department(&mut self, did: u32) -> Result<(), DriverError> {
+        self.write(format!("-dept {did}"), |s| {
+            s.departments.remove(&did);
+        })
+    }
+
     async fn read_machine_config_json(
         &mut self,
         _machine_id: Option<&str>,

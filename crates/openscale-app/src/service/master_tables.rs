@@ -8,9 +8,15 @@ use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
-use super::{BarcodeDeployReport, BarcodeScaleDeployResult, OpenScaleApp};
+use super::{
+    BarcodeDeployReport, BarcodeScaleDeployResult, DepartmentDeleteResult, DepartmentDependencies,
+    DepartmentScaleRef, OpenScaleApp,
+};
 use crate::error::AppError;
+use crate::key_remap::count_department_keyboard_keys;
 use crate::move_delivery::accepts_did;
+use openscale_storage::StorageError;
+use sqlx::Row;
 
 impl OpenScaleApp {
     pub async fn list_departments(&self) -> Result<Vec<Department>, AppError> {
@@ -60,6 +66,124 @@ impl OpenScaleApp {
         )
         .await;
         Ok(saved)
+    }
+
+    /// Inspects catalog, keyboard, scale, and configuration dependencies for a department `DID`.
+    pub async fn inspect_department_dependencies(
+        &self,
+        did: u32,
+    ) -> Result<DepartmentDependencies, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        let mut conn = self.db.pool().acquire().await.map_err(StorageError::from)?;
+        inspect_department_deps_with(&mut conn, self.store_id, did).await
+    }
+
+    /// Safely soft-deletes a department from the local catalog.
+    ///
+    /// - Blocks if any active PLU or saved keyboard department key (`301`/`316`) references `did`.
+    /// - Requires `confirm_unassign = true` when scales or config profiles reference the department,
+    ///   in which case they are unassigned/cleaned atomically in the same transaction.
+    pub async fn delete_department(
+        &self,
+        did: u32,
+        confirm_unassign: bool,
+    ) -> Result<DepartmentDeleteResult, AppError> {
+        self.authorize(Permission::ManageMasterTables)?;
+        let mut tx = self.db.pool().begin().await.map_err(StorageError::from)?;
+        let store_str = self.store_id.to_string();
+
+        let dept_row = sqlx::query(
+            "SELECT id FROM departments WHERE store_id = ? AND did = ? AND deleted_at IS NULL",
+        )
+        .bind(&store_str)
+        .bind(i64::from(did))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(StorageError::from)?;
+
+        let Some(dept_row) = dept_row else {
+            return Err(AppError::Validation(format!(
+                "department DID {did} not found"
+            )));
+        };
+        let dept_id_str: String = dept_row.try_get("id").map_err(StorageError::from)?;
+
+        let deps = inspect_department_deps_with(&mut tx, self.store_id, did).await?;
+        if deps.plu_count > 0 || deps.keyboard_key_count > 0 {
+            return Err(AppError::Validation(format!(
+                "Cannot delete department {did}: referenced by {} PLU(s) and {} keyboard key(s). Move the department first.",
+                deps.plu_count, deps.keyboard_key_count
+            )));
+        }
+        if (!deps.assigned_scales.is_empty() || deps.config_profile_count > 0) && !confirm_unassign
+        {
+            return Err(AppError::Validation(format!(
+                "Deleting department {did} requires confirmation to unassign {} scale(s) and remove {} config profile(s).",
+                deps.assigned_scales.len(),
+                deps.config_profile_count
+            )));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let unassigned_scales = sqlx::query(
+            "UPDATE scales SET department_id = NULL, updated_at = ? WHERE store_id = ? AND department_id = ?",
+        )
+        .bind(&now)
+        .bind(&store_str)
+        .bind(&dept_id_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(StorageError::from)?
+        .rows_affected() as usize;
+
+        let branch_dept_suffix = format!("%:{dept_id_str}");
+        let deleted_profiles = sqlx::query(
+            "DELETE FROM scale_config_profiles WHERE store_id = ? AND ((scope = 'department' AND target_id = ?) OR (scope = 'branch_department' AND target_id LIKE ?))",
+        )
+        .bind(&store_str)
+        .bind(&dept_id_str)
+        .bind(&branch_dept_suffix)
+        .execute(&mut *tx)
+        .await
+        .map_err(StorageError::from)?
+        .rows_affected() as usize;
+
+        sqlx::query("DELETE FROM department_family_exclusions WHERE store_id = ? AND did = ?")
+            .bind(&store_str)
+            .bind(i64::from(did))
+            .execute(&mut *tx)
+            .await
+            .map_err(StorageError::from)?;
+
+        sqlx::query(
+            "UPDATE departments SET deleted_at = ?, updated_at = ?, sync_version = sync_version + 1 WHERE store_id = ? AND did = ? AND deleted_at IS NULL",
+        )
+        .bind(&now)
+        .bind(&now)
+        .bind(&store_str)
+        .bind(i64::from(did))
+        .execute(&mut *tx)
+        .await
+        .map_err(StorageError::from)?;
+
+        tx.commit().await.map_err(StorageError::from)?;
+
+        let result = DepartmentDeleteResult {
+            did,
+            unassigned_scales,
+            deleted_profiles,
+        };
+        self.record_audit(
+            "delete_department",
+            "department",
+            Some(did.to_string()),
+            Some(json!({
+                "unassigned_scales": result.unassigned_scales,
+                "deleted_profiles": result.deleted_profiles,
+            })),
+        )
+        .await;
+        Ok(result)
     }
 
     pub async fn list_tares(&self) -> Result<Vec<Tare>, AppError> {
@@ -643,4 +767,87 @@ impl OpenScaleApp {
     }
 
     // --- Branch Operators (1..=99, XS) ---
+}
+
+async fn inspect_department_deps_with(
+    conn: &mut sqlx::SqliteConnection,
+    store_id: Uuid,
+    did: u32,
+) -> Result<DepartmentDependencies, AppError> {
+    let store_str = store_id.to_string();
+    let did_i64 = i64::from(did);
+
+    let plu_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM plus WHERE store_id = ? AND did = ? AND deleted_at IS NULL",
+    )
+    .bind(&store_str)
+    .bind(did_i64)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+
+    let keyboard_key_count = count_department_keyboard_keys(&mut *conn, &store_str, did).await?;
+
+    let dept_id_opt: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM departments WHERE store_id = ? AND did = ? AND deleted_at IS NULL",
+    )
+    .bind(&store_str)
+    .bind(did_i64)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+
+    let (assigned_scales, config_profile_count) = if let Some(dept_id_str) = dept_id_opt {
+        let scale_rows = sqlx::query(
+            "SELECT id, name, ip_address FROM scales WHERE store_id = ? AND department_id = ? ORDER BY name ASC",
+        )
+        .bind(&store_str)
+        .bind(&dept_id_str)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StorageError::from)?;
+
+        let mut scales = Vec::with_capacity(scale_rows.len());
+        for row in scale_rows {
+            let id_str: String = row.try_get("id").map_err(StorageError::from)?;
+            scales.push(DepartmentScaleRef {
+                id: Uuid::parse_str(&id_str).map_err(StorageError::from)?,
+                name: row.try_get("name").map_err(StorageError::from)?,
+                ip_address: row.try_get("ip_address").map_err(StorageError::from)?,
+            });
+        }
+
+        let branch_dept_suffix = format!("%:{dept_id_str}");
+        let profile_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM scale_config_profiles WHERE store_id = ? AND ((scope = 'department' AND target_id = ?) OR (scope = 'branch_department' AND target_id LIKE ?))",
+        )
+        .bind(&store_str)
+        .bind(&dept_id_str)
+        .bind(&branch_dept_suffix)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(StorageError::from)?;
+
+        (scales, profile_count as usize)
+    } else {
+        (Vec::new(), 0)
+    };
+
+    let exclusion_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM department_family_exclusions WHERE store_id = ? AND did = ?",
+    )
+    .bind(&store_str)
+    .bind(did_i64)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+
+    Ok(DepartmentDependencies {
+        did,
+        plu_count: plu_count as usize,
+        keyboard_key_count,
+        assigned_scales,
+        config_profile_count,
+        has_exclusions: exclusion_count > 0,
+    })
 }
