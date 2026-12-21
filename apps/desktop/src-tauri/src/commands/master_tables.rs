@@ -1,6 +1,4 @@
-use openscale_app::{
-    BarcodeDeployReport, DepartmentDeleteResult, DepartmentDependencies,
-};
+use openscale_app::{BarcodeDeployReport, DepartmentDeleteResult, DepartmentDependencies};
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, SalesSnapshot, ScaleFamily, ScaleSalesReport,
     StoredText, Tare, TaxRate,
