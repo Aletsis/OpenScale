@@ -13,10 +13,11 @@ use tokio::net::TcpStream;
 use crate::codec::{plu_to_xti_fields_with_max_ft, xti_record_to_plu};
 use crate::control::{XtiDateTimeOptions, XtiRebootType, parse_xti_datetime};
 use crate::master_tables::{
-    barcode_from_xti_record, barcode_to_xti_fields, dept_from_xti_record, dept_to_xti_fields,
-    keyboard_from_xti_record, label_from_xti_record, label_to_xti_fields, map_xti_text_table,
-    media_from_xti_record, stored_text_from_xti_record, stored_text_to_xti_fields,
-    tare_from_xti_record, tare_to_xti_fields, tax_from_xti_record, tax_to_xti_fields,
+    XTI_MAX_DID, barcode_from_xti_record, barcode_to_xti_fields, dept_from_xti_record,
+    dept_to_xti_fields, keyboard_from_xti_record, label_from_xti_record, label_to_xti_fields,
+    map_xti_text_table, media_from_xti_record, stored_text_from_xti_record,
+    stored_text_to_xti_fields, tare_from_xti_record, tare_to_xti_fields, tax_from_xti_record,
+    tax_to_xti_fields,
 };
 use crate::operators::{operator_from_xti_record, operator_to_xti_fields};
 use crate::protocol::read_banner;
@@ -305,8 +306,27 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn upsert_department(&mut self, dept: &Department) -> Result<(), DriverError> {
-        let fields = dept_to_xti_fields(dept)?;
+        let mut fields = dept_to_xti_fields(dept)?;
+        // On XTi firmware (verified on XTi200 5.1.4.270), omitting `MEID` in `DEPT:WRITE`
+        // clears any icon already assigned on the scale. Preserve it via READONE first.
+        if let Some(existing) = self.read_department_raw(dept.did).await?
+            && let Some(meid) = existing.get("MEID").filter(|v| !v.is_empty())
+        {
+            fields.push(("MEID".to_string(), meid.clone()));
+        }
         let _ = self.send_instruction("DEPT", "WRITE", &fields).await?;
+        Ok(())
+    }
+
+    async fn delete_department(&mut self, did: u32) -> Result<(), DriverError> {
+        if did == 0 || did > XTI_MAX_DID {
+            return Err(DriverError::Protocol {
+                code: None,
+                message: format!("XTi DEPT DID must be in 1..={XTI_MAX_DID}, got {did}"),
+            });
+        }
+        let fields = vec![("F1".to_string(), did.to_string().into_bytes())];
+        let _ = self.send_instruction("DEPT", "DELETEONE", &fields).await?;
         Ok(())
     }
 

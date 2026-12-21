@@ -287,12 +287,18 @@ async fn spawn_mock_xti_server() -> u16 {
                     let did: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
                         .parse()
                         .unwrap();
-                    let recs = dept_store
-                        .get(&did)
-                        .cloned()
-                        .into_iter()
-                        .collect::<Vec<_>>();
-                    send_response(&mut socket, "0", &recs).await;
+                    if let Some(rec) = dept_store.get(&did).cloned() {
+                        send_response(&mut socket, "0", &[rec]).await;
+                    } else {
+                        send_response(&mut socket, "6", &[]).await;
+                    }
+                }
+                ("DEPT", "DELETEONE") => {
+                    let did: u32 = String::from_utf8_lossy(payload.get("F1").unwrap())
+                        .parse()
+                        .unwrap();
+                    dept_store.remove(&did);
+                    send_response(&mut socket, "0", &[]).await;
                 }
                 ("DEPT", "READ") => {
                     let recs: Vec<FieldPairs> = dept_store.values().cloned().collect();
@@ -805,8 +811,8 @@ async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
     let mut driver = XtiDriver::new(cfg);
     driver.connect().await.unwrap();
 
-    // 1. DEPT
-    let dept = Department {
+    // 1. DEPT (create, read, update preserving MEID, delete)
+    let mut dept = Department {
         id: new_id(),
         did: 1,
         name: "Carniceria".to_string(),
@@ -818,6 +824,34 @@ async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
         "Carniceria"
     );
     assert_eq!(driver.list_departments().await.unwrap().len(), 1);
+
+    // Seed MEID on scale and verify upsert_department preserves it when updating DESC.
+    driver
+        .write_department_raw(&[
+            ("DID".to_string(), b"1".to_vec()),
+            ("DESC".to_string(), b"Carniceria".to_vec()),
+            ("MEID".to_string(), b"42".to_vec()),
+        ])
+        .await
+        .unwrap();
+    dept.name = "Carniceria Premium".to_string();
+    driver.upsert_department(&dept).await.unwrap();
+    let raw_dept = driver.read_department_raw(1).await.unwrap().unwrap();
+    assert_eq!(raw_dept.get("DESC").unwrap(), b"Carniceria Premium");
+    assert_eq!(raw_dept.get("MEID").unwrap(), b"42");
+
+    // Delete disposable department and verify READONE returns None (STATUS=6).
+    let temp_dept = Department {
+        id: new_id(),
+        did: 55,
+        name: "Temporal".to_string(),
+        meta: SyncMetadata::new(store_id),
+    };
+    driver.upsert_department(&temp_dept).await.unwrap();
+    assert!(driver.read_department(55).await.unwrap().is_some());
+    driver.delete_department(55).await.unwrap();
+    assert!(driver.read_department(55).await.unwrap().is_none());
+    assert!(driver.delete_department(0).await.is_err());
 
     // Records without a usable DID are skipped; they must not hide the valid ones.
     for did in ["0", "1000000"] {

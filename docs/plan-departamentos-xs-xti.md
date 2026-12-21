@@ -141,10 +141,12 @@ Rama `feat/xti-department-coexistence`, con commits propios por fase. Van en ord
 cualquier momento antes de la 4.
 
 ### Fase 0 — Comprobar en báscula real
-- [ ] Guardar la respuesta de `DEPT:READ` de una XTi: campos, `DESC` vacíos y si existe el 999999.
-- [ ] Con un departamento de prueba, comprobar si `DEPT:WRITE` sin `MEID` **borra el icono** que tenía.
-- [ ] Comprobar si se puede borrar un departamento en XTi (`DEPT:DELETEONE`) y en XS. El driver aún no lo permite; si
-      XS no lo admite, el nombre anterior quedará en la báscula y habrá que decirlo.
+- [x] Guardar la respuesta de `DEPT:READ` de una XTi: campos, `DESC` vacíos y si existe el 999999.
+      *(XTi200 `5.1.4.270`, esquema `5.1.0.0`: 99 registros `DID 1..99`, campos `DID`, `DESC`, `MEID`; sin `DESC` vacíos ni `999999`; `DEPT:READONE` devuelve `STATUS=6` cuando no existe).*
+- [x] Con un departamento de prueba, comprobar si `DEPT:WRITE` sin `MEID` **borra el icono** que tenía.
+      *(Confirmado en XTi200 `5.1.4.270`: omitir `MEID` en `DEPT:WRITE` lo limpia a `""`. `XtiDriver::upsert_department` ahora preserva el `MEID` existente mediante `DEPT:READONE` previo).*
+- [ ] Comprobar si se puede borrar un departamento en XTi (`DEPT:DELETEONE`) y en XS.
+      *(Confirmado en XTi200 `5.1.4.270`: `DEPT:DELETEONE` con `F1=DID` elimina el departamento y ya está implementado en `ScaleDriver::delete_department`; falta comprobar XS).*
 - [ ] Medir cuánto tarda mover unos 500 productos en cada familia.
 
 ### Fase 1 — Importar departamentos desde XTi
