@@ -306,14 +306,7 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn upsert_department(&mut self, dept: &Department) -> Result<(), DriverError> {
-        let mut fields = dept_to_xti_fields(dept)?;
-        // On XTi firmware (verified on XTi200 5.1.4.270), omitting `MEID` in `DEPT:WRITE`
-        // clears any icon already assigned on the scale. Preserve it via READONE first.
-        if let Some(existing) = self.read_department_raw(dept.did).await?
-            && let Some(meid) = existing.get("MEID").filter(|v| !v.is_empty())
-        {
-            fields.push(("MEID".to_string(), meid.clone()));
-        }
+        let fields = dept_to_xti_fields(dept)?;
         let _ = self.send_instruction("DEPT", "WRITE", &fields).await?;
         Ok(())
     }

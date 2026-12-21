@@ -263,11 +263,20 @@ pub async fn preview_import_from_scale(
                         remote.name = default_department_name(remote.did);
                     }
                     if let Some(local) = local_map.get(&remote.did) {
-                        let diffs = diff_department(local, &remote);
-                        // A scale without a name has nothing to contribute over the local one.
-                        if unnamed || diffs.is_empty() {
+                        if scale_family != ScaleFamily::AveryBerkelXti {
+                            // XS does not support MEID; never overwrite a local XTi media_id.
+                            remote.media_id = local.media_id.clone();
+                        }
+                        let diffs = diff_department(local, &remote, scale_family);
+                        // A scale without a name has nothing to contribute over the local one
+                        // unless it carries an XTi media_id update.
+                        if (unnamed && diffs.iter().all(|d| d.field == "name")) || diffs.is_empty()
+                        {
                             preview.unchanged_counts.departments += 1;
                         } else {
+                            if unnamed {
+                                remote.name = local.name.clone();
+                            }
                             let key = remote.did.to_string();
                             preview.conflicts.push(ImportConflict {
                                 category: ImportCategory::Department,
@@ -516,6 +525,7 @@ pub async fn preview_import_from_scale(
                 id: new_id(),
                 did,
                 name: default_department_name(did),
+                media_id: None,
                 meta: SyncMetadata::new(store_id),
             })
             .collect();
@@ -785,15 +795,27 @@ pub fn merge_imported_plu(local: &Plu, remote: &Plu, source_family: ScaleFamily)
     merged
 }
 
-fn diff_department(local: &Department, remote: &Department) -> Vec<FieldDiff> {
-    if local.name.trim() == remote.name.trim() {
-        return Vec::new();
+fn diff_department(
+    local: &Department,
+    remote: &Department,
+    scale_family: ScaleFamily,
+) -> Vec<FieldDiff> {
+    let mut diffs = Vec::new();
+    if local.name.trim() != remote.name.trim() {
+        diffs.push(FieldDiff {
+            field: "name".to_string(),
+            local_value: local.name.clone(),
+            remote_value: remote.name.clone(),
+        });
     }
-    vec![FieldDiff {
-        field: "name".to_string(),
-        local_value: local.name.clone(),
-        remote_value: remote.name.clone(),
-    }]
+    if scale_family == ScaleFamily::AveryBerkelXti && local.media_id != remote.media_id {
+        diffs.push(FieldDiff {
+            field: "media_id".to_string(),
+            local_value: local.media_id.clone().unwrap_or_default(),
+            remote_value: remote.media_id.clone().unwrap_or_default(),
+        });
+    }
+    diffs
 }
 
 fn diff_tare(local: &Tare, remote: &Tare) -> Vec<FieldDiff> {

@@ -54,8 +54,17 @@ pub trait BranchPort: Send + Sync {
 
 #[async_trait]
 pub trait MasterTablesPort: Send + Sync {
-    async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError>;
+    async fn upsert_department(&self, dept: &Department) -> Result<Department, StorageError>;
+    async fn get_department_by_did(
+        &self,
+        store_id: Uuid,
+        did: u32,
+    ) -> Result<Option<Department>, StorageError>;
     async fn list_departments(&self, store_id: Uuid) -> Result<Vec<Department>, StorageError>;
+    async fn list_deleted_departments(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<Department>, StorageError>;
     async fn upsert_tare(&self, tare: &Tare) -> Result<(), StorageError>;
     async fn list_tares(&self, store_id: Uuid) -> Result<Vec<Tare>, StorageError>;
     async fn upsert_tax_rate(&self, tax: &TaxRate) -> Result<(), StorageError>;
@@ -354,12 +363,27 @@ impl BranchPort for BranchRepository {
 
 #[async_trait]
 impl MasterTablesPort for MasterTablesRepository {
-    async fn upsert_department(&self, dept: &Department) -> Result<(), StorageError> {
+    async fn upsert_department(&self, dept: &Department) -> Result<Department, StorageError> {
         MasterTablesRepository::upsert_department(self, dept).await
+    }
+
+    async fn get_department_by_did(
+        &self,
+        store_id: Uuid,
+        did: u32,
+    ) -> Result<Option<Department>, StorageError> {
+        MasterTablesRepository::get_department_by_did(self, store_id, did).await
     }
 
     async fn list_departments(&self, store_id: Uuid) -> Result<Vec<Department>, StorageError> {
         MasterTablesRepository::list_departments(self, store_id).await
+    }
+
+    async fn list_deleted_departments(
+        &self,
+        store_id: Uuid,
+    ) -> Result<Vec<Department>, StorageError> {
+        MasterTablesRepository::list_deleted_departments(self, store_id).await
     }
 
     async fn upsert_tare(&self, tare: &Tare) -> Result<(), StorageError> {
@@ -897,6 +921,7 @@ mod tests {
                 id: new_id(),
                 did: 7,
                 name: "Deli".to_string(),
+                media_id: None,
                 meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
             })
             .await

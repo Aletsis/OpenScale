@@ -784,6 +784,7 @@ async fn import_scale_departments(
             id: new_id(),
             did: m.to_did,
             name,
+            media_id: None,
             meta: SyncMetadata::new(store_id),
         })
         .await?;

@@ -577,6 +577,7 @@ async fn service_master_tables_barcodes_labels_and_sales() {
         id: new_id(),
         did: 1,
         name: "Carnes".to_string(),
+        media_id: None,
         meta: meta.clone(),
     })
     .await
@@ -1287,6 +1288,7 @@ async fn failed_import_leaves_no_partial_catalog() {
             id: new_id(),
             did: 7,
             name: "FRUTAS".to_string(),
+            media_id: None,
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         }],
         tares: vec![],
