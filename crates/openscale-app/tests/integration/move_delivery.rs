@@ -483,3 +483,194 @@ async fn delta_sync_and_dedicated_department_sync_cover_mixed_fleet_and_deletion
     assert!(off_res.error.is_some());
     assert_eq!(off_res.sent, 0);
 }
+
+#[tokio::test]
+async fn department_sync_recovers_transient_errors_reports_failures_and_guards_active_plus() {
+    use async_trait::async_trait;
+    use openscale_domain::{Department, Plu, PluKey, Scale, ScaleStatus};
+    use openscale_driver::{DriverCapabilities, DriverError, ScaleDriver, ScaleInfo};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Clone, Copy)]
+    enum DeptFailMode {
+        TransientOnce,
+        ProtocolAlways,
+    }
+
+    struct DeptErrorDriver {
+        mode: DeptFailMode,
+        upsert_calls: Arc<AtomicUsize>,
+        delete_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ScaleDriver for DeptErrorDriver {
+        fn capabilities(&self) -> DriverCapabilities {
+            DriverCapabilities::xti_default()
+        }
+        async fn connect(&mut self) -> Result<ScaleInfo, DriverError> {
+            Ok(ScaleInfo {
+                family: Xti,
+                model: "XTi200".to_string(),
+                serial_number: Some("SN-ERR".to_string()),
+                firmware_version: "5.1.4.270".to_string(),
+                protocol_version: Some("5.1.0.0".to_string()),
+                mac_address: None,
+                requires_auth: false,
+            })
+        }
+        async fn disconnect(&mut self) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn ping(&mut self) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn get_info(&mut self) -> Result<ScaleInfo, DriverError> {
+            self.connect().await
+        }
+        async fn get_datetime(&mut self) -> Result<openscale_driver::ScaleDateTime, DriverError> {
+            Err(DriverError::Unsupported("get_datetime"))
+        }
+        async fn set_datetime(
+            &mut self,
+            _dt: openscale_driver::ScaleDateTime,
+        ) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn read_plu(&mut self, _key: PluKey) -> Result<Option<Plu>, DriverError> {
+            Ok(None)
+        }
+        async fn list_plus(
+            &mut self,
+            _from: Option<PluKey>,
+            _to: Option<PluKey>,
+        ) -> Result<Vec<Plu>, DriverError> {
+            Ok(vec![])
+        }
+        async fn count_plus(&mut self) -> Result<u64, DriverError> {
+            Ok(0)
+        }
+        async fn upsert_plu(&mut self, _plu: &Plu) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn change_price(
+            &mut self,
+            _key: PluKey,
+            _p1: MoneyCents,
+            _p2: Option<MoneyCents>,
+            _p3: Option<MoneyCents>,
+        ) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn delete_plu(&mut self, _key: PluKey) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn upsert_department(&mut self, _dept: &Department) -> Result<(), DriverError> {
+            let n = self.upsert_calls.fetch_add(1, Ordering::SeqCst);
+            match self.mode {
+                DeptFailMode::TransientOnce if n == 0 => Err(DriverError::Timeout),
+                DeptFailMode::TransientOnce => Ok(()),
+                DeptFailMode::ProtocolAlways => Err(DriverError::Protocol {
+                    code: Some(15),
+                    message: "dept rejected".to_string(),
+                }),
+            }
+        }
+        async fn delete_department(&mut self, _did: u32) -> Result<(), DriverError> {
+            let n = self.delete_calls.fetch_add(1, Ordering::SeqCst);
+            match self.mode {
+                DeptFailMode::TransientOnce if n == 0 => Err(DriverError::Timeout),
+                DeptFailMode::TransientOnce => Ok(()),
+                DeptFailMode::ProtocolAlways => Err(DriverError::Protocol {
+                    code: Some(15),
+                    message: "delete rejected".to_string(),
+                }),
+            }
+        }
+    }
+
+    let app = app_with(
+        &[(5, "LACTEOS"), (20, "BORRADO"), (30, "CON_PLU")],
+        &[(5, 100, "QUESO")],
+    )
+    .await;
+    // Soft-delete DID 20 (no PLUs) and DID 30 (then add an active PLU under DID 30 to guard it).
+    app.delete_department(20, false).await.unwrap();
+    app.delete_department(30, false).await.unwrap();
+    app.upsert_plu(product(30, 1, "ACTIVO")).await.unwrap();
+
+    let register_scale = |ip: &str, mode: DeptFailMode| {
+        let upsert_calls = Arc::new(AtomicUsize::new(0));
+        let delete_calls = Arc::new(AtomicUsize::new(0));
+        let scale = Scale {
+            id: new_id(),
+            branch_id: None,
+            department_id: None,
+            group_id: None,
+            name: format!("Scale {ip}"),
+            family: Xti,
+            ip_address: ip.to_string(),
+            data_port: 3002,
+            service_port: None,
+            serial_number: None,
+            mac_address: None,
+            firmware_version: None,
+            protocol_version: None,
+            model: None,
+            status: ScaleStatus::Online,
+            last_seen_at: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        };
+        let drv = DeptErrorDriver {
+            mode,
+            upsert_calls: Arc::clone(&upsert_calls),
+            delete_calls: Arc::clone(&delete_calls),
+        };
+        (scale, drv, upsert_calls, delete_calls)
+    };
+
+    // 1. Transient timeout on first upsert & delete recovers on reconnect; DID 30 is guarded by active PLU.
+    let (s_rec, drv_rec, up_rec, del_rec) =
+        register_scale("10.0.0.10", DeptFailMode::TransientOnce);
+    app.scale_repo().upsert(&s_rec).await.unwrap();
+    app.scales
+        .register_driver(s_rec.id, Box::new(drv_rec))
+        .await;
+    let delta_ok = app
+        .sync_scale_with_options(s_rec.id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!(delta_ok.sent_departments, 1);
+    assert_eq!(delta_ok.deleted_departments, 1); // DID 20 deleted; DID 30 skipped because active PLU 30:1 exists
+    assert_eq!(up_rec.load(Ordering::SeqCst), 2);
+    assert_eq!(del_rec.load(Ordering::SeqCst), 2);
+    assert!(delta_ok.warnings.is_empty());
+
+    // 2. Protocol errors on upsert & delete record warnings (no early abort) and increment `failed` in dedicated sync.
+    let (s_err, drv_err, _, _) = register_scale("10.0.0.11", DeptFailMode::ProtocolAlways);
+    app.scale_repo().upsert(&s_err).await.unwrap();
+    app.scales
+        .register_driver(s_err.id, Box::new(drv_err))
+        .await;
+    let delta_err = app
+        .sync_scale_with_options(s_err.id, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!(delta_err.sent_departments, 0);
+    assert_eq!(delta_err.deleted_departments, 0);
+    assert_eq!(delta_err.warnings.len(), 2);
+
+    let ded = app
+        .sync_departments_to_scales(vec![s_err.id], true)
+        .await
+        .unwrap();
+    assert_eq!(ded.scale_results.len(), 1);
+    let r = &ded.scale_results[0];
+    assert_eq!(r.sent, 0);
+    assert_eq!(r.deleted, 0);
+    assert_eq!(r.failed, 3); // 1 active upsert (DID 5) + 2 deleted (DID 20, DID 30)
+    assert_eq!(r.warnings.len(), 3);
+}
