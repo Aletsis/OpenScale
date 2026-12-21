@@ -518,6 +518,7 @@ async fn live_xti_department_crud_test() {
         id: new_id(),
         did,
         name: "TEST OPENSCALE DEPT CREATE".to_string(),
+        media_id: None,
         meta: openscale_domain::SyncMetadata::new(store_id),
     };
     driver
@@ -560,45 +561,34 @@ async fn live_xti_department_crud_test() {
     assert_eq!(edited.name, "TEST OPENSCALE DEPT EDIT");
     println!("2. Update OK: DID={} DESC={:?}", edited.did, edited.name);
 
-    // 3. Probe whether DEPT:WRITE without MEID preserves or clears an existing MEID
-    let with_meid = vec![
-        ("DID".to_string(), did.to_string().into_bytes()),
-        ("DESC".to_string(), b"TEST OPENSCALE DEPT MEID".to_vec()),
-        ("MEID".to_string(), b"1".to_vec()),
-    ];
-    driver
-        .write_department_raw(&with_meid)
-        .await
-        .expect("DEPT:WRITE with MEID=1");
-    let raw_with_meid = driver
-        .read_department_raw(did)
-        .await
-        .expect("DEPT:READONE raw after MEID write")
-        .expect("DEPT should exist");
-    let meid_before = raw_with_meid
-        .get("MEID")
-        .map(|v| String::from_utf8_lossy(v).into_owned());
-    println!("3a. Raw after MEID=1 write: MEID={meid_before:?}");
-
-    dept.name = "TEST OPENSCALE DEPT AFTER MEID".to_string();
+    // 3. Test MEID set & clear via Department.media_id
+    dept.name = "TEST OPENSCALE DEPT MEID".to_string();
+    dept.media_id = Some("1".to_string());
     driver
         .upsert_department(&dept)
         .await
-        .expect("upsert DEPT without MEID");
-    let raw_after_upsert = driver
-        .read_department_raw(did)
+        .expect("upsert DEPT with media_id=1");
+    let with_meid = driver
+        .read_department(did)
         .await
-        .expect("DEPT:READONE raw after upsert without MEID")
+        .expect("read DEPT after media_id=1")
         .expect("DEPT should exist");
-    let meid_after = raw_after_upsert
-        .get("MEID")
-        .map(|v| String::from_utf8_lossy(v).into_owned());
-    println!("3b. Raw after upsert without MEID: MEID={meid_after:?}");
-    assert_eq!(
-        meid_after.as_deref(),
-        Some("1"),
-        "upsert_department must preserve existing MEID icon on XTi"
-    );
+    assert_eq!(with_meid.media_id.as_deref(), Some("1"));
+    println!("3a. Set media_id OK: MEID={:?}", with_meid.media_id);
+
+    dept.name = "TEST OPENSCALE DEPT CLEAR MEID".to_string();
+    dept.media_id = None;
+    driver
+        .upsert_department(&dept)
+        .await
+        .expect("upsert DEPT clearing media_id");
+    let cleared_meid = driver
+        .read_department(did)
+        .await
+        .expect("read DEPT after clearing media_id")
+        .expect("DEPT should exist");
+    assert_eq!(cleared_meid.media_id, None);
+    println!("3b. Clear media_id OK: MEID={:?}", cleared_meid.media_id);
 
     // 4. Delete
     driver

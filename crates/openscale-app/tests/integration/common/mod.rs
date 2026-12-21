@@ -241,6 +241,7 @@ pub fn department(did: u32, name: &str) -> Department {
         id: new_id(),
         did,
         name: name.to_string(),
+        media_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     }
 }

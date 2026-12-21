@@ -402,15 +402,64 @@ async fn master_tables_sync_and_sales_snapshots_e2e() {
         .await;
 
     // Master tables CRUD
-    app.upsert_department(Department {
-        id: new_id(),
-        did: 1,
-        name: "CARNICERIA".to_string(),
-        meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
-    })
-    .await
-    .unwrap();
+    let saved_dept = app
+        .upsert_department(Department {
+            id: new_id(),
+            did: 1,
+            name: "CARNICERIA".to_string(),
+            media_id: Some("9".to_string()),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_dept.media_id.as_deref(), Some("9"));
     assert_eq!(app.list_departments().await.unwrap().len(), 1);
+
+    // Updating by DID preserves persisted UUID and rejects invalid inputs.
+    let updated_dept = app
+        .upsert_department(Department {
+            id: new_id(),
+            did: 1,
+            name: "CARNICERIA".to_string(),
+            media_id: Some("9".to_string()),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .unwrap();
+    assert_eq!(updated_dept.id, saved_dept.id);
+    assert!(
+        app.upsert_department(Department {
+            id: new_id(),
+            did: 1_000_000,
+            name: "Fuera de rango".to_string(),
+            media_id: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .is_err()
+    );
+    assert!(
+        app.upsert_department(Department {
+            id: new_id(),
+            did: 2,
+            name: "   ".to_string(),
+            media_id: None,
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .is_err()
+    );
+    assert!(
+        app.upsert_department(Department {
+            id: new_id(),
+            did: 2,
+            name: "Icono largo".to_string(),
+            media_id: Some("x".repeat(257)),
+            meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
+        })
+        .await
+        .is_err()
+    );
 
     app.upsert_tare(Tare {
         id: new_id(),
@@ -483,6 +532,7 @@ async fn importing_xti_departments_names_blanks_and_reports_missing_ones() {
         id: new_id(),
         did,
         name: name.to_string(),
+        media_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     };
     let scale_id = new_id();
@@ -613,6 +663,7 @@ async fn selective_import_with_conflict_resolution_e2e() {
         id: new_id(),
         did: 1,
         name: "CARNICERIA LOCAL".to_string(),
+        media_id: None,
         meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
     })
     .await
@@ -648,12 +699,14 @@ async fn selective_import_with_conflict_resolution_e2e() {
             id: new_id(),
             did: 1,
             name: "CARNICERIA BASCULA".to_string(),
+            media_id: None,
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         });
         st.departments.push(Department {
             id: new_id(),
             did: 2,
             name: "CREMERIA".to_string(),
+            media_id: None,
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         });
 

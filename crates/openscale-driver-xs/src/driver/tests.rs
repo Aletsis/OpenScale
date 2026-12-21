@@ -534,6 +534,7 @@ async fn xs_driver_full_lifecycle_against_mock_tcp() {
         id: new_id(),
         did: 42,
         name: "TEMPORAL".to_string(),
+        media_id: None,
         meta: SyncMetadata::new(store_id),
     };
     driver.upsert_department(&temp_dept).await.unwrap();

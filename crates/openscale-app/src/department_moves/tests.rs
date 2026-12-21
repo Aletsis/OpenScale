@@ -65,6 +65,7 @@ impl Shop {
                 id: new_id(),
                 did,
                 name: name.to_string(),
+                media_id: None,
                 meta: SyncMetadata::new(self.app.store_id),
             })
             .await

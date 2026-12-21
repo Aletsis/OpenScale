@@ -101,6 +101,7 @@ async fn live_xs_department_crud_test() {
         id: new_id(),
         did,
         name: "TEST XS CREATE".to_string(),
+        media_id: None,
         meta: openscale_domain::SyncMetadata::new(store_id),
     };
     driver

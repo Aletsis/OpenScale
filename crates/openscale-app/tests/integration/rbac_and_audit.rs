@@ -172,6 +172,7 @@ async fn rbac_enforces_role_permissions_and_records_actor_audit_trail() {
             id: new_id(),
             did: 1,
             name: "Carnicería".to_string(),
+            media_id: None,
             meta: SyncMetadata::new(DEFAULT_LOCAL_STORE_ID),
         })
         .await
