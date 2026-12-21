@@ -68,6 +68,7 @@ enum MoveAction {
     UpsertPlu,
     DefaultDepartment,
     DeletePlu,
+    DeleteDepartment,
 }
 
 impl MoveAction {
@@ -77,6 +78,7 @@ impl MoveAction {
             Self::UpsertPlu => "upsert_plu",
             Self::DefaultDepartment => "default_department",
             Self::DeletePlu => "delete_plu",
+            Self::DeleteDepartment => "delete_department",
         }
     }
 
@@ -86,6 +88,7 @@ impl MoveAction {
             Self::UpsertPlu,
             Self::DefaultDepartment,
             Self::DeletePlu,
+            Self::DeleteDepartment,
         ]
         .into_iter()
         .find(|a| a.as_str() == value)
@@ -267,6 +270,26 @@ fn tasks_for_scale(
         );
         task.depends_on = copy.and_then(|to| written.get(to)).cloned();
         tasks.push(task);
+    }
+
+    // Clean up vacated source department numbers once all PLUs and default department moved,
+    // unless another move in the same plan reuses that number as a destination.
+    let reused_targets: HashSet<u32> = moved.departments.iter().map(|d| d.to_did).collect();
+    for dept in moved.departments {
+        if reused_targets.contains(&dept.from_did)
+            || !accepts_did(family, dept.from_did)
+            || !accepts_did(family, dept.to_did)
+        {
+            continue;
+        }
+        if !tasks.is_empty() || assigned_did == Some(dept.from_did) {
+            tasks.push(NewTask::new(
+                &dept.move_id,
+                MoveAction::DeleteDepartment,
+                Some(dept.from_did),
+                None,
+            ));
+        }
     }
     tasks
 }
@@ -726,6 +749,9 @@ impl SyncEngine {
                 self.run_default_department(delivery, task).await?;
                 true
             }
+            (MoveAction::DeleteDepartment, _, Some(did)) => {
+                self.run_delete_department(delivery, did).await?
+            }
             _ => false,
         };
         self.set_task_status(&task.id, "done", None).await?;
@@ -853,6 +879,34 @@ impl SyncEngine {
             }
         }
         with_reconnect(handle, || handle.upsert_department(dept.clone())).await
+    }
+
+    async fn run_delete_department(
+        &self,
+        delivery: &mut Delivery<'_>,
+        did: u32,
+    ) -> Result<bool, AppError> {
+        // Do not remove a department if it was recreated locally or still has PLUs on this scale.
+        if delivery.departments.contains_key(&did) || delivery.known.iter().any(|k| k.did == did) {
+            return Ok(false);
+        }
+        let handle = delivery.handle;
+        match with_reconnect(handle, || handle.delete_department(did)).await {
+            Ok(()) => Ok(true),
+            Err(AppError::Driver(DriverError::Unsupported(_))) => {
+                delivery.warnings.push(format!(
+                    "La báscula no permite borrar el departamento {did}; el nombre anterior permanece."
+                ));
+                Ok(false)
+            }
+            Err(err) if is_transient_network_error(&err) => Err(err),
+            Err(err) => {
+                delivery.warnings.push(format!(
+                    "No se pudo borrar el departamento anterior {did} en la báscula: {err}"
+                ));
+                Ok(false)
+            }
+        }
     }
 
     /// Moves the scale's own default department along, if it was one of the moved ones.

@@ -46,6 +46,7 @@ enum ScaleCommand {
     },
     DeletePlu(PluKey, oneshot::Sender<Result<(), DriverError>>),
     UpsertDepartment(Department, oneshot::Sender<Result<(), DriverError>>),
+    DeleteDepartment(u32, oneshot::Sender<Result<(), DriverError>>),
     UpsertTare(Tare, oneshot::Sender<Result<(), DriverError>>),
     UpsertTaxRate(TaxRate, oneshot::Sender<Result<(), DriverError>>),
     UpsertStoredText(StoredText, u8, oneshot::Sender<Result<(), DriverError>>),
@@ -264,6 +265,15 @@ impl ScaleHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(ScaleCommand::UpsertDepartment(dept, tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn delete_department(&self, did: u32) -> Result<(), AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::DeleteDepartment(did, tx))
             .await
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
@@ -983,6 +993,9 @@ async fn run_scale_actor(
             }
             ScaleCommand::UpsertDepartment(dept, reply) => {
                 let _ = reply.send(driver.upsert_department(&dept).await);
+            }
+            ScaleCommand::DeleteDepartment(did, reply) => {
+                let _ = reply.send(driver.delete_department(did).await);
             }
             ScaleCommand::UpsertTare(tare, reply) => {
                 let _ = reply.send(driver.upsert_tare(&tare).await);
