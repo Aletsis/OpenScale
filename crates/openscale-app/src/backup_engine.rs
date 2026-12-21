@@ -2655,6 +2655,7 @@ mod tests {
                 id: new_id(),
                 did: 1,
                 name: "Carnes".to_string(),
+                media_id: Some("7".to_string()),
                 meta: meta.clone(),
             }],
             tares: vec![Tare {

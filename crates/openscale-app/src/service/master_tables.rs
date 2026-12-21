@@ -21,17 +21,45 @@ impl OpenScaleApp {
             .await?)
     }
 
-    pub async fn upsert_department(&self, dept: Department) -> Result<Department, AppError> {
+    pub async fn upsert_department(&self, mut dept: Department) -> Result<Department, AppError> {
         self.authorize(Permission::ManageMasterTables)?;
-        self.master_tables_repo().upsert_department(&dept).await?;
+        if dept.did > 999_999 {
+            return Err(AppError::Validation(format!(
+                "department DID {} out of range (0..=999999)",
+                dept.did
+            )));
+        }
+        dept.name = dept.name.trim().to_string();
+        if dept.name.is_empty() {
+            return Err(AppError::Validation(
+                "department name cannot be empty".to_string(),
+            ));
+        }
+        dept.media_id = dept
+            .media_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        if let Some(ref meid) = dept.media_id
+            && meid.len() > 256
+        {
+            return Err(AppError::Validation(format!(
+                "department media_id exceeds 256 bytes ({})",
+                meid.len()
+            )));
+        }
+        dept.meta.store_id = self.store_id;
+        dept.meta.deleted_at = None;
+        let saved = self.master_tables_repo().upsert_department(&dept).await?;
         self.record_audit(
             "upsert_department",
             "department",
-            Some(dept.did.to_string()),
-            Some(json!({ "name": dept.name })),
+            Some(saved.did.to_string()),
+            Some(json!({ "name": saved.name, "media_id": saved.media_id })),
         )
         .await;
-        Ok(dept)
+        Ok(saved)
     }
 
     pub async fn list_tares(&self) -> Result<Vec<Tare>, AppError> {
