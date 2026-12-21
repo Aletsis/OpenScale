@@ -55,6 +55,28 @@ pub struct DepartmentDeleteResult {
     pub deleted_profiles: usize,
 }
 
+/// Per-scale outcome of a dedicated department synchronization run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepartmentScaleSyncResult {
+    pub scale_id: Uuid,
+    pub scale_name: String,
+    pub sent: usize,
+    pub deleted: usize,
+    #[serde(default)]
+    pub skipped_out_of_range: Vec<u32>,
+    pub failed: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Aggregated report for synchronizing departments across one or more scales.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepartmentSyncReport {
+    pub total_departments: usize,
+    pub scale_results: Vec<DepartmentScaleSyncResult>,
+}
+
 /// A PLU's new prices; omitted secondary prices remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeItem {

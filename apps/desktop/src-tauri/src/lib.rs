@@ -442,6 +442,7 @@ pub fn run() {
             upsert_department,
             inspect_department_dependencies,
             delete_department,
+            sync_departments_to_scales,
             list_tares,
             upsert_tare,
             list_tax_rates,

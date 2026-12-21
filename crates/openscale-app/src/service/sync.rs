@@ -114,6 +114,8 @@ impl OpenScaleApp {
                             skipped_unchanged: 0,
                             failed_plus: 1,
                             deleted_plus: 0,
+                            sent_departments: 0,
+                            deleted_departments: 0,
                             job_id: None,
                             aborted_offline: retryable,
                             failures: vec![SyncItemFailure {
