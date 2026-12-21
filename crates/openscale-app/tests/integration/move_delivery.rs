@@ -417,3 +417,69 @@ async fn post_move_cleans_vacated_source_department_unless_reused_as_target() {
     assert_eq!(s.departments.get(&5).map(String::as_str), Some("CARNES"));
     assert_eq!(s.departments.get(&8).map(String::as_str), Some("POLLO"));
 }
+
+#[tokio::test]
+async fn delta_sync_and_dedicated_department_sync_cover_mixed_fleet_and_deletions() {
+    let app = app_with(
+        &[
+            (0, "MOSTRADOR"),
+            (5, "LACTEOS"),
+            (20, "VIEJO"),
+            (150, "GOURMET"),
+        ],
+        &[(5, 100, "QUESO")],
+    )
+    .await;
+    let (xs, xs_sim) = add_scale(&app, Xs, None).await;
+    let (xti, xti_sim) = add_scale(&app, Xti, None).await;
+    let (offline_xti, offline_sim) = add_scale(&app, Xti, None).await;
+
+    // Seed DID 20 on both online scales, then soft-delete DID 20 locally.
+    xs_sim.lock().departments.insert(20, "VIEJO".to_string());
+    xti_sim.lock().departments.insert(20, "VIEJO".to_string());
+    app.delete_department(20, false).await.unwrap();
+
+    // 1. Delta Sync with include_deletes=true pushes departments BEFORE PLUs and deletes DID 20.
+    xti_sim.lock().log.clear();
+    let delta = app
+        .sync_scale_with_options(xti, SyncMode::Delta, true)
+        .await
+        .unwrap();
+    assert_eq!(delta.sent_departments, 2); // DID 5 and DID 150 (DID 0 skipped on XTi)
+    assert_eq!(delta.deleted_departments, 1); // DID 20
+    assert_eq!(delta.sent_plus, 1);
+    let log = xti_sim.lock().log.clone();
+    let dept_pos = log.iter().position(|e| e == "dept 5").unwrap();
+    let plu_pos = log.iter().position(|e| e == "+5:100").unwrap();
+    assert!(
+        dept_pos < plu_pos,
+        "department must be written before PLU: {log:?}"
+    );
+    assert!(!xti_sim.lock().departments.contains_key(&20));
+
+    // 2. Dedicated sync_departments_to_scales across XS + XTi + offline scale
+    offline_sim.lock().online = false;
+    let report = app
+        .sync_departments_to_scales(vec![xs, xti, offline_xti], true)
+        .await
+        .unwrap();
+    assert_eq!(report.total_departments, 3); // DID 0, 5, 150
+    assert_eq!(report.scale_results.len(), 3);
+
+    let xs_res = &report.scale_results[0];
+    assert_eq!(xs_res.sent, 2); // DID 0, 5
+    assert_eq!(xs_res.deleted, 1); // DID 20
+    assert_eq!(xs_res.skipped_out_of_range, vec![150]);
+    assert!(xs_res.error.is_none());
+    assert!(!xs_sim.lock().departments.contains_key(&20));
+
+    let xti_res = &report.scale_results[1];
+    assert_eq!(xti_res.sent, 2); // DID 5, 150
+    assert_eq!(xti_res.deleted, 1); // DID 20
+    assert_eq!(xti_res.skipped_out_of_range, vec![0]);
+    assert!(xti_res.error.is_none());
+
+    let off_res = &report.scale_results[2];
+    assert!(off_res.error.is_some());
+    assert_eq!(off_res.sent, 0);
+}
