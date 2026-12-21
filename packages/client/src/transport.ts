@@ -22,6 +22,7 @@ import type {
   Department,
   DepartmentDeleteResult,
   DepartmentDependencies,
+  DepartmentSyncReport,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
@@ -136,6 +137,10 @@ export interface OpenScaleTransport {
   upsertDepartment?(dept: Department): Promise<Department>;
   inspectDepartmentDependencies?(did: number): Promise<DepartmentDependencies>;
   deleteDepartment?(did: number, confirmUnassign: boolean): Promise<DepartmentDeleteResult>;
+  syncDepartmentsToScales?(
+    scaleIds: string[],
+    includeDeletions?: boolean,
+  ): Promise<DepartmentSyncReport>;
   listTares?(): Promise<Tare[]>;
   upsertTare?(tare: Tare): Promise<Tare>;
   listTaxRates?(): Promise<TaxRate[]>;

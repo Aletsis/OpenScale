@@ -422,6 +422,8 @@ export interface SyncReport {
   skipped_unchanged: number;
   failed_plus: number;
   deleted_plus?: number;
+  sent_departments?: number;
+  deleted_departments?: number;
   job_id?: string | null;
   aborted_offline?: boolean;
   failures?: SyncItemFailure[];
@@ -531,6 +533,22 @@ export interface DepartmentDeleteResult {
   did: number;
   unassigned_scales: number;
   deleted_profiles: number;
+}
+
+export interface DepartmentScaleSyncResult {
+  scale_id: string;
+  scale_name: string;
+  sent: number;
+  deleted: number;
+  skipped_out_of_range: number[];
+  failed: number;
+  warnings: string[];
+  error: string | null;
+}
+
+export interface DepartmentSyncReport {
+  total_departments: number;
+  scale_results: DepartmentScaleSyncResult[];
 }
 
 export interface Tare {

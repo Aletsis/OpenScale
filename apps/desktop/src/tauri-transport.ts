@@ -17,6 +17,7 @@ import type {
   Department,
   DepartmentDeleteResult,
   DepartmentDependencies,
+  DepartmentSyncReport,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
@@ -231,6 +232,16 @@ export class TauriIpcTransport implements OpenScaleTransport {
     return invoke<DepartmentDeleteResult>("delete_department", {
       did,
       confirmUnassign,
+    });
+  }
+
+  syncDepartmentsToScales(
+    scaleIds: string[],
+    includeDeletions = false,
+  ): Promise<DepartmentSyncReport> {
+    return invoke<DepartmentSyncReport>("sync_departments_to_scales", {
+      scaleIds,
+      includeDeletions,
     });
   }
 
