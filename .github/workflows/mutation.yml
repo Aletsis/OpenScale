@@ -153,10 +153,10 @@ jobs:
           pattern: rust-mutants-outcomes-*
           path: outcomes-artifacts
 
-      - name: Enforce combined Rust mutation score threshold (>= 60%)
+      - name: Enforce combined Rust mutation score threshold (>= 65%)
         shell: bash
         env:
-          MIN_MUTATION_SCORE: "60"
+          MIN_MUTATION_SCORE: "65"
         run: |
           python3 - <<'PY'
           import glob, json, os, sys
