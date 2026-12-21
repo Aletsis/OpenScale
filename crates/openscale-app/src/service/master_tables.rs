@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     BarcodeDeployReport, BarcodeScaleDeployResult, DepartmentDeleteResult, DepartmentDependencies,
-    DepartmentScaleRef, OpenScaleApp,
+    DepartmentScaleRef, DepartmentScaleSyncResult, DepartmentSyncReport, OpenScaleApp,
 };
 use crate::error::AppError;
 use crate::key_remap::count_department_keyboard_keys;
@@ -655,9 +655,11 @@ impl OpenScaleApp {
         let mut sent = 0usize;
         let mut failed = 0usize;
 
+        let mut skipped_depts = Vec::new();
         for dept in self.list_departments().await? {
             let did = dept.did;
             if scale_family.is_some_and(|family| !accepts_did(family, did)) {
+                skipped_depts.push(did);
                 continue;
             }
             match handle.upsert_department(dept).await {
@@ -667,6 +669,13 @@ impl OpenScaleApp {
                     tracing::warn!(%scale_id, did, error = %err, "Failed to sync department");
                 }
             }
+        }
+        if !skipped_depts.is_empty() {
+            tracing::info!(
+                %scale_id,
+                skipped = ?skipped_depts,
+                "Skipped departments out of range for target scale family"
+            );
         }
         for tare in self.list_tares().await? {
             let cid = tare.cid;
@@ -718,6 +727,133 @@ impl OpenScaleApp {
         )
         .await;
         Ok(sent)
+    }
+
+    /// Synchronizes active departments (and optionally soft-deleted departments) to one or more
+    /// scales, returning per-scale counts, out-of-range skipped DIDs, warnings, and errors.
+    pub async fn sync_departments_to_scales(
+        &self,
+        scale_ids: Vec<Uuid>,
+        include_deletions: bool,
+    ) -> Result<DepartmentSyncReport, AppError> {
+        self.authorize(Permission::RunSync)?;
+        let active_depts = self.list_departments().await?;
+        let deleted_depts = if include_deletions {
+            self.master_tables_repo()
+                .list_deleted_departments(self.store_id)
+                .await?
+        } else {
+            Vec::new()
+        };
+        let total_departments = active_depts.len();
+        let mut scale_results = Vec::with_capacity(scale_ids.len());
+
+        for scale_id in scale_ids {
+            let scale = self.scale_repo().get_by_id(self.store_id, scale_id).await?;
+            let scale_name = scale
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| scale_id.to_string());
+            let scale_family = scale.as_ref().map(|s| s.family);
+
+            let handle = match self.scales.get(scale_id).await {
+                Ok(h) => h,
+                Err(err) => {
+                    scale_results.push(DepartmentScaleSyncResult {
+                        scale_id,
+                        scale_name,
+                        sent: 0,
+                        deleted: 0,
+                        skipped_out_of_range: Vec::new(),
+                        failed: 0,
+                        warnings: Vec::new(),
+                        error: Some(err.to_string()),
+                    });
+                    continue;
+                }
+            };
+            if handle.ping().await.is_err()
+                && let Err(err) = handle.connect().await
+            {
+                scale_results.push(DepartmentScaleSyncResult {
+                    scale_id,
+                    scale_name,
+                    sent: 0,
+                    deleted: 0,
+                    skipped_out_of_range: Vec::new(),
+                    failed: 0,
+                    warnings: Vec::new(),
+                    error: Some(err.to_string()),
+                });
+                continue;
+            }
+
+            let mut sent = 0usize;
+            let mut deleted = 0usize;
+            let mut failed = 0usize;
+            let mut skipped_out_of_range = Vec::new();
+            let mut warnings = Vec::new();
+
+            for dept in &active_depts {
+                if scale_family.is_some_and(|family| !accepts_did(family, dept.did)) {
+                    skipped_out_of_range.push(dept.did);
+                    continue;
+                }
+                match handle.upsert_department(dept.clone()).await {
+                    Ok(()) => sent += 1,
+                    Err(err) => {
+                        failed += 1;
+                        warnings.push(format!("DID {}: {err}", dept.did));
+                    }
+                }
+            }
+
+            for dept in &deleted_depts {
+                if scale_family.is_some_and(|family| !accepts_did(family, dept.did)) {
+                    continue;
+                }
+                match handle.delete_department(dept.did).await {
+                    Ok(()) => deleted += 1,
+                    Err(AppError::Driver(openscale_driver::DriverError::Unsupported(_))) => {
+                        warnings.push(format!(
+                            "DID {}: la báscula no soporta eliminar departamentos.",
+                            dept.did
+                        ));
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        warnings.push(format!("Eliminar DID {}: {err}", dept.did));
+                    }
+                }
+            }
+
+            scale_results.push(DepartmentScaleSyncResult {
+                scale_id,
+                scale_name,
+                sent,
+                deleted,
+                skipped_out_of_range,
+                failed,
+                warnings,
+                error: None,
+            });
+        }
+
+        self.record_audit(
+            "sync_departments_to_scales",
+            "department",
+            None,
+            Some(json!({
+                "scales": scale_results.len(),
+                "include_deletions": include_deletions,
+            })),
+        )
+        .await;
+
+        Ok(DepartmentSyncReport {
+            total_departments,
+            scale_results,
+        })
     }
 
     // --- Sales & Snapshots (v0.2) ---
