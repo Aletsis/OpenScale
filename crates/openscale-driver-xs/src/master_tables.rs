@@ -49,6 +49,20 @@ pub fn encode_department_write(dept: &Department) -> Result<Vec<u8>, DriverError
     Ok(out)
 }
 
+/// Encodes an XS department deletion payload matching MXBusiness `MosDeptNameMcash1::Format()`
+/// (`#444 DEPT:DELETEONE` -> `CMD 39`, `ACTION='U'`, `CVN=11`, payload `[DID, 0x00]`).
+pub fn encode_department_delete(did: u32) -> Result<[u8; 2], DriverError> {
+    let did_u8 =
+        u8::try_from(did)
+            .ok()
+            .filter(|&d| d <= 99)
+            .ok_or_else(|| DriverError::Protocol {
+                code: None,
+                message: format!("XS department DID {did} out of range (0..=99)"),
+            })?;
+    Ok([did_u8, 0])
+}
+
 pub fn decode_department_read(payload: &[u8], store_id: Uuid) -> Result<Department, DriverError> {
     if payload.is_empty() {
         return Err(DriverError::Protocol {
