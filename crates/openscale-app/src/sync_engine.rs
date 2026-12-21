@@ -74,6 +74,10 @@ pub struct SyncReport {
     #[serde(default)]
     pub deleted_plus: usize,
     #[serde(default)]
+    pub sent_departments: usize,
+    #[serde(default)]
+    pub deleted_departments: usize,
+    #[serde(default)]
     pub job_id: Option<Uuid>,
     #[serde(default)]
     pub aborted_offline: bool,
@@ -573,10 +577,11 @@ impl SyncEngine {
         offline_reason: Option<String>,
     ) -> Result<SyncReport, AppError> {
         let handle = self.scales.get(scale_id).await?;
-        let is_xti = ScaleRepository::new(self.db.pool().clone())
+        let scale_family = ScaleRepository::new(self.db.pool().clone())
             .get_by_id(store_id, scale_id)
             .await?
-            .is_some_and(|s| s.family == ScaleFamily::AveryBerkelXti);
+            .map(|s| s.family);
+        let is_xti = scale_family == Some(ScaleFamily::AveryBerkelXti);
         let catalog = self.scale_catalog(store_id, scale_id).await?;
         let existing_checksums = self.load_checksums(scale_id).await?;
         let moving = self.keys_being_moved(scale_id).await?;
@@ -607,10 +612,28 @@ impl SyncEngine {
         let mut skipped_unchanged = 0usize;
         let mut failed_plus = 0usize;
         let mut deleted_plus = 0usize;
+        let mut sent_departments = 0usize;
+        let mut deleted_departments = 0usize;
         let mut failures: Vec<SyncItemFailure> = Vec::new();
         let mut warnings: Vec<String> = catalog.warnings().collect();
         let mut issues = PersistenceIssues::new(scale_id);
         let mut scale_unreachable_reason = offline_reason;
+
+        if scale_unreachable_reason.is_none() {
+            let active_plu_dids: HashSet<u32> = catalog.plus.iter().map(|p| p.key.did).collect();
+            let (dept_sent, dept_deleted) = self
+                .sync_departments_for_scale(
+                    store_id,
+                    scale_family,
+                    &handle,
+                    include_deletes,
+                    &active_plu_dids,
+                    &mut warnings,
+                )
+                .await?;
+            sent_departments = dept_sent;
+            deleted_departments = dept_deleted;
+        }
 
         for outgoing in &catalog.plus {
             if moving.contains(&outgoing.key) {
@@ -935,6 +958,8 @@ impl SyncEngine {
             skipped_unchanged,
             failed_plus,
             deleted_plus,
+            sent_departments,
+            deleted_departments,
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
@@ -996,6 +1021,8 @@ impl SyncEngine {
                 skipped_unchanged: 0,
                 failed_plus: 0,
                 deleted_plus: 0,
+                sent_departments: 0,
+                deleted_departments: 0,
                 job_id: None,
                 aborted_offline: false,
                 failures: Vec::new(),
@@ -1395,12 +1422,98 @@ impl SyncEngine {
             skipped_unchanged: 0,
             failed_plus,
             deleted_plus,
+            sent_departments: 0,
+            deleted_departments: 0,
             job_id: Some(job_id),
             aborted_offline: scale_unreachable_reason.is_some(),
             failures,
             excluded_plus: 0,
             warnings,
         })
+    }
+
+    /// Sends compatible active departments (and deleted departments when `include_deletes` is
+    /// enabled) to the target scale before PLUs are pushed.
+    async fn sync_departments_for_scale(
+        &self,
+        store_id: Uuid,
+        scale_family: Option<ScaleFamily>,
+        handle: &crate::scale_manager::ScaleHandle,
+        include_deletes: bool,
+        active_plu_dids: &HashSet<u32>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(usize, usize), AppError> {
+        let master_repo = MasterTablesRepository::new(self.db.pool().clone());
+        let active_depts = master_repo.list_departments(store_id).await?;
+        let mut sent = 0usize;
+        let mut deleted = 0usize;
+
+        for dept in active_depts {
+            if scale_family.is_some_and(|family| !accepts_did(family, dept.did)) {
+                continue;
+            }
+            let did = dept.did;
+            match handle.upsert_department(dept.clone()).await {
+                Ok(()) => sent += 1,
+                Err(AppError::Driver(openscale_driver::DriverError::Unsupported(_))) => {
+                    return Ok((sent, deleted));
+                }
+                Err(err) if is_transient_network_error(&err) => {
+                    if handle.connect().await.is_ok()
+                        && handle.upsert_department(dept).await.is_ok()
+                    {
+                        sent += 1;
+                    } else {
+                        warnings.push(format!(
+                            "No se pudo enviar el departamento {did} por desconexión: {err}"
+                        ));
+                        return Ok((sent, deleted));
+                    }
+                }
+                Err(err) => {
+                    warnings.push(format!(
+                        "No se pudo sincronizar el departamento {did}: {err}"
+                    ));
+                }
+            }
+        }
+
+        if include_deletes {
+            let deleted_depts = master_repo.list_deleted_departments(store_id).await?;
+            for dept in deleted_depts {
+                if active_plu_dids.contains(&dept.did)
+                    || scale_family.is_some_and(|family| !accepts_did(family, dept.did))
+                {
+                    continue;
+                }
+                let did = dept.did;
+                match handle.delete_department(did).await {
+                    Ok(()) => deleted += 1,
+                    Err(AppError::Driver(openscale_driver::DriverError::Unsupported(_))) => {
+                        warnings.push(format!(
+                            "La báscula no soporta eliminar el departamento {did}."
+                        ));
+                    }
+                    Err(err) if is_transient_network_error(&err) => {
+                        if handle.connect().await.is_ok()
+                            && handle.delete_department(did).await.is_ok()
+                        {
+                            deleted += 1;
+                        } else {
+                            warnings.push(format!(
+                                "No se pudo eliminar el departamento {did} por desconexión: {err}"
+                            ));
+                            return Ok((sent, deleted));
+                        }
+                    }
+                    Err(err) => {
+                        warnings.push(format!("No se pudo eliminar el departamento {did}: {err}"));
+                    }
+                }
+            }
+        }
+
+        Ok((sent, deleted))
     }
 
     /// Records that a scale received the full `plu` (e.g. fallback upsert during price change).
