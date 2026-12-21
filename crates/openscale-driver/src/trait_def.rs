@@ -170,6 +170,13 @@ pub trait ScaleDriver: Send + Sync {
         Err(DriverError::Unsupported("read_media_asset"))
     }
 
+    /// Lists all media assets stored on the scale.
+    ///
+    /// The default implementation reports `Unsupported`.
+    async fn list_media_assets(&mut self) -> Result<Vec<MediaAsset>, DriverError> {
+        Err(DriverError::Unsupported("list_media_assets"))
+    }
+
     /// Reads a label format by its format identifier (`PFID`).
     ///
     /// The default implementation reports `Unsupported`.
@@ -637,6 +644,10 @@ mod tests {
         assert!(matches!(
             block_on(drv.read_media_asset(1)),
             Err(DriverError::Unsupported("read_media_asset"))
+        ));
+        assert!(matches!(
+            block_on(drv.list_media_assets()),
+            Err(DriverError::Unsupported("list_media_assets"))
         ));
         assert!(matches!(
             block_on(drv.read_label_format(1)),

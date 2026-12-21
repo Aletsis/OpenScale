@@ -60,6 +60,7 @@ import type {
   ScaleImportPreview,
   ScaleImportResult,
   ScaleKeyboardSnapshot,
+  ScaleMediaAssetDto,
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
@@ -243,6 +244,10 @@ export class TauriIpcTransport implements OpenScaleTransport {
       scaleIds,
       includeDeletions,
     });
+  }
+
+  listScaleMediaAssets(scaleId: string): Promise<ScaleMediaAssetDto[]> {
+    return invoke<ScaleMediaAssetDto[]>("list_scale_media_assets", { scaleId });
   }
 
   listTares(): Promise<Tare[]> {

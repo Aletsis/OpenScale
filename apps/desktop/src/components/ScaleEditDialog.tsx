@@ -44,9 +44,19 @@ export function ScaleEditDialog({
     setServicePort(scale.service_port ? String(scale.service_port) : "");
   }, [scale, branches]);
 
+  const selectedDept = departments.find((d) => d.id === departmentId) ?? null;
+  const isDepartmentCompatible = (did: number) => {
+    if (!scale) {
+      return true;
+    }
+    return scale.family === "avery_berkel_xs" ? did >= 0 && did <= 99 : did >= 1 && did <= 999_999;
+  };
+  const selectedDeptIncompatible =
+    selectedDept !== null && !isDepartmentCompatible(selectedDept.did);
+
   const handleSubmit = async (ev: FormEvent) => {
     ev.preventDefault();
-    if (!scale || !name.trim() || !ipAddress.trim()) {
+    if (!scale || !name.trim() || !ipAddress.trim() || selectedDeptIncompatible) {
       return;
     }
     setIsSaving(true);
@@ -92,7 +102,12 @@ export function ScaleEditDialog({
           <Button size="sm" variant="ghost" onClick={onClose} disabled={isSaving}>
             {t("common.cancel")}
           </Button>
-          <Button size="sm" type="submit" form="edit-scale-form" disabled={isSaving}>
+          <Button
+            size="sm"
+            type="submit"
+            form="edit-scale-form"
+            disabled={isSaving || selectedDeptIncompatible}
+          >
             {t("scales.editDialog.saveChanges")}
           </Button>
         </>
@@ -144,12 +159,21 @@ export function ScaleEditDialog({
             className={INPUT_CLASS}
           >
             <option value="">{t("scales.editDialog.noDepartment")}</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                DID {d.did} — {d.name}
-              </option>
-            ))}
+            {departments.map((d) => {
+              const compatible = isDepartmentCompatible(d.did);
+              return (
+                <option key={d.id} value={d.id} disabled={!compatible}>
+                  DID {d.did} — {d.name}
+                  {!compatible ? ` (${t("scales.editDialog.departmentIncompatible")})` : ""}
+                </option>
+              );
+            })}
           </select>
+          {selectedDeptIncompatible && (
+            <span className="text-xs text-destructive">
+              {t("scales.editDialog.departmentIncompatibleWarning")}
+            </span>
+          )}
         </label>
 
         <label className="flex flex-col gap-1">

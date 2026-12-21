@@ -551,6 +551,13 @@ export interface DepartmentSyncReport {
   scale_results: DepartmentScaleSyncResult[];
 }
 
+export interface ScaleMediaAssetDto {
+  media_id: number;
+  name: string;
+  mime_type: string;
+  data_base64: string | null;
+}
+
 export interface Tare {
   id: string;
   cid: number;

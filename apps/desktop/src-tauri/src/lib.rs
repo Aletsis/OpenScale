@@ -443,6 +443,7 @@ pub fn run() {
             inspect_department_dependencies,
             delete_department,
             sync_departments_to_scales,
+            list_scale_media_assets,
             list_tares,
             upsert_tare,
             list_tax_rates,

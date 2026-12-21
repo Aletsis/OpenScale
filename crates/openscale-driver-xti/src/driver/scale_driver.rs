@@ -475,6 +475,16 @@ impl ScaleDriver for XtiDriver {
             .map(|rec| media_from_xti_record(&rec, media_id, self.config.store_id)))
     }
 
+    async fn list_media_assets(&mut self) -> Result<Vec<MediaAsset>, DriverError> {
+        let batch = self.send_instruction("MEDIA", "READ", &[]).await?;
+        Ok(batch
+            .records
+            .iter()
+            .enumerate()
+            .map(|(idx, rec)| media_from_xti_record(rec, (idx + 1) as u32, self.config.store_id))
+            .collect())
+    }
+
     async fn read_label_format(&mut self, pfid: u16) -> Result<Option<LabelFormat>, DriverError> {
         let fields = vec![("F1".to_string(), pfid.to_string().into_bytes())];
         match self.send_read_one("LFMT", &fields).await {

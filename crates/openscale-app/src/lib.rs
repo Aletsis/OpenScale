@@ -70,7 +70,7 @@ pub use service::{
     BarcodeDeployReport, BarcodeScaleDeployResult, DepartmentDeleteResult, DepartmentDependencies,
     DepartmentScaleRef, DepartmentScaleSyncResult, DepartmentSyncReport, OpenScaleApp,
     OperatorImportResult, OperatorScaleSyncResult, OperatorSyncReport, PriceChangeItem,
-    PriceChangeReport, PriceChangeScaleResult,
+    PriceChangeReport, PriceChangeScaleResult, ScaleMediaAssetDto,
 };
 pub use service_port::ServicePortPool;
 pub use sync_engine::{

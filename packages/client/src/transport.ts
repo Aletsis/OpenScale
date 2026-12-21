@@ -60,6 +60,7 @@ import type {
   ScaleImportPreview,
   ScaleImportResult,
   ScaleKeyboardSnapshot,
+  ScaleMediaAssetDto,
   ScalePluAuditReport,
   ScalePluSyncState,
   ScaleRestoreResult,
@@ -141,6 +142,7 @@ export interface OpenScaleTransport {
     scaleIds: string[],
     includeDeletions?: boolean,
   ): Promise<DepartmentSyncReport>;
+  listScaleMediaAssets?(scaleId: string): Promise<ScaleMediaAssetDto[]>;
   listTares?(): Promise<Tare[]>;
   upsertTare?(tare: Tare): Promise<Tare>;
   listTaxRates?(): Promise<TaxRate[]>;
