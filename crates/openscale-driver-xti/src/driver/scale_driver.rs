@@ -10,7 +10,7 @@ use openscale_driver::{DriverCapabilities, DriverError, ScaleDateTime, ScaleDriv
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
-use crate::codec::{plu_to_xti_fields, xti_record_to_plu};
+use crate::codec::{plu_to_xti_fields_with_max_ft, xti_record_to_plu};
 use crate::control::{XtiDateTimeOptions, XtiRebootType, parse_xti_datetime};
 use crate::master_tables::{
     barcode_from_xti_record, barcode_to_xti_fields, dept_from_xti_record, dept_to_xti_fields,
@@ -157,13 +157,9 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn read_plu(&mut self, key: PluKey) -> Result<Option<Plu>, DriverError> {
-        let fields = vec![
-            ("F1".to_string(), key.did.to_string().into_bytes()),
-            ("F2".to_string(), key.plu.to_string().into_bytes()),
-        ];
-        let batch = self.send_instruction("PLU", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(xti_record_to_plu(rec, self.config.store_id)?)),
+        let fields = Self::plu_key_fields(key);
+        match self.send_read_one("PLU", &fields).await? {
+            Some(rec) => Ok(Some(xti_record_to_plu(&rec, self.config.store_id)?)),
             None => Ok(None),
         }
     }
@@ -182,7 +178,11 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn upsert_plu(&mut self, plu: &Plu) -> Result<(), DriverError> {
-        let fields = plu_to_xti_fields(plu)?;
+        let max_ft = self
+            .banner
+            .as_ref()
+            .map_or(4, crate::protocol::XtiBanner::max_forced_tare);
+        let fields = plu_to_xti_fields_with_max_ft(plu, max_ft)?;
         let _ = self.send_instruction("PLU", "WRITE", &fields).await?;
         Ok(())
     }
@@ -203,17 +203,10 @@ impl ScaleDriver for XtiDriver {
                     .to_string(),
             });
         }
-        let read_fields = vec![
-            ("F1".to_string(), key.did.to_string().into_bytes()),
-            ("F2".to_string(), key.plu.to_string().into_bytes()),
-        ];
-        let batch = self
-            .send_instruction("PLU", "READONE", &read_fields)
-            .await?;
-        let mut raw = batch
-            .records
-            .into_iter()
-            .next()
+        let read_fields = Self::plu_key_fields(key);
+        let mut raw = self
+            .send_read_one("PLU", &read_fields)
+            .await?
             .ok_or(DriverError::NotFound)?;
 
         raw.entry("DID".to_string())
@@ -241,10 +234,7 @@ impl ScaleDriver for XtiDriver {
     }
 
     async fn delete_plu(&mut self, key: PluKey) -> Result<(), DriverError> {
-        let fields = vec![
-            ("F1".to_string(), key.did.to_string().into_bytes()),
-            ("F2".to_string(), key.plu.to_string().into_bytes()),
-        ];
+        let fields = Self::plu_key_fields(key);
         let _ = self.send_instruction("PLU", "DELETEONE", &fields).await?;
         Ok(())
     }
@@ -270,11 +260,9 @@ impl ScaleDriver for XtiDriver {
     ) -> Result<Option<ScaleKeyboardSnapshot>, DriverError> {
         let kid = menu_id.max(1);
         let fields = vec![("F1".to_string(), kid.to_string().into_bytes())];
-        match self.send_instruction("DKYB", "READONE", &fields).await {
-            Ok(batch) => match batch.records.first() {
-                Some(rec) => Ok(Some(keyboard_from_xti_record(rec)?)),
-                None => Ok(None),
-            },
+        match self.send_read_one("DKYB", &fields).await {
+            Ok(Some(rec)) => Ok(Some(keyboard_from_xti_record(&rec)?)),
+            Ok(None) => Ok(None),
             Err(err) if is_unsupported_readone(&err) => Ok(self
                 .list_keyboard_designs()
                 .await?
@@ -310,9 +298,8 @@ impl ScaleDriver for XtiDriver {
             return Ok(None);
         }
         let fields = vec![("F1".to_string(), did.to_string().into_bytes())];
-        let batch = self.send_instruction("DEPT", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(dept_from_xti_record(rec, self.config.store_id)?)),
+        match self.send_read_one("DEPT", &fields).await? {
+            Some(rec) => Ok(Some(dept_from_xti_record(&rec, self.config.store_id)?)),
             None => Ok(None),
         }
     }
@@ -344,9 +331,8 @@ impl ScaleDriver for XtiDriver {
 
     async fn read_tare(&mut self, cid: u16) -> Result<Option<Tare>, DriverError> {
         let fields = vec![("F1".to_string(), cid.to_string().into_bytes())];
-        let batch = self.send_instruction("CONT", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(tare_from_xti_record(rec, self.config.store_id)?)),
+        match self.send_read_one("CONT", &fields).await? {
+            Some(rec) => Ok(Some(tare_from_xti_record(&rec, self.config.store_id)?)),
             None => Ok(None),
         }
     }
@@ -368,9 +354,8 @@ impl ScaleDriver for XtiDriver {
 
     async fn read_tax_rate(&mut self, tax_id: u8) -> Result<Option<TaxRate>, DriverError> {
         let fields = vec![("F1".to_string(), tax_id.to_string().into_bytes())];
-        let batch = self.send_instruction("TAX", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(tax_from_xti_record(rec, self.config.store_id)?)),
+        match self.send_read_one("TAX", &fields).await? {
+            Some(rec) => Ok(Some(tax_from_xti_record(&rec, self.config.store_id)?)),
             None => Ok(None),
         }
     }
@@ -400,10 +385,9 @@ impl ScaleDriver for XtiDriver {
             ("F1".to_string(), sttid.to_string().into_bytes()),
             ("F2".to_string(), text_id.to_string().into_bytes()),
         ];
-        let batch = self.send_instruction("MSG", "READONE", &fields).await?;
-        match batch.records.first() {
+        match self.send_read_one("MSG", &fields).await? {
             Some(rec) => Ok(Some(stored_text_from_xti_record(
-                rec,
+                &rec,
                 self.config.store_id,
             )?)),
             None => Ok(None),
@@ -434,9 +418,8 @@ impl ScaleDriver for XtiDriver {
         bid: u16,
     ) -> Result<Option<BarcodeFormat>, DriverError> {
         let fields = vec![("F1".to_string(), bid.to_string().into_bytes())];
-        let batch = self.send_instruction("BCODE", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(barcode_from_xti_record(rec, self.config.store_id)?)),
+        match self.send_read_one("BCODE", &fields).await? {
+            Some(rec) => Ok(Some(barcode_from_xti_record(&rec, self.config.store_id)?)),
             None => Ok(None),
         }
     }
@@ -473,20 +456,17 @@ impl ScaleDriver for XtiDriver {
             ("F1".to_string(), media_id.to_string().into_bytes()),
             ("RM".to_string(), b"1".to_vec()),
         ];
-        let batch = self.send_instruction("MEDIA", "READONE", &fields).await?;
-        Ok(batch
-            .records
-            .first()
-            .map(|rec| media_from_xti_record(rec, media_id, self.config.store_id)))
+        Ok(self
+            .send_read_one("MEDIA", &fields)
+            .await?
+            .map(|rec| media_from_xti_record(&rec, media_id, self.config.store_id)))
     }
 
     async fn read_label_format(&mut self, pfid: u16) -> Result<Option<LabelFormat>, DriverError> {
         let fields = vec![("F1".to_string(), pfid.to_string().into_bytes())];
-        match self.send_instruction("LFMT", "READONE", &fields).await {
-            Ok(batch) => match batch.records.first() {
-                Some(rec) => Ok(Some(label_from_xti_record(rec, self.config.store_id)?)),
-                None => Ok(None),
-            },
+        match self.send_read_one("LFMT", &fields).await {
+            Ok(Some(rec)) => Ok(Some(label_from_xti_record(&rec, self.config.store_id)?)),
+            Ok(None) => Ok(None),
             Err(err) if is_unsupported_readone(&err) => Ok(self
                 .list_label_formats()
                 .await?
@@ -518,9 +498,8 @@ impl ScaleDriver for XtiDriver {
         operator_id: u8,
     ) -> Result<Option<ScaleOperatorRecord>, DriverError> {
         let fields = vec![("F1".to_string(), operator_id.to_string().into_bytes())];
-        let batch = self.send_instruction("OPR", "READONE", &fields).await?;
-        match batch.records.first() {
-            Some(rec) => Ok(Some(operator_from_xti_record(rec)?)),
+        match self.send_read_one("OPR", &fields).await? {
+            Some(rec) => Ok(Some(operator_from_xti_record(&rec)?)),
             None => Ok(None),
         }
     }

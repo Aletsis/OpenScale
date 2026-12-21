@@ -3,6 +3,7 @@ mod scale_driver;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use openscale_driver::DriverError;
@@ -68,6 +69,24 @@ impl XtiDriver {
         }
     }
 
+    /// Returns true when XTi firmware signals "record not found" on a `READONE` query
+    /// (`STATUS=6`, e.g. `Result=1001 *location*/driverbase.cpp[3518]:CheckAndThrowException`).
+    pub(super) fn is_readone_not_found(status: &str) -> bool {
+        status == "6"
+    }
+
+    pub(super) async fn send_read_one(
+        &mut self,
+        table_id: &str,
+        fields: &[(String, Vec<u8>)],
+    ) -> Result<Option<BTreeMap<String, Vec<u8>>>, DriverError> {
+        match self.send_instruction(table_id, "READONE", fields).await {
+            Ok(batch) => Ok(batch.records.into_iter().next()),
+            Err(DriverError::NotFound) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     pub(super) async fn send_instruction(
         &mut self,
         table_id: &str,
@@ -126,6 +145,18 @@ impl XtiDriver {
         };
 
         if !batch.is_ok() {
+            if action_id == "READONE" && Self::is_readone_not_found(batch.status()) {
+                tracing::debug!(
+                    host = %self.config.host,
+                    port = self.config.port,
+                    table = table_id,
+                    action = action_id,
+                    status = %batch.status(),
+                    message = ?batch.message(),
+                    "XTi READONE record not found"
+                );
+                return Err(DriverError::NotFound);
+            }
             tracing::warn!(
                 host = %self.config.host,
                 table = table_id,

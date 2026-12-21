@@ -122,11 +122,11 @@ Leído por `MxApiInputStream.read(ResponseBatch, true)` con **`m_bDirectToScale 
 | Operación | `TABLE_ID` | `ACTION_ID` | Campos clave de entrada (`Payload`) |
 |---|---|---|---|
 | **Ping / Estado** | `PING` | `READ` | *(vacío)* → devuelve `CCS`, `CLOB` |
-| **Leer 1 PLU** | `PLU` | `READONE` | `F1` (Departamento, `1..999999`), `F2` (Número PLU, `1..99999999999999`) |
-| **Listar PLUs** | `PLU` | `READ` | `F1` (FromDept), `F2` (FromPLU), `T1` (ToDept), `T2` (ToPLU), opcional `SQLW` (cláusula WHERE SQL) |
-| **Crear / Actualizar PLU** | `PLU` | `WRITE` | `DID`, `PLU`, `DYT`, `P1`, `P2FS`, `PT`, `EAN`, `BID`, `PFID`, `DO1`, `DPC1`, `DO2`, `DPC2`, `CTV`, `LGID`, `TXID1`, `GPTA1..12`, etc. |
-| **Cambio de Precio** | `PLU` | `WRITE` | En XTi no existe `PLUCHG` separado: se lee el PLU con `READONE` (para no perder atributos) y se reenvía con `PLU:WRITE` actualizando `P1`/`P2FS`. |
-| **Eliminar 1 PLU** | `PLU` | `DELETEONE` | `F1` (Departamento), `F2` (PLU) *(también acepta `DID`/`PLU` según `KeyFieldTransformer`)* |
+| **Leer 1 PLU** | `PLU` | `READONE` | `F1` (Número PLU, `1..99999999999999`), `F2` (Departamento, `1..999999`) *(validado en hardware XTi200 `5.1.4.270`: el servidor invierte `F1`/`F2` respecto al comentario de `XMP*.DRI`)* |
+| **Listar PLUs** | `PLU` | `READ` | `F1` (FromPLU), `F2` (FromDept), `T1` (ToPLU), `T2` (ToDept), opcional `SQLW` (cláusula WHERE SQL) |
+| **Crear / Actualizar PLU** | `PLU` | `WRITE` | `DID`, `PLU`, `DYT`, `P1`, `P2FS`, `PT`, `EAN`, `BID`, `PFID`, `DO1`, `DPC1`, `DO2`, `DPC2`, `CTV`, `LGID`, `TXID1`, `GPTA1..12`, etc. *(reemplaza el registro completo; columnas omitidas vuelven a su valor por defecto)* |
+| **Cambio de Precio** | `PLU` | `WRITE` | En XTi no existe `PLUCHG` separado y `PLU:WRITE` parcial borra columnas omitidas: se lee el PLU con `READONE` (`F1=PLU`, `F2=DID`) y se reenvía completo con `PLU:WRITE` actualizando `P1`/`P2FS`. |
+| **Eliminar 1 PLU** | `PLU` | `DELETEONE` | `F1` (Número PLU), `F2` (Departamento) |
 | **Eliminar por Depto** | `PLU` | `DELETE` | `F1` (FromDept), `PDDC` (`0`/`1`) |
 
 ### Campos principales de `PLU` en XTi (`XMP5.3.0.0.DRI`)
@@ -226,3 +226,6 @@ Validado en modo **estrictamente solo lectura** contra `XTi200` Wi-Fi (`Serie 23
 - **`ASSET:READONE` y `DIAG:READONE`:** `ASSET:READONE` devuelve XML `<scale><details>...</details><hardware>...<field name="...">` (con `<field>` en minúscula, 45+ campos); `DIAG:READONE` devuelve `STATUS=0` con `0` registros cuando no hay alertas activas.
 - **`MACH:READ`:** Puede devolver una fila inicial vacía (`MID=""`, `IPAD=""`) seguida de la fila real identificada por `MID = MACAddress`; el driver busca coincidencia por `MACAddress`/`WirelessMACAddress` antes de hacer fallback.
 - **Tablas `*TOT` (`GTOT`, `DTOT`, `LGTOT`, `OTOT`, `MCTOT`, `PLUTOT`):** En `5.1.4.270` (`ISCRole=StandAlone`) devuelven `STATUS=8` (`SQLITE_ERROR[1]: no such table`).
+- **`READONE` sobre registro inexistente (`STATUS=6`, `Result=1001`):** Cuando la clave consultada no existe (p. ej. `PLU:READONE` sobre un PLU nuevo durante un movimiento de departamento), el servidor `XtraDataPort` responde `STATUS=6` con `MESSAGE="Message='', ErrNo=0, Result=1001 *location*/driverbase.cpp[3518]:CheckAndThrowException"`. El driver traduce `STATUS=6` en `READONE` a `DriverError::NotFound` / `Ok(None)` sin ocultar `STATUS=6` en operaciones de escritura o borrado.
+- **Orden real de llaves en `PLU:READONE` y `PLU:DELETEONE` (`F1 = PLU`, `F2 = DID`):** Validado en `XTi200` (`192.168.9.115:3002`, `5.1.4.270`, Schema `5.1.0.0`): aunque `XMP5.1/5.3.0.0.DRI` anota `KEYPOS="F1"` en `DID` y `KEYPOS="F2"` en `PLU`, el servidor `XtraDataPort` requiere **`F1 = PLU`** y **`F2 = DID`** (enviar `F1 = DID, F2 = PLU` devuelve `STATUS=6` para cualquier PLU donde `DID != PLU`).
+- **`PLU:WRITE` sobrescribe el registro completo:** Validado en `XTi200` (`192.168.9.115:3002`): enviar un `PLU:WRITE` parcial con solo `DID`, `PLU`, `P1`, `P2FS` reinicia las columnas omitidas (`DYT`, `DBT`, `EAN`, `SKU`, `BID`, `PFID`, `CTV`, `DO1`, `DPC1`, `LGID`, `GPTA1`, etc.) a vacío/`0`. Por ello el cambio de precio seguro en XTi siempre debe hacer `PLU:READONE` + parchear `P1`/`P2FS` + `PLU:WRITE`.
