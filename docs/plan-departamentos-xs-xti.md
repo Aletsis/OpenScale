@@ -146,7 +146,7 @@ cualquier momento antes de la 4.
 - [x] Con un departamento de prueba, comprobar si `DEPT:WRITE` sin `MEID` **borra el icono** que tenía.
       *(Confirmado en XTi200 `5.1.4.270`: omitir `MEID` en `DEPT:WRITE` lo limpia a `""`. `XtiDriver::upsert_department` ahora preserva el `MEID` existente mediante `DEPT:READONE` previo).*
 - [x] Comprobar si se puede borrar un departamento en XTi (`DEPT:DELETEONE`) y en XS.
-      *(Confirmado en XTi200 `5.1.4.270`: `DEPT:DELETEONE` con `F1=DID` elimina el departamento. En XS, confirmado en `mos.dll` `MosDeptNameMcash1::Format()`: `#444 DEPT:DELETEONE` envía `CMD 39` `ACTION='U'` `CVN=11` con `[DID, 0x00]` limpiando el slot `0..99`, y `DIDRD`/`HDID` no se envían en el protocolo binario. Ambos implementados en `ScaleDriver::delete_department`; lista prueba opt-in `live_xs_department_crud_test` para hardware XS).*
+      *(Confirmado en hardware real en ambas familias: en XTi200 `5.1.4.270`, `DEPT:DELETEONE` con `F1=DID` elimina el registro; en XS200 `APP. v4.1.7.0` / `PROTOCOL 8000`, `CMD 39` `ACTION='U'` `CVN=11` con `[DID, 0x00]` —como `mos.dll` `MosDeptNameMcash1::Format()`— limpia el slot a `""`. `DIDRD`/`HDID` no existen en `mos.dll`. Ambos implementados en `ScaleDriver::delete_department`).*
 - [ ] Medir cuánto tarda mover unos 500 productos en cada familia.
 
 ### Fase 1 — Importar departamentos desde XTi

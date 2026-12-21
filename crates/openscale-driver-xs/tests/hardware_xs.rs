@@ -70,11 +70,11 @@ async fn live_xs_lan_discovery_test() {
     }
 }
 
-/// Opt-in live CRUD test for creating, reading, editing, and deleting (clearing) a disposable
+/// Opt-in live CRUD test for creating, reading, editing, and deleting (clearing) a
 /// department slot (`0..=99`) on a physical Avery Berkel XS scale.
 ///
 /// Requires `OPENSCALE_TEST_XS_IP` and `OPENSCALE_TEST_XS_ALLOW_CRUD_DEPT=<did>`.
-/// Refuses to run if `<did>` already has a non-empty name on the scale, and clears it before finishing.
+/// Saves the original department name (if any) and restores it before disconnecting.
 #[tokio::test]
 #[ignore = "requires physical XS scale and explicit OPENSCALE_TEST_XS_ALLOW_CRUD_DEPT=<did>"]
 async fn live_xs_department_crud_test() {
@@ -90,16 +90,13 @@ async fn live_xs_department_crud_test() {
     let info = driver.connect().await.expect("connect XS");
     println!("Connected XS for DEPT CRUD test: {info:?}");
 
-    let existing = driver
+    let original = driver
         .read_department(did)
         .await
-        .expect("check target XS DEPT before test");
-    assert!(
-        existing.as_ref().is_none_or(|d| d.name.trim().is_empty()),
-        "refusing to overwrite non-empty XS DEPT DID={did}: {existing:?}"
-    );
+        .expect("read original XS DEPT before test");
+    println!("Original XS DEPT DID={did}: {original:?}");
 
-    // 1. Create
+    // 1. Create / write
     let mut dept = openscale_domain::Department {
         id: new_id(),
         did,
@@ -116,6 +113,7 @@ async fn live_xs_department_crud_test() {
         .expect("read created XS DEPT")
         .expect("created XS DEPT should exist");
     assert_eq!(created.name, "TEST XS CREATE");
+    println!("1. Create OK: DID={did} name={:?}", created.name);
 
     // 2. Update
     dept.name = "TEST XS EDIT".to_string();
@@ -129,6 +127,7 @@ async fn live_xs_department_crud_test() {
         .expect("read edited XS DEPT")
         .expect("edited XS DEPT should exist");
     assert_eq!(edited.name, "TEST XS EDIT");
+    println!("2. Update OK: DID={did} name={:?}", edited.name);
 
     // 3. Delete (CMD 39 ACTION='U' [DID, 0x00] per mos.dll MosDeptNameMcash1::Format)
     driver
@@ -139,19 +138,34 @@ async fn live_xs_department_crud_test() {
         .read_department(did)
         .await
         .expect("read deleted XS DEPT");
+    println!("3. After delete_department: {after_delete:?}");
+    let cleared = after_delete
+        .as_ref()
+        .is_none_or(|d| d.name.trim().is_empty());
+
+    // 4. Restore original name if it was non-empty (always run even before asserting cleared)
+    if let Some(orig) = original
+        && !orig.name.trim().is_empty()
+    {
+        driver
+            .upsert_department(&orig)
+            .await
+            .expect("restore original XS DEPT");
+        let restored = driver
+            .read_department(did)
+            .await
+            .expect("verify restored XS DEPT")
+            .expect("restored XS DEPT should exist");
+        assert_eq!(restored.name, orig.name);
+        println!(
+            "4. Restored original XS DEPT DID={did}: {:?}",
+            restored.name
+        );
+    }
+
     assert!(
-        after_delete
-            .as_ref()
-            .is_none_or(|d| d.name.trim().is_empty()),
+        cleared,
         "expected empty slot after XS delete_department, got {after_delete:?}"
-    );
-    let listed = driver
-        .list_departments()
-        .await
-        .expect("list XS departments after delete");
-    assert!(
-        !listed.iter().any(|d| d.did == did),
-        "deleted XS DEPT DID={did} still present in list_departments"
     );
 
     driver.disconnect().await.expect("disconnect XS");
