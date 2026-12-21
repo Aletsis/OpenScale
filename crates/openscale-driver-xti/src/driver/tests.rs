@@ -420,7 +420,7 @@ async fn spawn_mock_xti_server() -> u16 {
                     let recs: Vec<FieldPairs> = lfmt_store.values().cloned().collect();
                     send_response(&mut socket, "0", &recs).await;
                 }
-                ("MEDIA", "READONE") => {
+                ("MEDIA", "READONE") | ("MEDIA", "READ") => {
                     let rec = vec![
                         ("MEID".to_string(), b"7".to_vec()),
                         ("DESC".to_string(), b"Logo Tienda".to_vec()),
@@ -972,6 +972,10 @@ async fn xti_driver_fase2_master_tables_operators_and_sales_against_mock_tcp() {
     let media = driver.read_media_asset(7).await.unwrap().unwrap();
     assert_eq!(media.mime_type, "image/png");
     assert_eq!(media.data, vec![0x89, b'P', b'N', b'G']);
+    let all_media = driver.list_media_assets().await.unwrap();
+    assert_eq!(all_media.len(), 1);
+    assert_eq!(all_media[0].media_id, 7);
+    assert_eq!(all_media[0].name, "Logo Tienda");
 
     // 8. OPR + ORL
     let op = ScaleOperatorRecord {

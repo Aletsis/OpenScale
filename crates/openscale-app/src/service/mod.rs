@@ -77,6 +77,15 @@ pub struct DepartmentSyncReport {
     pub scale_results: Vec<DepartmentScaleSyncResult>,
 }
 
+/// Media asset returned from a scale (e.g. XTi `MEDIA:READ`) for visual icon selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleMediaAssetDto {
+    pub media_id: u32,
+    pub name: String,
+    pub mime_type: String,
+    pub data_base64: Option<String>,
+}
+
 /// A PLU's new prices; omitted secondary prices remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceChangeItem {

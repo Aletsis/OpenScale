@@ -8,9 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use openscale_domain::{
-    BarcodeFormat, Department, KeyboardDeployPayload, LabelFormat, MoneyCents, Plu, PluKey, Scale,
-    ScaleFamily, ScaleKeyboardSnapshot, ScaleOperatorRecord, ScaleSalesReport, StoredText, Tare,
-    TaxRate,
+    BarcodeFormat, Department, KeyboardDeployPayload, LabelFormat, MediaAsset, MoneyCents, Plu,
+    PluKey, Scale, ScaleFamily, ScaleKeyboardSnapshot, ScaleOperatorRecord, ScaleSalesReport,
+    StoredText, Tare, TaxRate,
 };
 use openscale_driver::{
     ConnectionState, DiscoveredScale, DriverCapabilities, DriverError, ScaleDateTime, ScaleDriver,
@@ -68,6 +68,7 @@ enum ScaleCommand {
     ListStoredTexts(oneshot::Sender<Result<Vec<StoredText>, DriverError>>),
     ListBarcodeFormats(oneshot::Sender<Result<Vec<BarcodeFormat>, DriverError>>),
     ListLabelFormats(oneshot::Sender<Result<Vec<LabelFormat>, DriverError>>),
+    ListMediaAssets(oneshot::Sender<Result<Vec<MediaAsset>, DriverError>>),
     ReadOperator(
         u8,
         oneshot::Sender<Result<Option<ScaleOperatorRecord>, DriverError>>,
@@ -415,6 +416,15 @@ impl ScaleHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(ScaleCommand::ListLabelFormats(tx))
+            .await
+            .map_err(|_| AppError::ActorUnavailable)?;
+        Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
+    }
+
+    pub async fn list_media_assets(&self) -> Result<Vec<MediaAsset>, AppError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(ScaleCommand::ListMediaAssets(tx))
             .await
             .map_err(|_| AppError::ActorUnavailable)?;
         Ok(rx.await.map_err(|_| AppError::ActorUnavailable)??)
@@ -1041,6 +1051,9 @@ async fn run_scale_actor(
             }
             ScaleCommand::ListLabelFormats(reply) => {
                 let _ = reply.send(driver.list_label_formats().await);
+            }
+            ScaleCommand::ListMediaAssets(reply) => {
+                let _ = reply.send(driver.list_media_assets().await);
             }
             ScaleCommand::ReadOperator(operator_id, reply) => {
                 let _ = reply.send(driver.read_operator(operator_id).await);

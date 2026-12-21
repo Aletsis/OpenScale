@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{
     BarcodeDeployReport, BarcodeScaleDeployResult, DepartmentDeleteResult, DepartmentDependencies,
     DepartmentScaleRef, DepartmentScaleSyncResult, DepartmentSyncReport, OpenScaleApp,
+    ScaleMediaAssetDto,
 };
 use crate::error::AppError;
 use crate::key_remap::count_department_keyboard_keys;
@@ -856,6 +857,32 @@ impl OpenScaleApp {
         })
     }
 
+    /// Reads media assets from a connected scale (e.g. XTi `MEDIA:READ`) for visual icon selection.
+    pub async fn list_scale_media_assets(
+        &self,
+        scale_id: Uuid,
+    ) -> Result<Vec<ScaleMediaAssetDto>, AppError> {
+        self.authorize(Permission::ViewCatalog)?;
+        let handle = self.scales.get(scale_id).await?;
+        if handle.ping().await.is_err() {
+            handle.connect().await?;
+        }
+        let assets = handle.list_media_assets().await?;
+        Ok(assets
+            .into_iter()
+            .map(|a| ScaleMediaAssetDto {
+                media_id: a.media_id,
+                name: a.name,
+                mime_type: a.mime_type,
+                data_base64: if a.data.is_empty() {
+                    None
+                } else {
+                    Some(encode_base64(&a.data))
+                },
+            })
+            .collect())
+    }
+
     // --- Sales & Snapshots (v0.2) ---
 
     /// Captures a sales report from a scale and persists the report as a local snapshot.
@@ -986,4 +1013,43 @@ async fn inspect_department_deps_with(
         config_profile_count,
         has_exclusions: exclusion_count > 0,
     })
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_base64;
+
+    #[test]
+    fn base64_encoder_matches_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(encode_base64(&[0x89, b'P', b'N', b'G']), "iVBORw==");
+    }
 }

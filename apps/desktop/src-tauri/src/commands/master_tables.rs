@@ -1,5 +1,6 @@
 use openscale_app::{
     BarcodeDeployReport, DepartmentDeleteResult, DepartmentDependencies, DepartmentSyncReport,
+    ScaleMediaAssetDto,
 };
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, SalesSnapshot, ScaleFamily, ScaleSalesReport,
@@ -74,6 +75,19 @@ pub async fn sync_departments_to_scales(
         .sync_departments_to_scales(scale_ids, include_deletions)
         .await
         .map_err(|e| log_cmd_err("sync_departments_to_scales", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn list_scale_media_assets(
+    state: State<'_, DesktopState>,
+    scale_id: Uuid,
+) -> Result<Vec<ScaleMediaAssetDto>, String> {
+    let ctx = format!("scale_id={scale_id}");
+    state
+        .app
+        .list_scale_media_assets(scale_id)
+        .await
+        .map_err(|e| log_cmd_err("list_scale_media_assets", &ctx, e))
 }
 
 #[tauri::command]
