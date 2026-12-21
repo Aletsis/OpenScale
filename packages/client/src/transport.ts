@@ -20,6 +20,8 @@ import type {
   DatabaseRestoreResult,
   DeltaSyncPreview,
   Department,
+  DepartmentDeleteResult,
+  DepartmentDependencies,
   DiscoveredScale,
   DiscoveredScaleMatch,
   ExportedBackupPayload,
@@ -132,6 +134,8 @@ export interface OpenScaleTransport {
   // Master Tables, Barcodes & Labels
   listDepartments?(): Promise<Department[]>;
   upsertDepartment?(dept: Department): Promise<Department>;
+  inspectDepartmentDependencies?(did: number): Promise<DepartmentDependencies>;
+  deleteDepartment?(did: number, confirmUnassign: boolean): Promise<DepartmentDeleteResult>;
   listTares?(): Promise<Tare[]>;
   upsertTare?(tare: Tare): Promise<Tare>;
   listTaxRates?(): Promise<TaxRate[]>;

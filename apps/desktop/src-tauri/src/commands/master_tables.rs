@@ -1,4 +1,6 @@
-use openscale_app::BarcodeDeployReport;
+use openscale_app::{
+    BarcodeDeployReport, DepartmentDeleteResult, DepartmentDependencies,
+};
 use openscale_domain::{
     BarcodeFormat, Department, LabelFormat, SalesSnapshot, ScaleFamily, ScaleSalesReport,
     StoredText, Tare, TaxRate,
@@ -28,6 +30,33 @@ pub async fn upsert_department(
         .upsert_department(dept)
         .await
         .map_err(|e| log_cmd_err("upsert_department", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn inspect_department_dependencies(
+    state: State<'_, DesktopState>,
+    did: u32,
+) -> Result<DepartmentDependencies, String> {
+    let ctx = format!("did={did}");
+    state
+        .app
+        .inspect_department_dependencies(did)
+        .await
+        .map_err(|e| log_cmd_err("inspect_department_dependencies", &ctx, e))
+}
+
+#[tauri::command]
+pub async fn delete_department(
+    state: State<'_, DesktopState>,
+    did: u32,
+    confirm_unassign: bool,
+) -> Result<DepartmentDeleteResult, String> {
+    let ctx = format!("did={did}, confirm_unassign={confirm_unassign}");
+    state
+        .app
+        .delete_department(did, confirm_unassign)
+        .await
+        .map_err(|e| log_cmd_err("delete_department", &ctx, e))
 }
 
 #[tauri::command]

@@ -440,6 +440,8 @@ pub fn run() {
             apply_price_changes,
             list_departments,
             upsert_department,
+            inspect_department_dependencies,
+            delete_department,
             list_tares,
             upsert_tare,
             list_tax_rates,
